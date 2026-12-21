@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Olinda Virtual — Sítio Histórico em escala 1:1</title>
+    <meta
+      name="description"
+      content="Protótipo do mundo virtual de cidades reais do Brasil. Primeira cidade: Olinda (PE), a partir do mapa e do relevo reais."
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+      <div id="labels"></div>
+
+      <header id="hud">
+        <div>
+          <p class="eyebrow">Cidades reais do Brasil · escala 1:1</p>
+          <h1>Olinda Virtual</h1>
+          <p id="stats">Carregando o mapa real…</p>
+        </div>
+        <div id="place">
+          <strong id="street">Sítio Histórico</strong>
+          <span id="coords"></span>
+        </div>
+      </header>
+
+      <nav id="landmarks" aria-label="Pontos de referência"></nav>
+
+      <section id="panel">
+        <label>
+          Buscar rua, loja ou ponto
+          <input id="search" list="places" placeholder="Ex.: Quatro Cantos" autocomplete="off" />
+          <datalist id="places"></datalist>
+        </label>
+        <div class="row">
+          <button id="mode" type="button">Modo: andar</button>
+          <button id="top" type="button">Vista de cima</button>
+          <button id="labels-toggle" type="button">Rótulos: sim</button>
+        </div>
+        <p class="help">
+          <b>W A S D</b> ou setas para mover · arraste para olhar · roda do mouse
+          para aproximar · <b>Shift</b> acelera · <b>Q/E</b> desce/sobe no modo voar
+        </p>
+        <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
+      </section>
+
+      <footer id="attribution"></footer>
+      <div id="loading">Construindo Olinda a partir do mapa real…</div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

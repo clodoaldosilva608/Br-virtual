@@ -1,0 +1,84 @@
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #17233b;
+  background: #a8d8ea;
+}
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#labels { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.label {
+  position: absolute; transform: translate(-50%, -130%);
+  padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+  background: rgba(255,255,255,.9); color: #17365d;
+  font-size: 11px; font-weight: 700; box-shadow: 0 2px 10px rgba(20,40,70,.18);
+}
+.label::after {
+  content: ""; position: absolute; left: 50%; top: 100%;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #e4572e; transform: translate(-50%, 3px);
+  border: 2px solid white;
+}
+#hud {
+  position: fixed; top: 14px; left: 14px; right: 14px;
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 12px; pointer-events: none;
+}
+#hud > div, #panel {
+  background: rgba(255,255,255,.88); backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,.8); border-radius: 18px;
+  box-shadow: 0 12px 35px rgba(25,55,90,.18); padding: 14px 16px;
+}
+.eyebrow {
+  margin: 0 0 2px; text-transform: uppercase; letter-spacing: .13em;
+  font-size: 10px; font-weight: 800; color: #d94f26;
+}
+h1 { margin: 0; font-size: clamp(24px, 4vw, 42px); line-height: 1; letter-spacing: -.04em; }
+#stats { margin: 6px 0 0; font-size: 13px; color: #52627a; }
+#place { text-align: right; min-width: 180px; }
+#place strong { display: block; font-size: 17px; }
+#place span { display: block; margin-top: 3px; font-size: 12px; color: #66758c; }
+#landmarks {
+  position: fixed; left: 14px; right: 14px; bottom: 34px;
+  display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px;
+  scrollbar-width: none;
+}
+#landmarks::-webkit-scrollbar { display: none; }
+button, input {
+  font: inherit; border-radius: 999px; border: 1px solid #cfd9e6;
+  background: white; color: #17365d; padding: 9px 13px;
+}
+button { cursor: pointer; font-weight: 700; white-space: nowrap; box-shadow: 0 5px 16px rgba(25,55,90,.13); }
+button:hover { background: #fff2e9; border-color: #f0a17d; }
+#panel {
+  position: fixed; right: 14px; top: 118px; width: 252px;
+}
+#panel label { display: grid; gap: 6px; font-size: 12px; font-weight: 800; }
+#panel input { width: 100%; border-radius: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.row button { padding: 7px 10px; font-size: 12px; box-shadow: none; }
+.help { font-size: 11.5px; line-height: 1.45; color: #5b6a80; }
+#minimap {
+  width: 100%; height: auto; border-radius: 14px; cursor: crosshair;
+  background: #dcead7; border: 1px solid #c8d6c2;
+}
+#attribution {
+  position: fixed; left: 14px; bottom: 8px; right: 14px;
+  font-size: 10.5px; color: rgba(20,40,65,.78); pointer-events: none;
+  text-shadow: 0 1px 0 rgba(255,255,255,.7);
+}
+#loading {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: linear-gradient(#9fd3e8, #eaf6ef); z-index: 10;
+  font-weight: 800; color: #17365d; padding: 24px; text-align: center;
+}
+#loading.done { display: none; }
+@media (max-width: 760px) {
+  #hud { top: 8px; left: 8px; right: 8px; }
+  #hud > div { padding: 10px 12px; border-radius: 14px; }
+  #place { display: none; }
+  #panel { top: auto; right: 8px; bottom: 86px; width: 218px; padding: 10px; }
+  #minimap, .help { display: none; }
+  #landmarks { left: 8px; right: 8px; bottom: 30px; }
+  #attribution { left: 8px; right: 8px; font-size: 9px; }
+}
