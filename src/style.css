@@ -76,8 +76,11 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
 @media (max-width: 760px) {
   #hud { top: 8px; left: 8px; right: 8px; }
   #hud > div { padding: 10px 12px; border-radius: 14px; }
+  #stats { font-size: 11px; }
   #place { display: none; }
-  #panel { top: auto; right: 8px; bottom: 86px; width: 218px; padding: 10px; }
+  #panel { top: auto; right: 8px; bottom: 82px; width: 196px; padding: 10px; }
+  #panel input { padding: 7px 10px; }
+  .row button { padding: 6px 8px; font-size: 11px; }
   #minimap, .help { display: none; }
   #landmarks { left: 8px; right: 8px; bottom: 30px; }
   #attribution { left: 8px; right: 8px; font-size: 9px; }
