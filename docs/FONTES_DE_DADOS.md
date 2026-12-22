@@ -99,6 +99,13 @@ Folhas do acervo (extensão UTM 25S, metros):
 | SC-25-V-A-III-1-NO-D-II | 289,867–293,423 | 9,108,252–9,110,673 |
 | SC-25-V-A-III-1-NO-D-III | 286,432–289,988 | 9,105,932–9,108,353 |
 
+## Modelos 3D do avatar e do carro
+
+- Base **CC0 1.0** da biblioteca Mint ("Young Man in White T-Shirt" e
+  "Blue Hatchback Car"), customizada para as referências aprovadas
+  (`tools/customize_models.py`, rig/animação em `src/models.ts`).
+  Detalhes e URLs em `LICENSES.md`. Sem marcas de terceiros.
+
 ## O que NÃO usar sem licença
 
 - Imagens e dados 3D do Google Maps/Earth e do Street View.

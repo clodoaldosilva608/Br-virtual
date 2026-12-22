@@ -12,6 +12,7 @@ import {
   pointInPolygon, GROUP_COLORS, GROUP_LABELS,
   type Avatar, type Enterable,
 } from "./gameplay";
+import { loadCarModel, loadHeroModel } from "./models";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
@@ -315,6 +316,9 @@ async function main(): Promise<void> {
     car.group.rotation.y = Math.atan2(start.x - bx, start.z - bz) + Math.PI / 2;
   }
   scene.add(car.group);
+  // Modelos 3D reais (GLB CC0 customizados); procedural é o fallback.
+  loadHeroModel(avatar).catch(() => undefined);
+  loadCarModel(car).catch(() => undefined);
   const carSign = createSign("🚗 Seu carro");
   carSign.scale.setScalar(0.72);
   scene.add(carSign);
@@ -326,7 +330,8 @@ async function main(): Promise<void> {
     `${stats.namedRoads} ruas nomeadas · ${stats.pois} pontos reais`;
   // Atribuição completa no desktop; no mobile, versão curta legível
   // (texto completo continua no title).
-  const fullAttribution = world.meta.attribution.join(" · ");
+  const fullAttribution = world.meta.attribution.join(" · ")
+    + " · Modelos do avatar e do carro: Mint (CC0), customizados";
   attributionEl.title = fullAttribution;
   const attributionQuery = window.matchMedia("(max-width: 760px)");
   const applyAttribution = (): void => {

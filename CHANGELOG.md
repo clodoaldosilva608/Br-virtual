@@ -7,6 +7,12 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 ## [Não lançado] — develop
 
 ### Alterado
+- **Avatar e carro agora são modelos 3D reais (GLB)**, não primitivas:
+  base CC0 da Mint customizada para as referências aprovadas
+  (`tools/customize_models.py` + `src/models.ts`, ver `LICENSES.md`).
+  Avatar rigado com animação de andar/correr/pular, cordão com cruz,
+  relógio e pulseira; hatch vermelho com rodas multirraios que
+  giram/viram. Procedural vira fallback se o GLB não carregar.
 - **Avatar e carro refeitos pelas referências aprovadas**
   (`docs/concepts/avatar-referencia.webp` e `carro-referencia.webp`):
   avatar moreno de camiseta off-white, jeans slim com barra dobrada e
