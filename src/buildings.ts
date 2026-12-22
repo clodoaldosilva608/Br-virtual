@@ -40,6 +40,15 @@ export interface Road {
 const HISTORIC_CENTER = { x: -33, z: 78 };
 const HISTORIC_RADIUS = 720;
 
+/**
+ * Paleta colonial realista: as cores de Olinda são vivas na foto, mas
+ * o render chapado saturava como desenho. Dessaturar ~20% e baixar
+ * um pouco a luz aproxima do reboco caiado sob sol forte.
+ */
+function muted(hex: number): THREE.Color {
+  return new THREE.Color(hex).offsetHSL(0, -0.2, -0.025);
+}
+
 const COLONIAL_WALLS = [
   0xf7f1e3, 0xf7f1e3, 0xf3e5c3, // branco / creme (frequentes)
   0xf2c230, 0xe8a13a, // amarelo / ocre
@@ -48,21 +57,22 @@ const COLONIAL_WALLS = [
   0xe58bb1, 0xd96c85, // rosa
   0xe4572e, 0xc0392b, // laranja / vermelho
   0x39a7a5, 0xf0d9a8, // turquesa / areia
-].map((c) => new THREE.Color(c));
+].map((c) => muted(c));
 
 const MODERN_WALLS = [
   0xf2ede2, 0xe8dfce, 0xdfe5e8, 0xe6d5c3, 0xd9e2d0,
   0xead9d9, 0xf6e7c8, 0xd7dee6,
-].map((c) => new THREE.Color(c));
+].map((c) => muted(c));
 
 const ROOFS = [0xa65335, 0x9c4a2f, 0xb4653f, 0x8f4630, 0xbb7046]
-  .map((c) => new THREE.Color(c));
+  .map((c) => muted(c));
 const SHUTTERS = [0x2e5e8c, 0x2f6b4f, 0x6b4226, 0xffffff, 0x8c2f39]
-  .map((c) => new THREE.Color(c));
-const WHITE = new THREE.Color(0xffffff);
-const CHURCH_WHITE = new THREE.Color(0xfdfaf2);
-const CHURCH_YELLOW = new THREE.Color(0xe9b949);
+  .map((c) => muted(c));
+const WHITE = new THREE.Color(0xf1ead9);
+const CHURCH_WHITE = new THREE.Color(0xf4efe0);
+const CHURCH_YELLOW = muted(0xe9b949);
 const DARK = new THREE.Color(0x2b2118);
+const PLINTH = new THREE.Color(0x7d7261);
 
 function seeded(id: number, salt = 0): number {
   const x = Math.sin((id + salt * 7919) * 127.1) * 43758.5453;
@@ -141,50 +151,152 @@ class MeshBuilder {
   }
 }
 
-function tileTexture(): THREE.Texture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 128, 128);
-  // Fileiras de telha: sombra embaixo de cada fiada + canaletas verticais.
-  for (let y = 0; y < 128; y += 16) {
-    const grad = ctx.createLinearGradient(0, y, 0, y + 16);
-    grad.addColorStop(0, "rgba(255,255,255,0.25)");
-    grad.addColorStop(0.75, "rgba(0,0,0,0.05)");
-    grad.addColorStop(1, "rgba(60,20,5,0.45)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, y, 128, 16);
-  }
-  ctx.fillStyle = "rgba(60,20,5,0.18)";
-  for (let x = 0; x < 128; x += 16) ctx.fillRect(x, 0, 2, 128);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
+interface SurfaceTexture { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
 
-function stuccoTexture(): THREE.Texture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 128, 128);
-  let seed = 7;
-  const random = () => {
+function seededRandom(seedStart: number): () => number {
+  let seed = seedStart;
+  return () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 2600; i++) {
-    const shade = 225 + Math.floor(random() * 30);
-    ctx.fillStyle = `rgba(${shade},${shade - 8},${shade - 22},0.5)`;
-    ctx.fillRect(random() * 128, random() * 128, 2, 2);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(0.12, 0.12);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+}
+
+function makeTexture(
+  size: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+): SurfaceTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  draw(canvas.getContext("2d")!, size);
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const bump = new THREE.CanvasTexture(canvas);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.anisotropy = 4;
+  return { map, bump };
+}
+
+/**
+ * Telha cerâmica: canaletas com sombreamento próprio, fiadas com
+ * sombra, variação peça a peça e manchas de musgo/poeira. Quase branca
+ * porque a cor real vem do vértice (multiplicação).
+ */
+function tileTexture(): SurfaceTexture {
+  return makeTexture(512, (ctx, size) => {
+    const random = seededRandom(1234);
+    ctx.fillStyle = "#e8e2da";
+    ctx.fillRect(0, 0, size, size);
+    const cols = 8;
+    const rows = 6;
+    const w = size / cols;
+    const h = size / rows;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const x = col * w;
+        const y = row * h;
+        // Canaleta: centro claro, bordas em sombra.
+        const grad = ctx.createLinearGradient(x, 0, x + w, 0);
+        const tone = 0.86 + random() * 0.22;
+        const base = Math.floor(238 * tone);
+        grad.addColorStop(0, `rgb(${base - 62},${base - 70},${base - 72})`);
+        grad.addColorStop(0.42, `rgb(${base},${base - 8},${base - 16})`);
+        grad.addColorStop(0.72, `rgb(${base - 18},${base - 26},${base - 30})`);
+        grad.addColorStop(1, `rgb(${base - 70},${base - 78},${base - 80})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, w, h);
+        // Sombra da fiada de cima sobre esta.
+        const shade = ctx.createLinearGradient(0, y, 0, y + h);
+        shade.addColorStop(0, "rgba(52,26,14,0.5)");
+        shade.addColorStop(0.22, "rgba(52,26,14,0.08)");
+        shade.addColorStop(0.85, "rgba(255,246,230,0.10)");
+        shade.addColorStop(1, "rgba(52,26,14,0.34)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(x, y, w, h);
+        if (random() > 0.82) { // telha trocada/escura
+          ctx.fillStyle = "rgba(70,48,36,0.35)";
+          ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
+        }
+      }
+    }
+    // Musgo e poeira acumulados.
+    for (let i = 0; i < 26; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      const r = 14 + random() * 52;
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, i % 2
+        ? "rgba(74,84,52,0.20)" : "rgba(96,72,50,0.18)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 5000; i++) {
+      const shade = 190 + Math.floor(random() * 60);
+      ctx.fillStyle = `rgba(${shade},${shade - 12},${shade - 26},0.5)`;
+      ctx.fillRect(random() * size, random() * size, 2, 2);
+    }
+  });
+}
+
+/**
+ * Reboco caiado: grão fino, manchas de umidade, escorridos verticais
+ * e sujeira — sobre a cor da fachada (multiplicação), por isso claro.
+ */
+function stuccoTexture(): SurfaceTexture {
+  return makeTexture(512, (ctx, size) => {
+    const random = seededRandom(777);
+    ctx.fillStyle = "#f4f1ea";
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 34; i++) {
+      const x = random() * size;
+      const y = random() * size;
+      const r = 30 + random() * 120;
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, i % 3 === 0
+        ? "rgba(150,138,112,0.20)"
+        : i % 3 === 1 ? "rgba(120,118,104,0.16)" : "rgba(255,255,250,0.18)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Escorridos de chuva a partir de pontos altos.
+    for (let i = 0; i < 22; i++) {
+      const x = random() * size;
+      const y = random() * size * 0.7;
+      const len = 50 + random() * 170;
+      const grad = ctx.createLinearGradient(0, y, 0, y + len);
+      grad.addColorStop(0, "rgba(104,98,84,0.22)");
+      grad.addColorStop(1, "rgba(104,98,84,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, 2.5 + random() * 5, len);
+    }
+    // Trincas finas.
+    ctx.strokeStyle = "rgba(110,102,88,0.35)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 8; i++) {
+      let x = random() * size;
+      let y = random() * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let step = 0; step < 7; step++) {
+        x += (random() - 0.5) * 30;
+        y += random() * 34;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    for (let i = 0; i < 14000; i++) {
+      const shade = 205 + Math.floor(random() * 48);
+      ctx.fillStyle = `rgba(${shade},${shade - 6},${shade - 18},0.55)`;
+      ctx.fillRect(random() * size, random() * size, 2, 2);
+    }
+  });
 }
 
 interface Edge {
@@ -280,7 +392,10 @@ function facadeArch(
   }
 }
 
-export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Group {
+export function buildBuildings(
+  buildings: Building[], roads: Road[],
+  heightAt: (x: number, z: number) => number = () => 0,
+): THREE.Group {
   const group = new THREE.Group();
   const wallGeometries: THREE.BufferGeometry[] = [];
   const roofs = new MeshBuilder();
@@ -320,6 +435,8 @@ export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Grou
     const roofColor = ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
     const trim = church ? CHURCH_YELLOW : WHITE;
     const shutter = SHUTTERS[Math.floor(seeded(building.id, 3) * SHUTTERS.length)];
+    // Vidro escuro com reflexo do céu, não veneziana chapada.
+    const glass = shutter.clone().lerp(new THREE.Color(0x1d2b33), 0.62);
 
     // Paredes: extrusão da planta real.
     const shape = new THREE.Shape();
@@ -328,16 +445,36 @@ export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Grou
       else shape.lineTo(x, -z);
     });
     shape.closePath();
+    // Fundação: a parede desce até abaixo do terreno mais baixo da
+    // planta. Antes descia só 1 m a partir da base (centro) e 225
+    // prédios em ladeira flutuavam >0,5 m na borda de baixo.
+    let terrainMin = base;
+    for (let i = 0; i < polygon.length; i++) {
+      const p = polygon[i];
+      const q = polygon[(i + 1) % polygon.length];
+      terrainMin = Math.min(
+        terrainMin, heightAt(p[0], p[1]),
+        heightAt((p[0] + q[0]) / 2, (p[1] + q[1]) / 2),
+      );
+    }
+    terrainMin = Math.min(terrainMin, heightAt(centroid[0], centroid[1]));
+    const bottom = Math.max(base - 7, Math.min(base - 1, terrainMin - 0.45));
     try {
       const geometry = new THREE.ExtrudeGeometry(shape, {
-        depth: wallHeight + 1, bevelEnabled: false,
+        depth: wallTop - bottom, bevelEnabled: false,
       });
       geometry.rotateX(-Math.PI / 2);
-      geometry.translate(0, base - 1, 0);
+      geometry.translate(0, bottom, 0);
       const count = geometry.attributes.position.count;
       const colors = new Float32Array(count * 3);
+      const posAttr = geometry.attributes.position;
       for (let i = 0; i < count; i++) {
-        colors.set([wallColor.r, wallColor.g, wallColor.b], i * 3);
+        // Oclusão de contato: escurece perto do chão (sujeira/sombra
+        // acumulada na base), sem custo de geometria.
+        const y = posAttr.getY(i);
+        const t = THREE.MathUtils.clamp((y - (base - 0.4)) / 2.2, 0, 1);
+        const f = 0.7 + 0.3 * t;
+        colors.set([wallColor.r * f, wallColor.g * f, wallColor.b * f], i * 3);
       }
       geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
       wallGeometries.push(geometry);
@@ -437,8 +574,10 @@ export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Grou
     for (const edge of edges) {
       facadeQuad(details, edge, edge.length / 2, wallTop - 0.5, wallTop - 0.06,
         edge.length, 0.09, trim);
-      facadeQuad(details, edge, edge.length / 2, base + 0.05, base + 0.65,
-        edge.length, 0.07, church ? CHURCH_YELLOW : WHITE);
+      // Saia de fundação em pedra aparente, do terreno até ~0,55 m:
+      // assenta o prédio na ladeira e marca o contato com a calçada.
+      facadeQuad(details, edge, edge.length / 2, bottom - 0.05, base + 0.55,
+        edge.length, 0.06, PLINTH);
     }
 
     if (church) {
@@ -485,8 +624,8 @@ export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Grou
             if (wy1 - wy0 < 0.7) continue;
             facadeQuad(details, edge, along, wy0 - 0.09, wy1 + 0.09, 1.18, 0.07, WHITE);
             facadeArch(details, edge, along, wy1 + 0.09, 0.59, 0.07, WHITE);
-            facadeQuad(details, edge, along, wy0, wy1, 0.96, 0.11, shutter);
-            facadeArch(details, edge, along, wy1, 0.48, 0.11, shutter);
+            facadeQuad(details, edge, along, wy0, wy1, 0.96, 0.11, glass);
+            facadeArch(details, edge, along, wy1, 0.48, 0.11, glass);
             // Divisória central da veneziana + peitoril.
             facadeQuad(details, edge, along, wy0, wy1, 0.07, 0.13, WHITE);
             facadeQuad(details, edge, along, wy0 - 0.22, wy0 - 0.09, 1.34, 0.16, WHITE);
@@ -497,18 +636,24 @@ export function buildBuildings(buildings: Building[], roads: Road[]): THREE.Grou
   }
 
   if (wallGeometries.length) {
+    const stucco = stuccoTexture();
+    stucco.map.repeat.set(0.12, 0.12);
+    stucco.bump.repeat.set(0.12, 0.12);
     const walls = new THREE.Mesh(
       mergeGeometries(wallGeometries, false)!,
       new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 0.94, map: stuccoTexture(),
+        vertexColors: true, roughness: 0.95,
+        map: stucco.map, bumpMap: stucco.bump, bumpScale: 0.35,
       }),
     );
     walls.castShadow = true;
     walls.receiveShadow = true;
     group.add(walls);
   }
+  const tile = tileTexture();
   group.add(roofs.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.95, map: tileTexture(),
+    vertexColors: true, roughness: 0.96,
+    map: tile.map, bumpMap: tile.bump, bumpScale: 0.5,
     side: THREE.DoubleSide,
   })));
   group.add(details.build(new THREE.MeshStandardMaterial({

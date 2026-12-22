@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Road, Vec2 } from "./buildings";
+import type { Building, Road, Vec2 } from "./buildings";
 
 /**
  * Fase 1 do refinamento (docs/PLANO-REFINAMENTO.md): a rua de verdade.
@@ -43,21 +43,29 @@ function seeded(id: number, salt = 0): number {
 // Texturas procedurais
 // ---------------------------------------------------------------------------
 
+interface SurfaceTexture { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
+
 function canvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
-): THREE.CanvasTexture {
+): SurfaceTexture {
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext("2d")!;
   draw(ctx, size);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  // O mesmo desenho serve de bump (luminância): junta escura = sulco,
+  // pedra clara = relevo. Sem asset externo, sem custo de download.
+  const bump = new THREE.CanvasTexture(canvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.anisotropy = 4;
+  return { map, bump };
 }
 
 function speckle(
@@ -77,86 +85,144 @@ function speckle(
   ctx.globalAlpha = 1;
 }
 
-/** Paralelepípedo de pedra das ladeiras do Sítio Histórico. */
-function cobblestoneTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#4c463e"; // rejunte escuro entre as pedras
+/** Manchas grandes e suaves (umidade, desgaste, poeira). */
+function blotches(
+  ctx: CanvasRenderingContext2D, size: number, count: number,
+  colors: string[], seedStart: number, maxR = 90,
+): void {
+  for (let i = 0; i < count; i++) {
+    const x = seeded(seedStart + i, 21) * size;
+    const y = seeded(seedStart + i, 22) * size;
+    const r = 24 + seeded(seedStart + i, 23) * maxR;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, colors[i % colors.length]);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** Paralelepípedo irregular das ladeiras (tile ≈ 3,4 m). */
+function cobblestoneTexture(): SurfaceTexture {
+  return canvasTexture(512, (ctx, size) => {
+    ctx.fillStyle = "#3a352d"; // rejunte de terra escura
     ctx.fillRect(0, 0, size, size);
-    const cols = 6;
-    const rows = 8;
-    const w = size / cols;
-    const h = size / rows;
-    const tones = ["#7a7163", "#6e6558", "#857b6b", "#655c50", "#7d7264", "#71685c"];
+    const tones = ["#6f675a", "#655d50", "#7a7163", "#5d564b", "#71685c", "#686052", "#7d7466"];
+    const rows = 9;
+    const rowH = size / rows;
     for (let row = 0; row < rows; row++) {
-      const offset = row % 2 === 0 ? 0 : w / 2;
-      for (let col = -1; col < cols + 1; col++) {
-        const x = col * w + offset;
-        const y = row * h;
-        const tone = tones[Math.floor(seeded(row * 31 + col * 7, 5) * tones.length)];
+      let x = -20 - seeded(row, 41) * 40;
+      while (x < size + 20) {
+        const w = 52 + seeded(row * 57 + x, 42) * 46;
+        const jx = (seeded(row * 57 + x, 43) - 0.5) * 5;
+        const jy = (seeded(row * 57 + x, 44) - 0.5) * 5;
+        const tone = tones[Math.floor(seeded(row * 57 + x, 45) * tones.length)];
         ctx.fillStyle = tone;
         ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, w - 4, h - 4, 7);
+        ctx.roundRect(x + 3 + jx, row * rowH + 3 + jy, w - 6, rowH - 6, 9);
         ctx.fill();
-        // Brilho no topo da pedra: dá volume sem geometria.
-        ctx.fillStyle = "rgba(255,250,235,0.16)";
+        // Topo gasto e mais claro; base em sombra (volume da pedra).
+        const grad = ctx.createLinearGradient(0, row * rowH, 0, (row + 1) * rowH);
+        grad.addColorStop(0, "rgba(255,248,230,0.20)");
+        grad.addColorStop(0.55, "rgba(255,248,230,0)");
+        grad.addColorStop(1, "rgba(20,16,10,0.28)");
+        ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.roundRect(x + 5, y + 4, w - 10, h * 0.38, 6);
+        ctx.roundRect(x + 3 + jx, row * rowH + 3 + jy, w - 6, rowH - 6, 9);
         ctx.fill();
+        x += w;
       }
     }
-    speckle(ctx, size, 500, ["#3f3a33", "#978c7a", "#5a5348"], 1.6, 100);
+    blotches(ctx, size, 16, ["rgba(40,36,28,0.20)", "rgba(140,128,104,0.14)"], 300);
+    speckle(ctx, size, 2600, ["#453f35", "#8d8271", "#57503f", "#332e26"], 1.8, 100);
   });
 }
 
-/** Asfalto das vias fora do núcleo. */
-function asphaltTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#3b4046";
+/** Asfalto gasto, com remendos e trincas. */
+function asphaltTexture(): SurfaceTexture {
+  return canvasTexture(512, (ctx, size) => {
+    ctx.fillStyle = "#33363b";
     ctx.fillRect(0, 0, size, size);
-    // Manchas de remendo e desgaste.
-    for (let i = 0; i < 14; i++) {
-      ctx.fillStyle = i % 2 ? "rgba(20,22,26,0.20)" : "rgba(120,128,138,0.13)";
-      ctx.beginPath();
-      ctx.ellipse(
-        seeded(i, 6) * size, seeded(i, 7) * size,
-        22 + seeded(i, 8) * 55, 14 + seeded(i, 9) * 34,
-        seeded(i, 10) * Math.PI, 0, Math.PI * 2,
+    blotches(ctx, size, 26, [
+      "rgba(16,18,22,0.28)", "rgba(112,118,126,0.16)", "rgba(70,72,70,0.20)",
+    ], 700, 130);
+    // Remendos retangulares mais escuros.
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = "rgba(22,24,28,0.35)";
+      ctx.fillRect(
+        seeded(i, 51) * size, seeded(i, 52) * size,
+        70 + seeded(i, 53) * 150, 46 + seeded(i, 54) * 90,
       );
-      ctx.fill();
     }
-    speckle(ctx, size, 2600, ["#2c3036", "#565d66", "#6b727c", "#22262c"], 1.3, 500);
+    // Trincas: passeios aleatórios finos e escuros.
+    ctx.strokeStyle = "rgba(14,15,18,0.55)";
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 9; i++) {
+      let x = seeded(i, 61) * size;
+      let y = seeded(i, 62) * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let step = 0; step < 14; step++) {
+        x += (seeded(i * 31 + step, 63) - 0.35) * 34;
+        y += (seeded(i * 31 + step, 64) - 0.5) * 26;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    speckle(ctx, size, 9000, ["#26292e", "#4b5058", "#5d636c", "#1e2126", "#6a6f66"], 1.5, 500);
   });
 }
 
-/** Calçada de pedra/concreto com juntas. */
-function sidewalkTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#b3aa99";
+/** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m). */
+function sidewalkTexture(): SurfaceTexture {
+  return canvasTexture(512, (ctx, size) => {
+    ctx.fillStyle = "#8f887b";
     ctx.fillRect(0, 0, size, size);
     const slab = size / 2;
     for (let i = 0; i < 2; i++) {
       for (let j = 0; j < 2; j++) {
-        const tone = ["#bab19f", "#aea48f", "#b8ae9a", "#a89e89"][(i * 2 + j) % 4];
+        const tone = ["#a29a8b", "#9b9484", "#a79f90", "#968f7e"][(i * 2 + j) % 4];
         ctx.fillStyle = tone;
-        ctx.fillRect(i * slab + 2, j * slab + 2, slab - 4, slab - 4);
+        ctx.fillRect(i * slab + 3, j * slab + 3, slab - 6, slab - 6);
       }
     }
-    ctx.strokeStyle = "rgba(90,82,68,0.75)";
-    ctx.lineWidth = 3;
+    blotches(ctx, size, 22, [
+      "rgba(88,80,64,0.20)", "rgba(60,58,48,0.18)", "rgba(176,168,148,0.16)",
+    ], 1100, 110);
+    ctx.strokeStyle = "rgba(58,52,42,0.85)";
+    ctx.lineWidth = 5;
     for (let i = 0; i <= 2; i++) {
       ctx.beginPath(); ctx.moveTo(i * slab, 0); ctx.lineTo(i * slab, size); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, i * slab); ctx.lineTo(size, i * slab); ctx.stroke();
     }
-    speckle(ctx, size, 900, ["#8f8672", "#c9c0ab", "#7c7462"], 1.5, 900);
+    ctx.strokeStyle = "rgba(70,64,52,0.4)";
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 6; i++) {
+      let x = seeded(i, 71) * size;
+      let y = seeded(i, 72) * size;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let step = 0; step < 8; step++) {
+        x += (seeded(i * 17 + step, 73) - 0.5) * 44;
+        y += (seeded(i * 17 + step, 74) - 0.5) * 44;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    speckle(ctx, size, 5200, ["#7e7768", "#b5ad9c", "#6d6656", "#8a8271"], 1.7, 900);
   });
 }
 
-/** Piso claro dos caminhos de pedestres e escadarias. */
-function pathTexture(): THREE.CanvasTexture {
-  return canvasTexture(256, (ctx, size) => {
-    ctx.fillStyle = "#c2b294";
+/** Terra/cascalho dos caminhos de pedestres. */
+function pathTexture(): SurfaceTexture {
+  return canvasTexture(512, (ctx, size) => {
+    ctx.fillStyle = "#a08d6c";
     ctx.fillRect(0, 0, size, size);
-    speckle(ctx, size, 1500, ["#a79574", "#d3c4a4", "#97865f"], 2.0, 1300);
+    blotches(ctx, size, 24, [
+      "rgba(120,100,70,0.26)", "rgba(190,170,132,0.20)", "rgba(96,92,64,0.20)",
+    ], 1500, 120);
+    speckle(ctx, size, 8000, ["#8a7554", "#bda87f", "#77643f", "#c9b992", "#6d6248"], 2.4, 1300);
   });
 }
 
@@ -202,10 +268,112 @@ function ribbonMesh(
   return mesh;
 }
 
-const ROAD_Y = 0.32; // piso da rua sobre o terreno
-const WALK_Y = 0.46; // calçada ~14 cm acima da rua (meio-fio)
+const ROAD_Y = 0.34; // piso da rua sobre o terreno
+const WALK_LIFT = 0.14; // calçada ~14 cm acima da rua (meio-fio)
 
-export function buildStreets(roads: Road[], heightAt: HeightAt): THREE.Group {
+// ---------------------------------------------------------------------------
+// Alinhamento com as fachadas reais
+//
+// A largura de via do OSM é genérica por classe (residential = 6,5 m) e
+// a calçada era somada por cima: nas ruas estreitas do Sítio Histórico
+// isso punha calçada (e até pista) dentro da planta dos casarões.
+// Medido em 22/12/2026 amostrando a cada 3 m: 5,3% dos pontos de
+// calçada e 3,5% das bordas de pista caíam dentro de um footprint.
+// Agora cada vértice da fita (subdividida a cada ≤4 m, para seguir a
+// ladeira) mede a distância real até a fachada de cada lado com raios
+// contra as plantas do OSM, e pista/calçada são limitadas a esse vão.
+// ---------------------------------------------------------------------------
+
+class BuildingGrid {
+  private cells = new Map<string, number[]>();
+  private static CELL = 24;
+
+  constructor(private buildings: Building[]) {
+    buildings.forEach((building, index) => {
+      const xs = building.polygon.map((p) => p[0]);
+      const zs = building.polygon.map((p) => p[1]);
+      const c = BuildingGrid.CELL;
+      for (let cx = Math.floor(Math.min(...xs) / c); cx <= Math.floor(Math.max(...xs) / c); cx++) {
+        for (let cz = Math.floor(Math.min(...zs) / c); cz <= Math.floor(Math.max(...zs) / c); cz++) {
+          const key = `${cx},${cz}`;
+          const list = this.cells.get(key) ?? [];
+          list.push(index);
+          this.cells.set(key, list);
+        }
+      }
+    });
+  }
+
+  private candidates(x: number, z: number, radius: number): Set<number> {
+    const c = BuildingGrid.CELL;
+    const found = new Set<number>();
+    for (let cx = Math.floor((x - radius) / c); cx <= Math.floor((x + radius) / c); cx++) {
+      for (let cz = Math.floor((z - radius) / c); cz <= Math.floor((z + radius) / c); cz++) {
+        for (const index of this.cells.get(`${cx},${cz}`) ?? []) found.add(index);
+      }
+    }
+    return found;
+  }
+
+  contains(x: number, z: number): boolean {
+    for (const index of this.candidates(x, z, 0)) {
+      if (pointInPolygon(x, z, this.buildings[index].polygon)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Distância do eixo da rua até a primeira fachada no sentido
+   * (dirX, dirZ), limitada a maxDist. Três raios paralelos (no ponto e
+   * ±1,6 m ao longo da rua) para a esquina não invadir entre vértices.
+   */
+  clearance(
+    x: number, z: number, dirX: number, dirZ: number, maxDist: number,
+  ): number {
+    if (this.contains(x, z)) return 0.5; // eixo dentro de planta (raro)
+    const alongX = -dirZ;
+    const alongZ = dirX;
+    let best = maxDist;
+    for (const offset of [-1.6, 0, 1.6]) {
+      const ox = x + alongX * offset;
+      const oz = z + alongZ * offset;
+      const midX = ox + dirX * (maxDist / 2);
+      const midZ = oz + dirZ * (maxDist / 2);
+      for (const index of this.candidates(midX, midZ, maxDist / 2 + 4)) {
+        const polygon = this.buildings[index].polygon;
+        for (let i = 0; i < polygon.length; i++) {
+          const a = polygon[i];
+          const b = polygon[(i + 1) % polygon.length];
+          const ex = b[0] - a[0];
+          const ez = b[1] - a[1];
+          const denom = dirX * ez - dirZ * ex;
+          if (Math.abs(denom) < 1e-9) continue;
+          const t = ((a[0] - ox) * ez - (a[1] - oz) * ex) / denom;
+          const u = ((a[0] - ox) * dirZ - (a[1] - oz) * dirX) / denom;
+          if (t <= 0.05 || t >= best || u < 0 || u > 1) continue;
+          // Só conta se o raio realmente entra na planta nesse ponto.
+          if (pointInPolygon(ox + dirX * (t + 0.08), oz + dirZ * (t + 0.08), polygon)) {
+            best = t;
+          }
+        }
+      }
+    }
+    return best;
+  }
+}
+
+interface RoadVertex {
+  x: number; z: number;
+  nx: number; nz: number; // normal (lado +1)
+  travelled: number;
+  halfPlus: number; halfMinus: number; // meia-pista por lado
+  walkPlus: number; walkMinus: number; // calçada por lado (0 = sem)
+  clearPlus: number; clearMinus: number;
+}
+
+export function buildStreets(
+  roads: Road[], heightAt: HeightAt, buildings: Building[] = [],
+): THREE.Group {
   const group = new THREE.Group();
   const cobble = newRibbon();
   const asphalt = newRibbon();
@@ -213,16 +381,26 @@ export function buildStreets(roads: Road[], heightAt: HeightAt): THREE.Group {
   const walk = newRibbon();
   const curb = newRibbon();
   const markings = newRibbon();
+  const grid = new BuildingGrid(buildings);
 
   for (const road of roads) {
     const pedestrian = PEDESTRIAN.has(road.kind);
     const half = road.width / 2;
-    // Calçada: estreita no núcleo (como é de verdade), larga nas vias maiores.
-    const walkWidth = pedestrian || road.kind === "service"
+    const walkDesired = pedestrian || road.kind === "service"
       ? 0
       : MAJOR.has(road.kind) ? 2.3 : 1.5;
-    let travelled = 0;
+    // Prioridade de altura entre vias que se cruzam: diferença de
+    // centímetros, invisível, mas acaba o z-fighting no cruzamento.
+    const roadY = ROAD_Y +
+      (MAJOR.has(road.kind) ? 0.03 : pedestrian ? 0 : 0.015) +
+      (Math.abs(road.id) % 7) * 0.002;
+    const walkY = roadY + WALK_LIFT;
 
+    // Vértices subdivididos a cada ≤6 m: a fita acompanha a ladeira
+    // (antes um trecho de 60 m cortava o morro em linha reta).
+    interface RawVertex { x: number; z: number; ux: number; uz: number; travelled: number }
+    const raw: RawVertex[] = [];
+    let travelled = 0;
     for (let i = 0; i < road.points.length - 1; i++) {
       const a = road.points[i];
       const b = road.points[i + 1];
@@ -232,106 +410,175 @@ export function buildStreets(roads: Road[], heightAt: HeightAt): THREE.Group {
       if (length < 0.05) continue;
       const ux = dx / length;
       const uz = dz / length;
-      const nx = -uz; // normal horizontal (um dos lados)
-      const nz = ux;
-      const midX = (a[0] + b[0]) / 2;
-      const midZ = (a[2] + b[2]) / 2;
-      const historic = inHistoric(midX, midZ);
-
-      const corner = (
-        px: number, pz: number, side: number, dist: number, yOff: number,
-      ): [number, number, number] => {
-        const x = px + nx * side * dist;
-        const z = pz + nz * side * dist;
-        return [x, heightAt(x, z) + yOff, z];
-      };
-
-      // Piso da rua. A textura representa ~3,4 m; UV por distância real
-      // para a pedra não esticar na ladeira.
-      const tile = 3.4;
-      const target = pedestrian ? path : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
-      quad(target, [
-        corner(a[0], a[2], 1, half, ROAD_Y),
-        corner(a[0], a[2], -1, half, ROAD_Y),
-        corner(b[0], b[2], 1, half, ROAD_Y),
-        corner(b[0], b[2], -1, half, ROAD_Y),
-      ], [
-        [road.width / tile, travelled / tile],
-        [0, travelled / tile],
-        [road.width / tile, (travelled + length) / tile],
-        [0, (travelled + length) / tile],
-      ]);
-
-      // Calçada + meio-fio dos dois lados.
-      if (walkWidth > 0) {
-        for (const side of [1, -1]) {
-          const inner = half;
-          const outer = half + walkWidth;
-          quad(walk, [
-            corner(a[0], a[2], side, inner, WALK_Y),
-            corner(a[0], a[2], side, outer, WALK_Y),
-            corner(b[0], b[2], side, inner, WALK_Y),
-            corner(b[0], b[2], side, outer, WALK_Y),
-          ], [
-            [0, travelled / 2.6],
-            [walkWidth / 2.6, travelled / 2.6],
-            [0, (travelled + length) / 2.6],
-            [walkWidth / 2.6, (travelled + length) / 2.6],
-          ]);
-          // Meio-fio: faixa vertical entre o piso da rua e a calçada.
-          quad(curb, [
-            corner(a[0], a[2], side, inner, ROAD_Y),
-            corner(a[0], a[2], side, inner, WALK_Y),
-            corner(b[0], b[2], side, inner, ROAD_Y),
-            corner(b[0], b[2], side, inner, WALK_Y),
-          ], [[0, travelled / 2.6], [0.2, travelled / 2.6],
-              [0, (travelled + length) / 2.6], [0.2, (travelled + length) / 2.6]]);
-        }
-      }
-
-      // Faixa central tracejada só nas vias maiores fora do núcleo.
-      if (MAJOR.has(road.kind) && !historic && road.width >= 8) {
-        const dash = 3;
-        const gap = 4.5;
-        let d = Math.ceil(travelled / (dash + gap)) * (dash + gap) - travelled;
-        for (; d + dash <= length; d += dash + gap) {
-          const sx = a[0] + ux * d;
-          const sz = a[2] + uz * d;
-          const ex = a[0] + ux * (d + dash);
-          const ez = a[2] + uz * (d + dash);
-          quad(markings, [
-            corner(sx, sz, 1, 0.14, ROAD_Y + 0.045),
-            corner(sx, sz, -1, 0.14, ROAD_Y + 0.045),
-            corner(ex, ez, 1, 0.14, ROAD_Y + 0.045),
-            corner(ex, ez, -1, 0.14, ROAD_Y + 0.045),
-          ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
-        }
+      const steps = Math.max(1, Math.ceil(length / 6));
+      for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
+        const d = (s / steps) * length;
+        raw.push({
+          x: a[0] + ux * d, z: a[2] + uz * d, ux, uz,
+          travelled: travelled + d,
+        });
       }
       travelled += length;
+    }
+    if (raw.length < 2) continue;
+
+    const maxClear = half + walkDesired + 0.4;
+    const vertices: RoadVertex[] = raw.map((v, i) => {
+      // Direção média nos vértices de junção (esquina sem buraco).
+      const prev = raw[Math.max(0, i - 1)];
+      const next = raw[Math.min(raw.length - 1, i + 1)];
+      let ux = prev.ux + next.ux;
+      let uz = prev.uz + next.uz;
+      const len = Math.hypot(ux, uz) || 1;
+      ux /= len; uz /= len;
+      const nx = -uz;
+      const nz = ux;
+      const clearPlus = grid.clearance(v.x, v.z, nx, nz, maxClear);
+      const clearMinus = grid.clearance(v.x, v.z, -nx, -nz, maxClear);
+      const fit = (clear: number): [number, number] => {
+        const halfSide = Math.min(half, Math.max(0.9, clear - 0.08));
+        let walkSide = Math.min(walkDesired, clear - halfSide - 0.08);
+        if (walkSide < 0.45) walkSide = 0; // calçada inviável: some
+        return [halfSide, walkSide];
+      };
+      const [halfPlus, walkPlus] = fit(clearPlus);
+      const [halfMinus, walkMinus] = fit(clearMinus);
+      return {
+        x: v.x, z: v.z, nx, nz, travelled: v.travelled,
+        halfPlus, halfMinus, walkPlus, walkMinus, clearPlus, clearMinus,
+      };
+    });
+
+    // Suaviza largura/calçada ao longo da rua (sem re-invadir fachada).
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < vertices.length - 1; i++) {
+        const a = vertices[i - 1], b = vertices[i], c = vertices[i + 1];
+        const smooth = (get: (v: RoadVertex) => number, cap: number) =>
+          Math.min(cap, get(a) * 0.25 + get(b) * 0.5 + get(c) * 0.25);
+        b.halfPlus = smooth((v) => v.halfPlus, Math.max(0.9, b.clearPlus - 0.05));
+        b.halfMinus = smooth((v) => v.halfMinus, Math.max(0.9, b.clearMinus - 0.05));
+        b.walkPlus = smooth((v) => v.walkPlus, b.clearPlus - b.halfPlus - 0.05);
+        b.walkMinus = smooth((v) => v.walkMinus, b.clearMinus - b.halfMinus - 0.05);
+        if (b.walkPlus < 0.45) b.walkPlus = 0;
+        if (b.walkMinus < 0.45) b.walkMinus = 0;
+      }
+    }
+
+    const corner = (
+      v: RoadVertex, side: number, dist: number, yOff: number,
+    ): [number, number, number] => {
+      const x = v.x + v.nx * side * dist;
+      const z = v.z + v.nz * side * dist;
+      return [x, heightAt(x, z) + yOff, z];
+    };
+
+    for (let i = 0; i < vertices.length - 1; i++) {
+      const a = vertices[i];
+      const b = vertices[i + 1];
+      const length = b.travelled - a.travelled;
+      if (length < 0.05) continue;
+      const historic = inHistoric((a.x + b.x) / 2, (a.z + b.z) / 2);
+      const tile = 3.4;
+      const target = pedestrian ? path : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
+      const widthA = a.halfPlus + a.halfMinus;
+      const widthB = b.halfPlus + b.halfMinus;
+      quad(target, [
+        corner(a, 1, a.halfPlus, roadY),
+        corner(a, -1, a.halfMinus, roadY),
+        corner(b, 1, b.halfPlus, roadY),
+        corner(b, -1, b.halfMinus, roadY),
+      ], [
+        [widthA / tile, a.travelled / tile],
+        [0, a.travelled / tile],
+        [widthB / tile, b.travelled / tile],
+        [0, b.travelled / tile],
+      ]);
+
+      for (const side of [1, -1] as const) {
+        const walkA = side > 0 ? a.walkPlus : a.walkMinus;
+        const walkB = side > 0 ? b.walkPlus : b.walkMinus;
+        if (walkA <= 0 && walkB <= 0) continue;
+        const innerA = side > 0 ? a.halfPlus : a.halfMinus;
+        const innerB = side > 0 ? b.halfPlus : b.halfMinus;
+        quad(walk, [
+          corner(a, side, innerA, walkY),
+          corner(a, side, innerA + walkA, walkY),
+          corner(b, side, innerB, walkY),
+          corner(b, side, innerB + walkB, walkY),
+        ], [
+          [0, a.travelled / 2.6],
+          [walkA / 2.6, a.travelled / 2.6],
+          [0, b.travelled / 2.6],
+          [walkB / 2.6, b.travelled / 2.6],
+        ]);
+        quad(curb, [
+          corner(a, side, innerA, roadY),
+          corner(a, side, innerA, walkY),
+          corner(b, side, innerB, roadY),
+          corner(b, side, innerB, walkY),
+        ], [[0, a.travelled / 2.6], [0.2, a.travelled / 2.6],
+            [0, b.travelled / 2.6], [0.2, b.travelled / 2.6]]);
+      }
+    }
+
+    // Faixa central tracejada só nas vias maiores fora do núcleo.
+    if (MAJOR.has(road.kind) && road.width >= 8) {
+      const dash = 3;
+      const gap = 4.5;
+      for (let i = 0; i < vertices.length - 1; i++) {
+        const a = vertices[i];
+        const b = vertices[i + 1];
+        if (inHistoric(a.x, a.z)) continue;
+        const phase = a.travelled % (dash + gap);
+        if (phase > dash) continue;
+        const ux = b.x - a.x;
+        const uz = b.z - a.z;
+        const len = Math.hypot(ux, uz) || 1;
+        const start: RoadVertex = { ...a };
+        const end: RoadVertex = {
+          ...a,
+          x: a.x + (ux / len) * Math.min(dash - phase, len),
+          z: a.z + (uz / len) * Math.min(dash - phase, len),
+        };
+        quad(markings, [
+          corner(start, 1, 0.14, roadY + 0.045),
+          corner(start, -1, 0.14, roadY + 0.045),
+          corner(end, 1, 0.14, roadY + 0.045),
+          corner(end, -1, 0.14, roadY + 0.045),
+        ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
+      }
     }
   }
 
   buildCrosswalks(roads, heightAt, markings);
 
+  const cobbleTex = cobblestoneTexture();
+  const asphaltTex = asphaltTexture();
+  const pathTex = pathTexture();
+  const walkTex = sidewalkTexture();
   const surfaces: [RibbonBuilder, THREE.Material][] = [
     [cobble, new THREE.MeshStandardMaterial({
-      map: cobblestoneTexture(), roughness: 0.96, side: THREE.DoubleSide,
+      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.6,
+      roughness: 0.94, side: THREE.DoubleSide,
     })],
     [asphalt, new THREE.MeshStandardMaterial({
-      map: asphaltTexture(), roughness: 0.98, side: THREE.DoubleSide,
+      map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.25,
+      roughness: 0.97, side: THREE.DoubleSide,
     })],
     [path, new THREE.MeshStandardMaterial({
-      map: pathTexture(), roughness: 1, side: THREE.DoubleSide,
+      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.4,
+      roughness: 1, side: THREE.DoubleSide,
     })],
     [walk, new THREE.MeshStandardMaterial({
-      map: sidewalkTexture(), roughness: 0.95, side: THREE.DoubleSide,
+      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.35,
+      roughness: 0.96, side: THREE.DoubleSide,
     })],
     [curb, new THREE.MeshStandardMaterial({
-      color: 0x9a917e, roughness: 0.95, side: THREE.DoubleSide,
+      color: 0x8d8474, roughness: 0.96, side: THREE.DoubleSide,
     })],
     [markings, new THREE.MeshStandardMaterial({
-      color: 0xf5f2e8, roughness: 0.85, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -1,
+      color: 0xe9e4d4, roughness: 0.9, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2,
     })],
   ];
   for (const [builder, material] of surfaces) {
@@ -387,7 +634,7 @@ function buildCrosswalks(
         const p = (along: number, across: number): [number, number, number] => {
           const x = cx + arm.dirX * along + nx * across;
           const z = cz + arm.dirZ * along + nz * across;
-          return [x, heightAt(x, z) + ROAD_Y + 0.045, z];
+          return [x, heightAt(x, z) + ROAD_Y + 0.075, z];
         };
         quad(markings, [
           p(-1.4, s), p(-1.4, s + stripe), p(1.4, s), p(1.4, s + stripe),
@@ -448,10 +695,12 @@ function treeSpots(areas: AreaLike[], heightAt: HeightAt): TreeSpot[] {
 }
 
 export function buildVegetation(
-  areas: AreaLike[], heightAt: HeightAt,
+  areas: AreaLike[], heightAt: HeightAt, buildings: Building[] = [],
 ): THREE.Group {
   const group = new THREE.Group();
-  const spots = treeSpots(areas, heightAt);
+  const grid = new BuildingGrid(buildings);
+  const spots = treeSpots(areas, heightAt)
+    .filter((spot) => !grid.contains(spot.x, spot.z));
   const broadleaf = spots.filter((s) => !s.palm);
   const palms = spots.filter((s) => s.palm);
 
@@ -468,24 +717,40 @@ export function buildVegetation(
     trunkGeo.translate(0, 1.7, 0);
     const trunks = new THREE.InstancedMesh(
       trunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0x6b4a33, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0x5d4633, roughness: 1 }),
       broadleaf.length,
     );
     const canopyParts: THREE.BufferGeometry[] = [];
+    // Copa irregular: 6 massas deslocadas com vértices perturbados,
+    // em vez de 3 esferas lisas (silhueta de desenho).
     const blobs: [number, number, number, number][] = [
-      [0, 4.6, 0, 2.5], [1.5, 3.9, 0.6, 1.8], [-1.4, 4.0, -0.7, 1.7],
+      [0, 4.9, 0, 2.3], [1.6, 4.1, 0.7, 1.6], [-1.5, 4.2, -0.6, 1.55],
+      [0.7, 5.6, -1.0, 1.45], [-0.9, 5.5, 1.1, 1.35], [0.2, 3.7, -1.6, 1.3],
+      [1.9, 5.0, -0.9, 1.15],
     ];
-    for (const [x, y, z, r] of blobs) {
+    blobs.forEach(([x, y, z, r], blobIndex) => {
       const blob = new THREE.IcosahedronGeometry(r, 0);
+      const pos = blob.attributes.position;
+      const seen = new Map<string, number>();
+      for (let i = 0; i < pos.count; i++) {
+        const key = [pos.getX(i), pos.getY(i), pos.getZ(i)]
+          .map((v) => v.toFixed(3)).join(",");
+        if (!seen.has(key)) {
+          seen.set(key, 0.78 + seeded(blobIndex * 131 + seen.size, 91) * 0.45);
+        }
+        const f = seen.get(key)!;
+        pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f * 0.88, pos.getZ(i) * f);
+      }
+      blob.computeVertexNormals();
       blob.translate(x, y, z);
       canopyParts.push(blob);
-    }
+    });
     const canopies = new THREE.InstancedMesh(
       mergeGeometries(canopyParts.map((g) => (g.index ? g.toNonIndexed() : g)), false)!,
       new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
       broadleaf.length,
     );
-    const greens = [0x3e7d38, 0x4c8a3f, 0x35703a, 0x5a9a45, 0x2f6b35];
+    const greens = [0x47683c, 0x527544, 0x3f6138, 0x5d7f47, 0x3a5c34, 0x6b854e];
     broadleaf.forEach((spot, i) => {
       const s = 0.8 + seeded(i, 11) * 0.85;
       euler.set(0, seeded(i, 12) * Math.PI * 2, 0);
@@ -514,9 +779,9 @@ export function buildVegetation(
       palms.length,
     );
     const frondParts: THREE.BufferGeometry[] = [];
-    for (let f = 0; f < 8; f++) {
-      const angle = (f / 8) * Math.PI * 2;
-      const frond = new THREE.ConeGeometry(0.55, 3.6, 4);
+    for (let f = 0; f < 11; f++) {
+      const angle = (f / 11) * Math.PI * 2 + (f % 3) * 0.17;
+      const frond = new THREE.ConeGeometry(0.4, 3.9, 4);
       frond.scale(1, 1, 0.28);
       frond.translate(0, 1.8, 0);
       frond.rotateX(1.95); // folha caindo para fora
@@ -545,7 +810,7 @@ export function buildVegetation(
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
       fronds.setMatrixAt(i, matrix);
-      color.setHex(0x4a8f3e).offsetHSL(0, 0, (seeded(i, 25) - 0.5) * 0.06);
+      color.setHex(0x557a42).offsetHSL(0, 0, (seeded(i, 25) - 0.5) * 0.06);
       fronds.setColorAt(i, color);
     });
     trunks.castShadow = true;
@@ -568,10 +833,11 @@ interface LampSpot {
 }
 
 export function buildStreetLights(
-  roads: Road[], heightAt: HeightAt,
+  roads: Road[], heightAt: HeightAt, buildings: Building[] = [],
 ): THREE.Group {
   const group = new THREE.Group();
   const spots: LampSpot[] = [];
+  const grid = new BuildingGrid(buildings);
 
   for (const road of roads) {
     if (PEDESTRIAN.has(road.kind) || road.kind === "service") continue;
@@ -595,6 +861,7 @@ export function buildStreetLights(
         const offset = road.width / 2 + 1.0;
         const x = a[0] + ux * d + nx * side * offset;
         const z = a[2] + uz * d + nz * side * offset;
+        if (grid.contains(x, z)) continue; // poste não nasce dentro de casa
         spots.push({
           x, y: heightAt(x, z), z,
           // Braço local +Z girado para apontar da calçada para a rua.
@@ -645,7 +912,7 @@ export function buildStreetLights(
     const s = spot.historic ? 0.78 : 1;
     euler.set(0, spot.facing, 0);
     quaternion.setFromEuler(euler);
-    position.set(spot.x, spot.y + WALK_Y - 0.05, spot.z);
+    position.set(spot.x, spot.y + ROAD_Y + WALK_LIFT - 0.05, spot.z);
     scale.set(s, s, s);
     matrix.compose(position, quaternion, scale);
     poles.setMatrixAt(i, matrix);
@@ -708,8 +975,8 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
     depthWrite: false,
     fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x4ea8dd) },
-      horizonColor: { value: new THREE.Color(0xdff2f5) },
+      topColor: { value: new THREE.Color(0x5d9ec4) },
+      horizonColor: { value: new THREE.Color(0xe8ede4) },
       sunDirection: { value: sunDirection.clone().normalize() },
       sunColor: { value: new THREE.Color(0xfff3d6) },
     },

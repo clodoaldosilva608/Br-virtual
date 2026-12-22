@@ -6,7 +6,44 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Alterado
+- **Refinamento visual e de alinhamento** (feedback: "ruas não estão
+  alinhadas com a realidade e o visual está como desenho"):
+  pista/calçada limitadas pela distância real até a fachada de cada
+  lado (calçada dentro de planta: 5,3% → 0% das amostras; borda de
+  pista: 3,5% → 0,37%), fita de rua subdividida a cada ≤6 m seguindo
+  a ladeira (desvio vertical >0,34 m: 6,8% → 0%), prioridade de
+  altura entre vias nos cruzamentos (fim do z-fighting), fundação de
+  pedra até o terreno mínimo da planta (prédios flutuando >0,5 m:
+  225 → 1), postes/árvores não nascem dentro de planta, texturas
+  procedurais PBR aproximadas (mapa + bump) de reboco, telha,
+  paralelepípedo, asfalto, calçada e terreno, paleta dessaturada,
+  vidro escuro, oclusão de contato na base, copas irregulares,
+  luz/névoa/céu mais naturais. Avatar e carro sem mudança (aguardam
+  aprovação de conceito).
+
 ### Adicionado
+- **Fase 4 — pontos completos, atendente virtual, avatar e carro
+  novos**: pipeline de pontos ampliado (`fetch_osm.py` em duas
+  consultas: mundo com geometria + pontos `nwr` com centro e todas
+  as tags; `build_world.py` com grupos, contato público do OSM e
+  dedupe nome+categoria <30 m): **189 → 239 pontos** (alimentação
+  66, comércio 40, cultura/turismo 32, público 32, lazer 21,
+  religião 21, hospedagem 18, serviços 8, saúde 1; 28 com telefone
+  público, 12 com site, 13 com horário, 28 sem nome no OSM).
+  **Registro de parceiros** `data/partners.json`
+  (`tools/build_partners.py`, preserva status/atendimento ao
+  regenerar) e fluxo em `docs/PARCEIROS.md`: contatar → ativar →
+  catálogo → atendente IA ou humano em home office → pedidos/Pix,
+  com regras (sem senha bancária no jogo, idade p/ álcool, LGPD).
+  No jogo: pinos instanciados por grupo com legenda e
+  liga/desliga, busca dos 239, 189 interiores com **atendente
+  virtual no balcão** e painel do ponto ("ainda não ativado",
+  botão placeholder sem envio); órgãos públicos com interior de
+  guichês/espera. Avatar e carro refeitos conforme os conceitos
+  aprovados (proporções reais, rosto, tecido procedural, cotovelo/
+  joelho; hatch extrudado vermelho metálico com verniz, vidros,
+  faróis/lanternas, rodas com aro, placa genérica), sem asset pago.
 - **Plano de refinamento** (`docs/PLANO-REFINAMENTO.md`): diagnóstico,
   referência Verdadeiro RJ, decisão de stack e de fontes de dados
   (PE3D/Mapillary; Google Maps fora por licença) e fases com critérios

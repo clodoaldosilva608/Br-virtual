@@ -192,6 +192,50 @@ Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
   entrar, ver prateleiras e sair, sem atravessar parede, no
   celular; e dirigir pelas ruas sem atravessar prédio.
 
+### Refinamento visual e de alinhamento (22/12/2026, na `develop`)
+
+Feedback do responsável após a Fase 3: "muitas coisas ainda estão
+distorcidas e ruas não estão alinhadas com a realidade e o visual
+está como desenho, quero visual real" (avatar/carro novos aguardam
+aprovação de conceito e não foram mexidos).
+
+Diagnóstico medido sobre os dados reais (amostragem a cada 3 m):
+
+| Métrica | Antes | Depois |
+|---|---|---|
+| Pontos de calçada dentro de planta | 5,3% (meio) / 7,1% (borda) | **0%** |
+| Borda de pista dentro de planta | 3,5% | **0,37%** (mínimo de 0,9 m onde a fachada encosta no eixo) |
+| Prédios flutuando >0,5 m na ladeira | 225 | **1** (clamp de fundação de 7 m) |
+| Borda de rua fora do terreno >0,34 m | 6,8% | **0%** |
+
+Correções: largura de pista/calçada por lado limitada pela
+distância real até a fachada (raios contra as plantas OSM a cada
+vértice; calçada some onde o vão é <0,45 m — 4.189 amostras de
+lado), fita subdividida a cada ≤6 m, prioridade de altura nos
+cruzamentos, fundação/saia de pedra até o terreno mínimo da planta,
+postes e árvores fora de planta. Realismo dentro do teto web/
+celular/Free: texturas procedurais com bump (reboco com manchas e
+escorridos, telha peça a peça, paralelepípedo irregular, asfalto
+trincado, concreto com juntas, grão de terreno), paleta colonial
+dessaturada, vidro escuro, oclusão de contato na base, copas
+irregulares, sol/hemisfério/névoa/céu recalibrados. O que continua
+não-fotorrealista e por quê: cor de fachada ainda é paleta (não a
+cor real imóvel a imóvel — levantamento fotográfico da Fase 2),
+sem iluminação global (Lumen é Unreal/PC), geometria é extrusão da
+planta (sem sacadas, gradis, fiação detalhada) e o terreno é grade
+de ~14 m do MDT.
+
+### Fase 4 antecipada — pontos completos e atendente virtual (22/12/2026, na `develop`)
+
+Pedido do responsável após aprovar os conceitos de avatar/carro:
+colocar todos os pontos comerciais e públicos para contato e
+ativação futura, com atendente virtual (IA ou humano em home
+office). Entregue: 239 pontos (189 → 239; grupos e contato público
+do OSM no README), registro `data/partners.json` + fluxo em
+`docs/PARCEIROS.md`, pinos por grupo com legenda, 189 interiores
+com atendente no balcão e painel do ponto, avatar/carro novos dos
+conceitos aprovados. A "cidade viva" abaixo continua pendente.
+
 ### Fase 4 — Cidade viva
 
 - NPCs simples andando pelas calçadas; carros estacionados e

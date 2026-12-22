@@ -16,7 +16,7 @@
 | **Escala** | 1:1 (1 unidade do mundo = 1 metro real) |
 | **Construções reais** | 7.222 plantas do OpenStreetMap · 6.633 com altura medida por LiDAR (PE3D) |
 | **Vias reais** | 854 trechos · 340 ruas nomeadas |
-| **Pontos reais** | 189 (igrejas, mercados, lojas, órgãos…) |
+| **Pontos reais** | 239 comerciais e públicos (restaurantes, lojas, igrejas, Prefeitura, polícia, Correios…) — registro em [`data/partners.json`](data/partners.json) |
 | **Relevo** | Terreno real do LiDAR PE3D/MDT (as ladeiras de Olinda de verdade) |
 | **Status** | Protótipo navegável em desenvolvimento ativo |
 
@@ -145,6 +145,57 @@ reais, expandir é repetir o processo com um novo recorte geográfico — e
 refinar a fidelidade local de cada lugar.
 
 ## Estado atual — o que já existe
+
+### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (na `develop`, em teste)
+- **Todos os pontos comerciais e públicos do recorte: 239** (antes
+  189), extraídos do OSM como nó, via ou relação — alimentação 66,
+  comércio 40, cultura/turismo 32, público 32, lazer 21, religião 21,
+  hospedagem 18, serviços 8, saúde 1. Contato público do OSM quando
+  existe (28 com telefone, 12 com site, 13 com horário); 28 sem nome
+  no OSM entram identificados como tal, sem nome inventado.
+- **Registro de parceiros** [`data/partners.json`](data/partners.json)
+  (gerado por `tools/build_partners.py`, preserva o funil ao
+  regenerar): id estável, nome, categoria/grupo, lat/lon,
+  endereço/telefone/site públicos, status `nao_contatado`,
+  atendimento sugerido (IA ou humano) e serviços sugeridos por
+  categoria. Fluxo contatar → ativar → catálogo → atendente →
+  pedidos/Pix em [`docs/PARCEIROS.md`](docs/PARCEIROS.md).
+- **No jogo**: pinos coloridos por grupo (ligável/desligável, legenda
+  com contagens, só no entorno para não poluir), busca cobrindo os
+  239 pontos, 189 com porta/interior e **atendente virtual atrás do
+  balcão** (uniforme por tipo de ponto, idle de respiração) — o
+  futuro agente de IA ou humano em home office. Painel do ponto com
+  status "ainda não ativado", contato público e botão "Quero ativar
+  meu ponto" (placeholder documentado, não envia nada). Órgãos
+  públicos (Prefeitura, polícia, Correios, fórum, clínica, lotérica)
+  com interior de balcão/guichês/espera.
+- **Avatar e carro conforme os conceitos aprovados**: avatar de
+  proporções humanas reais (~1,75 m), camiseta/jeans/tênis com tecido
+  procedural, rosto com olhos/nariz/boca/orelhas/cabelo, cotovelo e
+  joelho animados; hatch vermelho de perfil extrudado, pintura
+  metálica com verniz, vidros com reflexo, faróis/lanternas, grade,
+  maçanetas, retrovisores, rodas com pneu e aro de liga, placa
+  genérica. Sem asset externo pago.
+
+### Refinamento visual e de alinhamento (na `develop`, em teste)
+- **Rua alinhada com a fachada real**: a largura genérica por classe
+  do OSM punha calçada dentro dos casarões nas ruas estreitas
+  (medido: 5,3% dos pontos de calçada dentro de uma planta). Agora
+  cada trecho mede a distância real até a fachada dos dois lados e
+  pista/calçada são limitadas a esse vão (invasão de calçada: 0%);
+  a fita da rua é subdividida a cada 6 m para seguir a ladeira, e
+  cruzamentos não tremem mais (z-fighting).
+- **Prédio assentado na ladeira**: a parede desce em fundação de
+  pedra até abaixo do terreno mais baixo da planta (antes 225
+  prédios flutuavam mais de 0,5 m na borda de baixo; agora 1, no
+  limite do clamp de 7 m).
+- **Visual menos "desenho"**: texturas procedurais com relevo
+  (bump) de reboco caiado com manchas/escorridos, telha cerâmica
+  peça a peça, paralelepípedo irregular, asfalto gasto com trincas,
+  calçada de concreto com juntas e grão de terreno; paleta colonial
+  dessaturada, vidro escuro nas janelas, oclusão de contato na base
+  dos prédios, copas de árvore irregulares e névoa de maresia.
+  Sem asset pago ou licenciado — tudo gerado em código, 100% Free.
 
 ### v0.2.0 — arquitetura colonial (atual)
 - **Casarões coloniais** sobre as plantas reais: telhado inclinado de telha
@@ -286,9 +337,10 @@ Deep-links úteis para conferência visual:
 | Ir a um ponto | Botões de referência, busca ou minimapa | Idem |
 
 O avatar nasce nos **Quatro Cantos** e o carro fica estacionado
-perto dali (quadrado azul no minimapa). Prédios com ponto nomeado
-de comércio/serviço têm porta na fachada da rua: aproxime-se e
-entre para ver o interior. Deep-links de conferência:
+perto dali (quadrado azul no minimapa). Os pinos coloridos são os
+239 pontos comerciais/públicos (botão **Pontos** liga/desliga, com
+legenda por grupo). Ponto com porta na fachada da rua: aproxime-se,
+entre, veja o atendente virtual no balcão e o painel do ponto. Deep-links de conferência:
 `?place=Mercado da Ribeira&mode=inside`, `?mode=car`,
 `?place=Igreja do Carmo&mode=fly&dist=90&height=35`.
 
@@ -305,14 +357,18 @@ olinda-virtual/
 │   └── style.css               # interface
 ├── tools/
 │   ├── fetch_osm.py            # baixa dados reais do OpenStreetMap
-│   └── build_world.py          # gera o mundo em metros 1:1 com relevo
+│   ├── build_world.py          # gera o mundo em metros 1:1 com relevo
+│   └── build_partners.py       # gera o registro de parceiros
 ├── public/data/
 │   └── olinda-sitio-historico.json   # mundo gerado (dados ODbL)
+├── data/
+│   └── partners.json           # registro de pontos p/ contato e ativação
 ├── docs/
 │   ├── ARQUITETURA.md          # decisões técnicas
 │   ├── FONTES_DE_DADOS.md      # fontes, licenças e limites
 │   ├── ROADMAP.md              # fases do projeto
 │   ├── PLANO-REFINAMENTO.md    # diagnóstico, referência e fases de fidelidade
+│   ├── PARCEIROS.md            # fluxo de ativação e atendente virtual
 │   ├── PROCESSO.md             # fluxo main/develop e organização
 │   └── images/                 # capturas do mundo
 ├── CHANGELOG.md                # histórico de versões
