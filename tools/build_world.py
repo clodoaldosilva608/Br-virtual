@@ -11,6 +11,9 @@ A origem é o centro do recorte. Assim, 1 unidade do Three.js = 1 metro.
 Fontes:
   - Ruas, construções e pontos: © OpenStreetMap contributors (ODbL 1.0)
   - Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM
+  - Altura real de prédios (onde há cobertura): PE3D/APAC — LiDAR de
+    Pernambuco (MDE-MDT), ver tools/pe3d_heights.py e
+    docs/FONTES_DE_DADOS.md. Sem cobertura, altura estimada por tipo.
 """
 from __future__ import annotations
 
@@ -193,6 +196,18 @@ def main() -> None:
     elevation = Elevation()
     terrain, height_at = build_terrain(elevation)
 
+    # Alturas reais do LiDAR PE3D, quando os rasters estão em
+    # data/raw/pe3d/ (gitignored). Ausência não quebra o build:
+    # todas as alturas voltam a ser estimadas e isso é registrado.
+    pe3d = None
+    try:
+        from pe3d_heights import Pe3dHeights
+
+        pe3d = Pe3dHeights()
+        print(f"PE3D: folha {pe3d.sheet} carregada (MDE-MDT, 1 m)")
+    except Exception as error:  # noqa: BLE001 - build segue sem PE3D
+        print(f"PE3D indisponível ({error}); alturas estimadas")
+
     buildings, roads, areas, pois = [], [], [], []
     seen_pois: set[tuple[str, int, int]] = set()
 
@@ -240,14 +255,28 @@ def main() -> None:
             if "building" in tags:
                 polygon = clean_polygon(projected)
                 if len(polygon) >= 3 and polygon_area(polygon) >= 8:
-                    buildings.append({
+                    height = parse_height(tags)
+                    building = {
                         "id": element["id"],
                         "name": name or None,
                         "kind": tags.get("building", "yes"),
-                        "height": parse_height(tags),
+                        "height": height,
                         "base": round(height_at(center_lat, center_lon), 1),
                         "polygon": polygon,
-                    })
+                    }
+                    if pe3d is not None:
+                        is_church = building["kind"] == "church" or name.startswith(
+                            ("Igreja", "Convento", "Mosteiro", "Catedral",
+                             "Capela", "Santuário")
+                        )
+                        real = pe3d.height_for_polygon(
+                            latlon, percentile=97.0 if is_church else 90.0
+                        )
+                        if real is not None:
+                            building["height"] = real
+                            # Ausência de hSrc = altura estimada.
+                            building["hSrc"] = "pe3d"
+                    buildings.append(building)
                     if name:
                         add_poi(name, tags.get("amenity") or tags.get("tourism")
                                 or "building", center_lat, center_lon)
@@ -295,11 +324,24 @@ def main() -> None:
             "attribution": [
                 "© OpenStreetMap contributors — ODbL 1.0 (openstreetmap.org/copyright)",
                 "Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM/GMTED2010/ETOPO1",
+                "Altura de prédios (onde marcada hSrc=pe3d): PE3D — Pernambuco Tridimensional/APAC, LiDAR (MDE-MDT)",
             ],
+            "pe3d": {
+                "sheet": pe3d.sheet if pe3d else None,
+                "note": (
+                    "A folha baixada cobre só a faixa leste do recorte; "
+                    "o Sítio Histórico aguarda a folha vizinha a oeste. "
+                    "Terreno segue SRTM até o MDT cobrir o recorte."
+                ) if pe3d else "rasters ausentes em data/raw/pe3d",
+            },
             "stats": {
                 "buildings": len(buildings), "roads": len(roads),
                 "areas": len(areas), "pois": len(pois),
                 "namedRoads": len({r['name'] for r in roads if r['name']}),
+                "heightsPe3d": sum(1 for b in buildings
+                                   if b.get("hSrc") == "pe3d"),
+                "heightsEstimated": sum(1 for b in buildings
+                                        if b.get("hSrc") != "pe3d"),
             },
         },
         "terrain": {

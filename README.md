@@ -353,10 +353,12 @@ GitHub** com as notas do que mudou, e entrada no
 
 ## Limitações honestas
 
-- **Altura e cor exatas de cada imóvel ainda são estimadas** pelo padrão
-  colonial (o OpenStreetMap raramente traz `height`/cor nesta área). A cor e
-  a fachada reais, imóvel a imóvel, pedem levantamento fotográfico — fase
-  posterior, começando pelos pontos-chave.
+- **Altura exata de cada imóvel ainda é estimada** pelo padrão colonial
+  na maior parte do recorte. O pipeline de altura medida do LiDAR do
+  PE3D já está integrado (469 prédios da faixa leste com altura real);
+  falta baixar a folha do Sítio Histórico. A cor e a fachada reais,
+  imóvel a imóvel, pedem levantamento fotográfico — fase posterior,
+  começando pelos pontos-chave.
 - Árvores ainda são cones verdes; ruas ainda sem calçada nem paralelepípedo.
 - Sem colisão com prédios, sem interiores, sem veículos dirigíveis ainda.
 - Sem contas, multijogador, chat, parceiros ou compras reais ainda.

@@ -16,6 +16,11 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
   faixa central e faixas de pedestres nas vias maiores, árvores com
   tronco e copa (palmeiras na orla), postes de iluminação com fios,
   céu em gradiente e sombra nítida ao redor da câmera.
+- **Fase 2 (parcial) — altura real via PE3D**: pipeline de alturas do
+  LiDAR do Pernambuco Tridimensional (`tools/pe3d_heights.py`,
+  MDE−MDT sobre a planta OSM). A folha baixada cobre a faixa leste do
+  recorte: 469 prédios com altura medida (`hSrc: "pe3d"`), restante
+  estimado até baixar a folha do Sítio Histórico.
 
 ## [0.2.0] — 2026-12-21
 

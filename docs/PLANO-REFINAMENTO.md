@@ -136,6 +136,19 @@ Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
 
 ### Fase 2 — Altura e cor reais, rua a rua
 
+> **Status em 22/12/2026 — pipeline pronto, cobertura parcial.** O
+> responsável fez o cadastro no PE3D e baixou MDE+MDT da quadrícula
+> 1091-OLINDA (folha `SC-25-V-A-III-1-NE-A-II`). Ao integrar, ficou
+> claro que essa folha cobre só a **faixa leste** do recorte
+> (Varadouro/orla): **469 de 7.222 prédios** já têm altura medida
+> (mediana 5,3 m; faixa 2,7–13,6 m), marcados `hSrc: "pe3d"`; os
+> demais seguem estimados. O Sítio Histórico (Sé, Quatro Cantos,
+> Carmo) está na folha vizinha **a oeste**, ainda não baixada — é o
+> próximo download (quadrículas cobrindo E 294.666–296.736,
+> N 9.112.593–9.114.795). Com os arquivos em `data/raw/pe3d/`, o
+> pipeline (`tools/pe3d_heights.py`) aplica sozinho. Terreno segue
+> SRTM até o MDT cobrir o recorte.
+
 - Baixar MDT/MDS do PE3D (cadastro do responsável) e derivar a
   **altura medida de cada prédio** (`MDS − MDT` sobre a planta OSM);
   onde o LiDAR falhar, manter a estimativa e marcar como estimada.
