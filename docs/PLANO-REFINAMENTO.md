@@ -162,16 +162,35 @@ Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
   com a foto de referência lado a lado; divergências listadas imóvel a
   imóvel quando houver.
 
-### Fase 3 — Entrar na cidade
+### Fase 3 — Entrar na cidade ✅ (na `develop`, aguardando aprovação)
 
-- **Colisão** com prédios e limites do recorte; avatar melhor
-  (proporção, animação simples de andar).
-- **Entrar em lojas**: interiores modulares por categoria (mercado,
-  farmácia, bar, loja) atrás da fachada real; porta que abre.
-- Placas e nomes reais **só de comércios parceiros autorizados**;
-  sem parceria, fachada genérica sem marca.
-- Critério de aceite: andar dos Quatro Cantos até uma loja parceira,
-  entrar, ver prateleiras e sair, sem atravessar parede, no celular.
+- **Avatar em terceira pessoa** com braços/pernas animados
+  proceduralmente, nasce nos Quatro Cantos; câmera segue atrás
+  (arrastar gira, roda/pinça aproxima, encurta se houver prédio no
+  caminho). Modo voar mantido (`F`/botão) para vista de cima.
+- **Controles**: WASD/setas relativo à câmera, `Shift` corre,
+  `Espaço` pula com gravidade sobre o terreno MDT (ladeiras),
+  `E` interage. Celular: joystick + botões Entrar/Pular/Correr.
+- **Colisão** círculo × planta real dos 7.222 prédios (grade
+  espacial, desliza na parede) e limite do recorte.
+- **Entrar nos prédios**: landmarks e POIs nomeados de
+  comércio/serviço têm porta na fachada voltada para a rua, placa
+  com o nome real ao aproximar e **interior gerado sob demanda**
+  dentro da planta real (loja, restaurante/bar, igreja, mercado ou
+  genérico: piso, paredes, teto, balcão/prateleiras/mesas/bancos,
+  luz interna). Sair pela mesma porta. Prédio sem POI continua
+  fechado, com colisão total.
+- **Veículo dirigível**: hatch estacionado perto dos Quatro Cantos
+  (marcado no minimapa e com placa), entrar/sair com `E`,
+  acelerar/frear/ré, direção proporcional à velocidade, rodas que
+  giram/viram, inclinação na ladeira, colisão com prédios,
+  câmera atrás e velocímetro no HUD.
+- Placas e nomes reais **só de comércios parceiros autorizados**
+  quando houver comércio de verdade; por ora a placa usa o nome
+  público do POI do OpenStreetMap, sem marca/logotipo.
+- Critério de aceite: andar dos Quatro Cantos até uma loja,
+  entrar, ver prateleiras e sair, sem atravessar parede, no
+  celular; e dirigir pelas ruas sem atravessar prédio.
 
 ### Fase 4 — Cidade viva
 

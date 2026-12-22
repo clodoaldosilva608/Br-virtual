@@ -23,6 +23,14 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
   **6.633 dos 7.222 prédios (91,8%) com altura medida**
   (`hSrc: "pe3d"`; Carmo 20,2 m, Sé 17,3 m) e **terreno vindo do
   MDT** em 85,9% da grade (SRTM só fora da cobertura).
+- **Fase 3 — entrar na cidade**: avatar em terceira pessoa com
+  membros animados, câmera que segue atrás, correr/pular com
+  gravidade nas ladeiras, **colisão com os prédios reais**,
+  **portas interagíveis** nos landmarks/POIs de comércio e serviço
+  com **interior gerado sob demanda** dentro da planta real (loja,
+  restaurante, igreja, mercado, genérico) e **carro dirigível**
+  estacionado nos Quatro Cantos, com velocímetro e colisão.
+  Controles de toque com botões Entrar/Pular/Correr.
 
 ## [0.2.0] — 2026-12-21
 

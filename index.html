@@ -40,14 +40,23 @@
           <button id="labels-toggle" type="button">Rótulos: sim</button>
         </div>
         <p class="help">
-          <b>W A S D</b> ou setas para mover · arraste para olhar · roda do mouse
-          para aproximar · <b>Shift</b> acelera · <b>Q/E</b> desce/sobe no modo voar.
-          No celular: joystick para andar, arraste para olhar, pinça para aproximar.
+          <b>W A S D</b> ou setas para andar · arraste para olhar · roda do mouse
+          aproxima · <b>Shift</b> corre · <b>Espaço</b> pula · <b>E</b> entra/sai
+          de prédio e do carro · <b>F</b> voa (Q/E desce/sobe).
+          No celular: joystick anda/dirige, arraste para olhar, pinça aproxima
+          e use os botões na tela.
         </p>
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
       </section>
 
       <div id="joystick" aria-label="Joystick para andar"><div id="joystick-knob"></div></div>
+      <div id="touch-actions" aria-label="Ações">
+        <button id="btn-interact" type="button">Entrar</button>
+        <button id="btn-jump" type="button">Pular</button>
+        <button id="btn-run" type="button">Correr</button>
+      </div>
+      <div id="prompt" role="status"></div>
+      <div id="speed" aria-label="Velocímetro"></div>
       <footer id="attribution"></footer>
       <div id="loading">Construindo Olinda a partir do mapa real…</div>
     </div>

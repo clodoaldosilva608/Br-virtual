@@ -6,6 +6,11 @@ import { buildBuildings, type Building, type Road } from "./buildings";
 import {
   buildStreets, buildVegetation, buildStreetLights, createSky,
 } from "./streets";
+import {
+  CollisionWorld, buildEnterables, buildDoorMarkers, buildInterior,
+  createAvatar, createCar, createSign, disposeGroup, pointInPolygon,
+  type Enterable,
+} from "./gameplay";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
@@ -40,9 +45,10 @@ const attributionEl = document.querySelector<HTMLElement>("#attribution")!;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75));
+const shotMode = new URLSearchParams(window.location.search).has("shot");
+renderer.setPixelRatio(shotMode ? 0.65 : Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !shotMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -221,24 +227,40 @@ async function main(): Promise<void> {
   scene.add(buildVegetation(world.areas, heightAt));
   scene.add(buildStreetLights(world.roads, heightAt));
 
-  // Avatar provisório: nasce nos Quatro Cantos.
+  // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
-  const player = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.42, 1.05, 6, 12),
-    new THREE.MeshStandardMaterial({ color: 0xe4572e, roughness: 0.7 }),
+  const collision = new CollisionWorld(world.buildings);
+  const enterables = buildEnterables(
+    [...world.landmarks, ...world.pois], collision, world.roads, heightAt,
   );
-  body.position.y = 1.05;
-  body.castShadow = true;
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.34, 20, 14),
-    new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.8 }),
-  );
-  head.position.y = 2.05;
-  head.castShadow = true;
-  player.add(body, head);
+  scene.add(buildDoorMarkers(enterables));
+
+  const avatar = createAvatar();
+  const player = avatar.group;
   player.position.set(start.x, heightAt(start.x, start.z), start.z);
+  collision.resolve(player.position, 0.45);
+  player.position.y = heightAt(player.position.x, player.position.z);
   scene.add(player);
+
+  const car = createCar();
+  // Carro estacionado perto dos Quatro Cantos, sobre a rua mais próxima.
+  {
+    let bx = start.x + 14, bz = start.z + 10, best = Infinity;
+    for (const road of world.roads) {
+      for (const p of road.points) {
+        const d = (p[0] - (start.x + 16)) ** 2 + (p[2] - (start.z + 12)) ** 2;
+        if (d < best) { best = d; bx = p[0]; bz = p[2]; }
+      }
+    }
+    car.group.position.set(bx, heightAt(bx, bz), bz);
+    collision.resolve(car.group.position, 1.7);
+    car.group.position.y = heightAt(car.group.position.x, car.group.position.z);
+    car.group.rotation.y = Math.atan2(start.x - bx, start.z - bz) + Math.PI / 2;
+  }
+  scene.add(car.group);
+  const carSign = createSign("🚗 Seu carro");
+  carSign.scale.setScalar(0.72);
+  scene.add(carSign);
 
   const stats = world.meta.stats;
   statsEl.textContent =
@@ -257,16 +279,38 @@ async function main(): Promise<void> {
     return { place, el };
   });
 
-  const flyTo = (place: Place, distance = 150, height = 95, yawDegrees = 135): void => {
-    const target = new THREE.Vector3(place.x, place.y + 4, place.z);
-    controls.target.copy(target);
-    const yaw = THREE.MathUtils.degToRad(yawDegrees);
-    camera.position.set(
-      place.x + Math.cos(yaw) * distance,
-      place.y + height,
-      place.z + Math.sin(yaw) * distance,
-    );
+  // Estado de jogo (Fase 3).
+  type Mode = "andar" | "voar" | "carro";
+  let mode: Mode = "andar";
+  let camYaw = Math.PI * 0.75;
+  let camPitch = 0.32;
+  let camDist = 11;
+  let velY = 0;
+  let grounded = true;
+  let carSpeed = 0;
+  let carSteer = 0;
+  let inside: Enterable | null = null;
+  let interiorGroup: THREE.Group | null = null;
+  let runToggle = false;
+
+  const modeButton = document.querySelector<HTMLButtonElement>("#mode")!;
+  const promptEl = document.querySelector<HTMLDivElement>("#prompt")!;
+  const speedEl = document.querySelector<HTMLDivElement>("#speed")!;
+  const interactButton = document.querySelector<HTMLButtonElement>("#btn-interact")!;
+
+  const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
+    if (inside) exitInterior();
+    if (mode === "carro") exitCar();
+    mode = "andar";
+    modeButton.textContent = "Modo: andar";
+    controls.enabled = false;
     player.position.set(place.x, heightAt(place.x, place.z), place.z);
+    collision.resolve(player.position, 0.45);
+    player.position.y = heightAt(player.position.x, player.position.z);
+    velY = 0;
+    camDist = THREE.MathUtils.clamp(distance, 5, 60);
+    if (yawDegrees !== undefined) camYaw = THREE.MathUtils.degToRad(yawDegrees);
+    player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
     streetEl.textContent = place.name;
   };
 
@@ -303,14 +347,10 @@ async function main(): Promise<void> {
     if (place) flyTo(place, 110, 70);
   });
 
-  let walkMode = true;
-  const modeButton = document.querySelector<HTMLButtonElement>("#mode")!;
-  modeButton.addEventListener("click", () => {
-    walkMode = !walkMode;
-    modeButton.textContent = walkMode ? "Modo: andar" : "Modo: voar";
-  });
+  modeButton.addEventListener("click", () => toggleFly());
   document.querySelector<HTMLButtonElement>("#top")!
     .addEventListener("click", () => {
+      if (mode !== "voar") toggleFly();
       controls.target.copy(player.position);
       camera.position.set(player.position.x, player.position.y + 900, player.position.z + 1);
     });
@@ -321,7 +361,153 @@ async function main(): Promise<void> {
     labelsEl.style.display = showLabels ? "block" : "none";
   });
 
-  drawMinimap(world, player);
+
+  // --- Interações: entrar/sair de prédios e do carro ---
+  const nearestEnterable = (): Enterable | null => {
+    let best: Enterable | null = null;
+    let bestD = 4.2;
+    for (const e of enterables) {
+      const d = Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
+  };
+  const nearCar = (): boolean =>
+    Math.hypot(car.group.position.x - player.position.x,
+      car.group.position.z - player.position.z) < 4.5;
+
+  function enterInterior(e: Enterable): void {
+    inside = e;
+    interiorGroup = buildInterior(e);
+    scene.add(interiorGroup);
+    const [ox, oz] = e.outward;
+    player.position.set(
+      e.door.x - ox * 6.5, e.base + 0.16, e.door.z - oz * 6.5,
+    );
+    collision.resolveInside(player.position, e.polygon, 0.9);
+    player.rotation.y = Math.atan2(-ox, -oz);
+    camYaw = Math.atan2(ox, oz);
+    camDist = 6; camPitch = 0.22;
+    velY = 0;
+    streetEl.textContent = e.place.name;
+  }
+  function exitInterior(): void {
+    if (!inside) return;
+    const e = inside;
+    inside = null;
+    if (interiorGroup) { scene.remove(interiorGroup); disposeGroup(interiorGroup); interiorGroup = null; }
+    player.position.set(
+      e.door.x + e.outward[0] * 1.6, 0, e.door.z + e.outward[1] * 1.6,
+    );
+    collision.resolve(player.position, 0.45, e.building?.id);
+    player.position.y = heightAt(player.position.x, player.position.z);
+    camYaw = Math.atan2(-e.outward[0], -e.outward[1]);
+  }
+  function enterCar(): void {
+    mode = "carro";
+    player.visible = false;
+    carSpeed = 0;
+    camDist = Math.max(camDist, 13);
+    modeButton.textContent = "Modo: carro";
+    speedEl.style.display = "block";
+  }
+  function exitCar(): void {
+    mode = "andar";
+    const side = new THREE.Vector3(1, 0, 0)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), car.group.rotation.y);
+    player.position.copy(car.group.position).addScaledVector(side, 2.2);
+    collision.resolve(player.position, 0.45);
+    player.position.y = heightAt(player.position.x, player.position.z);
+    player.visible = true;
+    carSpeed = 0;
+    modeButton.textContent = "Modo: andar";
+    speedEl.style.display = "none";
+  }
+  function toggleFly(): void {
+    if (mode === "voar") {
+      mode = "andar";
+      controls.enabled = false;
+      modeButton.textContent = "Modo: andar";
+    } else {
+      if (mode === "carro") exitCar();
+      mode = "voar";
+      controls.enabled = true;
+      controls.target.copy(player.position).y += 3;
+      modeButton.textContent = "Modo: voar";
+    }
+  }
+  function interact(): void {
+    if (mode === "carro") { exitCar(); return; }
+    if (mode !== "andar") return;
+    if (inside) {
+      const d = Math.hypot(inside.door.x - player.position.x,
+        inside.door.z - player.position.z);
+      if (d < 4.5) exitInterior();
+      return;
+    }
+    const e = nearestEnterable();
+    if (e && (!nearCar() ||
+        Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z) <
+        Math.hypot(car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z))) {
+      enterInterior(e);
+    } else if (nearCar()) {
+      enterCar();
+    }
+  }
+
+  // Câmera de terceira pessoa: arrastar gira, roda/pinça aproxima.
+  const camPointers = new Map<number, { x: number; y: number }>();
+  let pinchDist = 0;
+  renderer.domElement.addEventListener("pointerdown", (event) => {
+    if (mode === "voar") return;
+    camPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  });
+  renderer.domElement.addEventListener("pointermove", (event) => {
+    const prev = camPointers.get(event.pointerId);
+    if (!prev || mode === "voar") return;
+    camPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (camPointers.size === 2) {
+      const [a, b] = [...camPointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0) {
+        camDist = THREE.MathUtils.clamp(camDist * (pinchDist / d), 3.5, 60);
+      }
+      pinchDist = d;
+      return;
+    }
+    camYaw -= (event.clientX - prev.x) * 0.0052;
+    camPitch = THREE.MathUtils.clamp(
+      camPitch + (event.clientY - prev.y) * 0.004, -0.08, 1.25,
+    );
+  });
+  const endCamPointer = (event: PointerEvent): void => {
+    camPointers.delete(event.pointerId);
+    if (camPointers.size < 2) pinchDist = 0;
+  };
+  renderer.domElement.addEventListener("pointerup", endCamPointer);
+  renderer.domElement.addEventListener("pointercancel", endCamPointer);
+  renderer.domElement.addEventListener("wheel", (event) => {
+    if (mode === "voar") return;
+    event.preventDefault();
+    camDist = THREE.MathUtils.clamp(camDist * (1 + Math.sign(event.deltaY) * 0.1), 3.5, 60);
+  }, { passive: false });
+
+  // Botões de toque.
+  const jumpButton = document.querySelector<HTMLButtonElement>("#btn-jump")!;
+  const runButton = document.querySelector<HTMLButtonElement>("#btn-run")!;
+  let jumpQueued = false;
+  jumpButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    jumpQueued = true;
+  });
+  runButton.addEventListener("click", () => {
+    runToggle = !runToggle;
+    runButton.classList.toggle("active", runToggle);
+  });
+  interactButton.addEventListener("click", () => interact());
+
+  drawMinimap(world, player, car.group);
   const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!;
   minimap.addEventListener("click", (event) => {
     const rect = minimap.getBoundingClientRect();
@@ -332,7 +518,12 @@ async function main(): Promise<void> {
 
   const keys = new Set<string>();
   window.addEventListener("keydown", (event) => {
-    if ((event.target as HTMLElement).tagName !== "INPUT") keys.add(event.key.toLowerCase());
+    if ((event.target as HTMLElement).tagName === "INPUT") return;
+    const key = event.key.toLowerCase();
+    if (key === " ") { event.preventDefault(); jumpQueued = true; }
+    if (key === "e" && !event.repeat) interact();
+    if (key === "f" && !event.repeat) toggleFly();
+    keys.add(key);
   });
   window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 
@@ -384,16 +575,17 @@ async function main(): Promise<void> {
       const d = (point.x - player.position.x) ** 2 + (point.z - player.position.z) ** 2;
       if (d < bestDistance) { bestDistance = d; best = point.name; }
     }
-    if (best && bestDistance < 90 ** 2) streetEl.textContent = best;
+    if (!inside && best && bestDistance < 90 ** 2) streetEl.textContent = best;
     const lat = world.meta.origin.lat - player.position.z / 110574;
     const lon = world.meta.origin.lon +
       player.position.x / (111320 * Math.cos(world.meta.origin.lat * Math.PI / 180));
     coordsEl.textContent =
       `${lat.toFixed(5)}, ${lon.toFixed(5)} · altitude ${player.position.y.toFixed(0)} m`;
-    drawMinimap(world, player);
+    drawMinimap(world, player, car.group);
   };
 
-  // Deep-link para conferência visual: ?place=Igreja do Carmo&dist=90&height=35
+  // Deep-links de conferência visual:
+  // ?place=Igreja do Carmo&dist=16&yaw=135 · &mode=car · &mode=inside · &mode=fly
   const params = new URLSearchParams(window.location.search);
   const wanted = params.get("place")?.toLowerCase();
   const initial = wanted
@@ -403,10 +595,31 @@ async function main(): Promise<void> {
     : start;
   flyTo(
     initial,
-    Number(params.get("dist")) || 230,
-    Number(params.get("height")) || 150,
-    Number(params.get("yaw")) || 135,
+    Number(params.get("dist")) || 13,
+    0,
+    params.get("yaw") ? Number(params.get("yaw")) : undefined,
   );
+  const wantedMode = params.get("mode");
+  if (wantedMode === "fly") {
+    toggleFly();
+    const dist = Number(params.get("dist")) || 230;
+    const height = Number(params.get("height")) || 150;
+    const yaw = THREE.MathUtils.degToRad(Number(params.get("yaw")) || 135);
+    controls.target.set(initial.x, initial.y + 4, initial.z);
+    camera.position.set(
+      initial.x + Math.cos(yaw) * dist, initial.y + height,
+      initial.z + Math.sin(yaw) * dist,
+    );
+  } else if (wantedMode === "car") {
+    player.position.copy(car.group.position);
+    enterCar();
+    carSpeed = Number(params.get("speed")) || 0;
+  } else if (wantedMode === "inside") {
+    const target = enterables.find(
+      (e) => e.place.name.toLowerCase() === initial.name.toLowerCase(),
+    ) ?? enterables[0];
+    if (target) enterInterior(target);
+  }
   loadingEl.classList.add("done");
 
   const clock = new THREE.Clock();
@@ -417,42 +630,191 @@ async function main(): Promise<void> {
   const animate = (): void => {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
-    const speed = (keys.has("shift") ? 95 : 28) * dt;
 
-    camera.getWorldDirection(forward);
-    forward.y = 0;
-    forward.normalize();
-    right.crossVectors(forward, new THREE.Vector3(0, 1, 0)).negate();
-    movement.set(0, 0, 0);
-    if (keys.has("w") || keys.has("arrowup")) movement.add(forward);
-    if (keys.has("s") || keys.has("arrowdown")) movement.sub(forward);
-    if (keys.has("a") || keys.has("arrowleft")) movement.sub(right);
-    if (keys.has("d") || keys.has("arrowright")) movement.add(right);
-    if (joystick.x || joystick.y) {
-      movement.addScaledVector(forward, -joystick.y);
-      movement.addScaledVector(right, joystick.x);
-    }
+    // Entrada: teclado + joystick, relativo à câmera.
+    let inputX = 0, inputY = 0;
+    if (keys.has("w") || keys.has("arrowup")) inputY += 1;
+    if (keys.has("s") || keys.has("arrowdown")) inputY -= 1;
+    if (keys.has("a") || keys.has("arrowleft")) inputX -= 1;
+    if (keys.has("d") || keys.has("arrowright")) inputX += 1;
+    inputX += joystick.x;
+    inputY += -joystick.y;
+    const inputLen = Math.hypot(inputX, inputY);
+    if (inputLen > 1) { inputX /= inputLen; inputY /= inputLen; }
+    const running = keys.has("shift") || runToggle;
 
-    if (movement.lengthSq() > 0) {
-      movement.normalize().multiplyScalar(speed);
-      if (walkMode) {
-        player.position.add(movement);
-        player.position.y = heightAt(player.position.x, player.position.z);
-        player.rotation.y = Math.atan2(movement.x, movement.z);
-        camera.position.add(movement);
-        controls.target.copy(player.position).y += 3;
-      } else {
+    if (mode === "voar") {
+      const speed = (running ? 150 : 55) * dt;
+      camera.getWorldDirection(forward);
+      forward.y = 0;
+      forward.normalize();
+      right.crossVectors(forward, new THREE.Vector3(0, 1, 0)).negate();
+      movement.set(0, 0, 0)
+        .addScaledVector(forward, inputY)
+        .addScaledVector(right, inputX);
+      if (movement.lengthSq() > 0) {
+        movement.normalize().multiplyScalar(speed);
         camera.position.add(movement);
         controls.target.add(movement);
       }
+      if (keys.has("q") || keys.has("e")) {
+        const dy = (keys.has("e") ? speed : -speed);
+        camera.position.y += dy;
+        controls.target.y += dy;
+      }
+      controls.update();
+    } else if (mode === "carro") {
+      // Dirigir: acelerar/frear/ré + direção proporcional à velocidade.
+      const throttle = inputY;
+      const accel = throttle > 0 ? 11 : throttle < 0 ? (carSpeed > 0.5 ? -22 : -7) : 0;
+      carSpeed += accel * dt;
+      carSpeed -= carSpeed * 0.55 * dt; // arrasto
+      if (!throttle && Math.abs(carSpeed) < 0.4) carSpeed = 0;
+      carSpeed = THREE.MathUtils.clamp(carSpeed, -9, running ? 30 : 21);
+      const steerTarget = -inputX * 0.55;
+      carSteer += (steerTarget - carSteer) * Math.min(1, dt * 8);
+      if (Math.abs(carSpeed) > 0.05) {
+        car.group.rotation.y +=
+          (carSpeed / 2.75) * Math.tan(carSteer) * dt *
+          (Math.abs(carSpeed) > 14 ? 0.62 : 1);
+      }
+      const heading = car.group.rotation.y;
+      car.group.position.x += Math.sin(heading) * carSpeed * dt;
+      car.group.position.z += Math.cos(heading) * carSpeed * dt;
+      car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
+      car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
+      if (collision.resolve(car.group.position, 1.65)) carSpeed *= 0.35;
+      const groundY = heightAt(car.group.position.x, car.group.position.z);
+      car.group.position.y += (groundY - car.group.position.y) * Math.min(1, dt * 10);
+      // Inclinação seguindo a ladeira.
+      const fx = Math.sin(heading), fz = Math.cos(heading);
+      const hFront = heightAt(car.group.position.x + fx * 2, car.group.position.z + fz * 2);
+      const hBack = heightAt(car.group.position.x - fx * 2, car.group.position.z - fz * 2);
+      const hLeft = heightAt(car.group.position.x - fz * 1.2, car.group.position.z + fx * 1.2);
+      const hRight = heightAt(car.group.position.x + fz * 1.2, car.group.position.z - fx * 1.2);
+      car.group.rotation.x = -Math.atan2(hFront - hBack, 4) * 0.85;
+      car.group.rotation.z = Math.atan2(hRight - hLeft, 2.4) * 0.7;
+      for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.34) * dt;
+      for (const pivot of car.frontPivots) pivot.rotation.y = carSteer;
+      player.position.copy(car.group.position);
+      speedEl.innerHTML =
+        `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b><span>km/h</span>`;
+      // Câmera atrás do carro, seguindo a direção com suavização.
+      const desiredYaw = heading + Math.PI;
+      let yawDiff = desiredYaw - camYaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      if (camPointers.size === 0) camYaw += yawDiff * Math.min(1, dt * 2.2);
+    } else {
+      // Andar/correr com gravidade, pulo e colisão.
+      const maxSpeed = running ? 8.5 : 4.2;
+      const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+      // Frente da câmera no plano: de trás do avatar para onde ele olha.
+      const fx = -sin, fz = -cos;
+      const rx = -fz, rz = fx;
+      const moveX = fx * inputY + rx * inputX;
+      const moveZ = fz * inputY + rz * inputX;
+      const moveLen = Math.hypot(moveX, moveZ);
+      const speedNow = Math.min(moveLen, 1) * maxSpeed;
+      if (moveLen > 0.05) {
+        player.position.x += (moveX / (moveLen || 1)) * speedNow * dt;
+        player.position.z += (moveZ / (moveLen || 1)) * speedNow * dt;
+        const targetYaw = Math.atan2(moveX, moveZ);
+        let diff = targetYaw - player.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        player.rotation.y += diff * Math.min(1, dt * 12);
+      }
+      player.position.x = THREE.MathUtils.clamp(player.position.x, t.minX + 4, t.maxX - 4);
+      player.position.z = THREE.MathUtils.clamp(player.position.z, t.minZ + 4, t.maxZ - 4);
+      if (inside) {
+        collision.resolveInside(player.position, inside.polygon, 0.85);
+      } else {
+        collision.resolve(player.position, 0.45);
+      }
+      const floorY = inside
+        ? inside.base + 0.16
+        : heightAt(player.position.x, player.position.z);
+      if (jumpQueued && grounded) {
+        velY = 5.6;
+        grounded = false;
+      }
+      jumpQueued = false;
+      if (!grounded || player.position.y > floorY + 0.02) {
+        velY -= 16 * dt;
+        player.position.y += velY * dt;
+        if (player.position.y <= floorY) {
+          player.position.y = floorY;
+          velY = 0;
+          grounded = true;
+        }
+      } else {
+        // Segue a ladeira suavemente ao subir/descer.
+        player.position.y += (floorY - player.position.y) * Math.min(1, dt * 16);
+        grounded = true;
+      }
+      avatar.update(dt, speedNow, grounded);
     }
-    if (!walkMode && (keys.has("q") || keys.has("e"))) {
-      const dy = (keys.has("e") ? speed : -speed);
-      camera.position.y += dy;
-      controls.target.y += dy;
+    if (mode !== "andar") jumpQueued = false;
+
+    // Câmera de terceira pessoa (andar/carro), sem ficar presa na parede.
+    if (mode !== "voar") {
+      const focus = (mode === "carro" ? car.group.position : player.position).clone();
+      focus.y += mode === "carro" ? 1.7 : 1.75;
+      let dist = camDist;
+      const dir = new THREE.Vector3(
+        Math.sin(camYaw) * Math.cos(camPitch),
+        Math.sin(camPitch),
+        Math.cos(camYaw) * Math.cos(camPitch),
+      );
+      if (!inside) {
+        // Encurta a câmera se houver prédio entre ela e o avatar.
+        for (let d = 2; d <= dist; d += 1.5) {
+          const px = focus.x + dir.x * d, pz = focus.z + dir.z * d;
+          const py = focus.y + dir.y * d;
+          const hit = collision.buildingAt(px, pz);
+          if (hit && py < hit.base + hit.height) { dist = Math.max(2.2, d - 1.2); break; }
+        }
+      } else {
+        dist = Math.min(dist, 6);
+        // Câmera sempre dentro do footprint: encurta até caber.
+        while (dist > 1.8 &&
+            !pointInPolygon(focus.x + dir.x * dist, focus.z + dir.z * dist, inside.polygon)) {
+          dist *= 0.72;
+        }
+      }
+      const desired = focus.clone().addScaledVector(dir, dist);
+      const minY = heightAt(desired.x, desired.z) + 0.7;
+      if (!inside && desired.y < minY) desired.y = minY;
+      camera.position.lerp(desired, Math.min(1, dt * 9));
+      camera.lookAt(focus);
+      controls.target.copy(focus);
     }
 
-    controls.update();
+    // Prompt de interação + placa do carro.
+    let prompt = "";
+    if (mode === "carro") {
+      prompt = "E ou botão Entrar: sair do carro";
+      interactButton.textContent = "Sair";
+    } else if (mode === "andar") {
+      if (inside) {
+        const d = Math.hypot(inside.door.x - player.position.x,
+          inside.door.z - player.position.z);
+        if (d < 4.5) prompt = `E ou botão: sair de ${inside.place.name}`;
+        interactButton.textContent = "Sair";
+      } else {
+        const e = nearestEnterable();
+        if (e) prompt = `E ou botão: entrar em ${e.place.name}`;
+        else if (nearCar()) prompt = "E ou botão: entrar no carro 🚗";
+        interactButton.textContent = "Entrar";
+      }
+    }
+    promptEl.textContent = prompt;
+    promptEl.style.display = prompt ? "block" : "none";
+    carSign.position.copy(car.group.position).y += 3.1;
+    carSign.visible = mode !== "carro" &&
+      car.group.position.distanceTo(player.position) < 130;
+    if (carSign.visible) carSign.lookAt(camera.position.x, carSign.position.y, camera.position.z);
 
     // Caixa de sombra acompanha o alvo, encaixada numa grade de 16 m
     // para a sombra não tremer enquanto anda.
@@ -480,12 +842,18 @@ async function main(): Promise<void> {
     (window as unknown as { __olindaStats?: object }).__olindaStats = {
       triangles: renderer.info.render.triangles,
       calls: renderer.info.render.calls,
+      mode,
+      enterables: enterables.length,
+      inside: inside?.place.name ?? null,
+      player: [player.position.x, player.position.y, player.position.z],
+      car: [car.group.position.x, car.group.position.y, car.group.position.z],
+      carSpeedKmh: Math.round(Math.abs(carSpeed * 3.6)),
     };
   };
   animate();
 }
 
-function drawMinimap(world: World, player: THREE.Group): void {
+function drawMinimap(world: World, player: THREE.Group, carGroup?: THREE.Group): void {
   const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
   if (!canvasEl) return;
   const ctx = canvasEl.getContext("2d")!;
@@ -514,6 +882,13 @@ function drawMinimap(world: World, player: THREE.Group): void {
       else ctx.lineTo(sx(p[0]), sz(p[2]));
     });
     ctx.stroke();
+  }
+  if (carGroup) {
+    ctx.fillStyle = "#24507e";
+    ctx.fillRect(sx(carGroup.position.x) - 4, sz(carGroup.position.z) - 4, 8, 8);
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sx(carGroup.position.x) - 4, sz(carGroup.position.z) - 4, 8, 8);
   }
   ctx.fillStyle = "#e4572e";
   ctx.beginPath();

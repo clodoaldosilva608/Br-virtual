@@ -278,9 +278,19 @@ Deep-links úteis para conferência visual:
 | Andar | `W A S D` ou setas | Joystick na tela |
 | Olhar | Arrastar o mouse | Arrastar o dedo |
 | Aproximar | Roda do mouse | Pinça |
-| Acelerar | `Shift` | — |
-| Subir/descer (modo voar) | `Q` / `E` | — |
+| Correr | `Shift` | Botão **Correr** |
+| Pular | `Espaço` | Botão **Pular** |
+| Entrar/sair de prédio ou do carro | `E` perto da porta/carro | Botão **Entrar/Sair** |
+| Dirigir | `W/S` acelera/freia, `A/D` vira | Joystick (cima/baixo acelera, lados viram) |
+| Voar (vista de cima) | `F` ou botão de modo; `Q`/`E` desce/sobe | Botão de modo |
 | Ir a um ponto | Botões de referência, busca ou minimapa | Idem |
+
+O avatar nasce nos **Quatro Cantos** e o carro fica estacionado
+perto dali (quadrado azul no minimapa). Prédios com ponto nomeado
+de comércio/serviço têm porta na fachada da rua: aproxime-se e
+entre para ver o interior. Deep-links de conferência:
+`?place=Mercado da Ribeira&mode=inside`, `?mode=car`,
+`?place=Igreja do Carmo&mode=fly&dist=90&height=35`.
 
 ## Estrutura do repositório
 
@@ -288,7 +298,8 @@ Deep-links úteis para conferência visual:
 olinda-virtual/
 ├── index.html                  # página e HUD
 ├── src/
-│   ├── main.ts                 # cena, avatar, controles, minimapa, busca
+│   ├── main.ts                 # cena, controles, câmera, HUD, minimapa, busca
+│   ├── gameplay.ts             # avatar, colisão, portas, interiores, carro
 │   ├── buildings.ts            # arquitetura: casarões, igrejas, telhados
 │   ├── streets.ts              # ruas, calçadas, árvores, postes, céu
 │   └── style.css               # interface
