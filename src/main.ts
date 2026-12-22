@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import "./style.css";
 import { buildBuildings, type Building, type Road } from "./buildings";
 import {
@@ -60,6 +61,14 @@ renderer.toneMappingExposure = 1.02;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xc3d9e2);
+// Ambiente neutro via PMREM só para reflexos (vidros, pintura, cromados):
+// intensidade baixa para não lavar a luz do sol nem a cidade.
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.35;
+  pmrem.dispose();
+}
 // Névoa de maresia: horizonte levemente quente, começa mais perto.
 scene.fog = new THREE.Fog(0xdfe7dd, 850, 4200);
 

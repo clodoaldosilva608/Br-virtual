@@ -889,21 +889,183 @@ function limb(
   return mesh;
 }
 
+/** Tela central: mapa de Olinda + rádio, desenhados em canvas. */
+function screenTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512; canvas.height = 320;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#0d1b26";
+  ctx.fillRect(0, 0, 512, 320);
+  // Mapa estilizado: mar à direita, ruas e rota.
+  ctx.fillStyle = "#123a4d";
+  ctx.fillRect(372, 0, 140, 320);
+  ctx.strokeStyle = "rgba(190,215,230,0.5)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 7; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, 34 + i * 44);
+    ctx.bezierCurveTo(130, 20 + i * 46, 250, 58 + i * 40, 386, 30 + i * 44);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(36 + i * 52, 0);
+    ctx.lineTo(10 + i * 58, 320);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#ffb03a";
+  ctx.lineWidth = 7;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(58, 286);
+  ctx.bezierCurveTo(150, 220, 196, 196, 262, 140);
+  ctx.lineTo(330, 78);
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(58, 286, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#e5483c";
+  ctx.beginPath(); ctx.arc(330, 78, 11, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(330, 78, 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.font = "700 25px system-ui, sans-serif";
+  ctx.fillText("Sítio Histórico · Olinda", 26, 42);
+  ctx.font = "500 20px system-ui, sans-serif";
+  ctx.fillStyle = "#a9c6d4";
+  ctx.fillText("1,2 km · 4 min", 26, 72);
+  // Barra inferior: rádio e relógio.
+  ctx.fillStyle = "rgba(6,14,20,0.92)";
+  ctx.fillRect(0, 262, 512, 58);
+  ctx.fillStyle = "#ffb03a";
+  ctx.font = "800 24px system-ui, sans-serif";
+  ctx.fillText("FM 98,5", 26, 300);
+  ctx.fillStyle = "#d7e6ee";
+  ctx.font = "500 19px system-ui, sans-serif";
+  ctx.fillText("Rádio Olinda", 140, 300);
+  ctx.textAlign = "right";
+  ctx.font = "700 24px system-ui, sans-serif";
+  ctx.fillText("09:41", 486, 300);
+  ctx.textAlign = "left";
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** Quadro de instrumentos: velocímetro e conta-giros com agulhas. */
+function clusterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512; canvas.height = 208;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#0c0f13";
+  ctx.fillRect(0, 0, 512, 208);
+  const dial = (
+    cx: number, max: number, step: number, value: number,
+    label: string, redFrom: number,
+  ) => {
+    const cy = 104, r = 88;
+    ctx.strokeStyle = "#3c4652";
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    const angle = (v: number) => Math.PI * 0.75 + (v / max) * Math.PI * 1.5;
+    // Arco vermelho da faixa final.
+    ctx.strokeStyle = "#c02418";
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 9, angle(redFrom), angle(max)); ctx.stroke();
+    ctx.fillStyle = "#e8eef2";
+    ctx.font = "700 21px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    for (let v = 0; v <= max; v += step) {
+      const a = angle(v);
+      const x1 = cx + Math.cos(a) * (r - 18), y1 = cy + Math.sin(a) * (r - 18);
+      const x2 = cx + Math.cos(a) * (r - 30), y2 = cy + Math.sin(a) * (r - 30);
+      ctx.strokeStyle = "#cfd8df";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.fillText(String(v), cx + Math.cos(a) * (r - 50), cy + Math.sin(a) * (r - 50) + 7);
+    }
+    // Agulha.
+    const a = angle(value);
+    ctx.strokeStyle = "#ffb03a";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.cos(a) * 16, cy - Math.sin(a) * 16);
+    ctx.lineTo(cx + Math.cos(a) * (r - 26), cy + Math.sin(a) * (r - 26));
+    ctx.stroke();
+    ctx.fillStyle = "#232a33";
+    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#8fa3b0";
+    ctx.font = "600 16px system-ui, sans-serif";
+    ctx.fillText(label, cx, cy + 48);
+  };
+  dial(128, 200, 20, 38, "km/h", 170);
+  dial(384, 8, 1, 2.4, "x1000 rpm", 6);
+  // Luzes de aviso e odômetro no centro.
+  ctx.fillStyle = "#7ee2a0";
+  ctx.font = "700 19px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("◀ ▶", 256, 66);
+  ctx.fillStyle = "#ffb03a";
+  ctx.fillText("⛽", 256, 100);
+  ctx.fillStyle = "#d7e6ee";
+  ctx.font = "600 20px system-ui, sans-serif";
+  ctx.fillText("42 318 km", 256, 150);
+  ctx.fillStyle = "#8fa3b0";
+  ctx.font = "500 16px system-ui, sans-serif";
+  ctx.fillText("OLV·2026", 256, 178);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** Tecido dos bancos com costura aparente (mapa repetido). */
+function seatTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#3a3f47";
+  ctx.fillRect(0, 0, 256, 256);
+  let seed = 99;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 7000; i++) {
+    const v = 46 + Math.floor(random() * 34);
+    ctx.fillStyle = `rgba(${v},${v + 4},${v + 10},0.5)`;
+    ctx.fillRect(random() * 256, random() * 256, 2, 1.2);
+  }
+  ctx.strokeStyle = "rgba(216,190,150,0.85)";
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([7, 5]);
+  for (const x of [22, 128, 234]) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /**
- * Interior do hatch para o modo de visão interna (tecla C): painel,
- * volante que gira com a direção, quadro de instrumentos, tela
- * central, retrovisor interno, colunas A, bancos e os braços do
- * avatar no volante (direito tatuado, como a referência).
+ * Interior do hatch para o modo de visão interna (tecla C): painel
+ * detalhado com tela central (mapa/rádio em canvas), quadro de
+ * instrumentos com agulhas, volante com botões e costura, saídas de
+ * ar com aletas, console com câmbio/freio de mão/porta-copos,
+ * bancos com costura e apoios com hastes, painéis de porta com
+ * alto-falante e maçaneta, pedais, retrovisor e quebra-sóis, além
+ * dos braços do avatar no volante (direito tatuado).
  * Coordenadas locais do carro: frente +z, motorista à esquerda (x>0).
  */
 export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group } {
   const group = new THREE.Group();
   const dashMat = mat(0x24262b, 0.82);
   const dashTop = mat(0x2e3138, 0.9);
-  const fabric = mat(0x3a3f47, 0.98);
   const fabricDark = mat(0x2c3037, 0.98);
+  const fabric = new THREE.MeshStandardMaterial({
+    map: seatTexture(), roughness: 0.98,
+  });
   const chrome = new THREE.MeshStandardMaterial({
-    color: 0xd7dde3, roughness: 0.25, metalness: 0.9,
+    color: 0xd7dde3, roughness: 0.25, metalness: 0.9, envMapIntensity: 1.1,
   });
   const add = (mesh: THREE.Mesh, x: number, y: number, z: number): THREE.Mesh => {
     mesh.position.set(x, y, z);
@@ -913,91 +1075,205 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
   const box = (w: number, h: number, d: number, material: THREE.Material) =>
     new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
 
-  // Assoalho e console central com alavanca de câmbio.
-  add(box(1.44, 0.06, 2.3, fabricDark), 0, 0.47, -0.25);
-  add(box(0.30, 0.34, 1.05, dashMat), 0, 0.66, 0.02);
-  const lever = limb(
-    new THREE.Vector3(0, 0.80, 0.22), new THREE.Vector3(0, 0.98, 0.16),
-    0.016, chrome,
-  );
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.037, 14, 10), dashMat);
-  knob.position.set(0, 0.99, 0.155);
-  group.add(lever, knob);
-
-  // Painel: corpo, tampo inclinado, saídas de ar e porta-luvas.
-  add(box(1.46, 0.30, 0.40, dashMat), 0, 0.92, 0.55);
-  const pad = add(box(1.46, 0.07, 0.46, dashTop), 0, 1.075, 0.52);
-  pad.rotation.x = 0.16;
-  for (const vx of [-0.58, -0.14, 0.14, 0.58]) {
-    const vent = add(box(0.17, 0.055, 0.02, fabricDark), vx, 1.0, 0.345);
-    vent.rotation.x = -0.1;
+  // Assoalho, tapetes e pedais.
+  add(box(1.30, 0.06, 2.3, fabricDark), 0, 0.47, -0.25);
+  for (const mx of [-0.38, 0.38]) {
+    add(box(0.46, 0.018, 0.62, mat(0x1d1f24, 1)), mx, 0.505, 0.18);
   }
-  add(box(0.52, 0.20, 0.02, dashTop), 0.42, 0.84, 0.345);
-
-  // Tela central acesa e comandos.
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.30, 0.19),
-    new THREE.MeshStandardMaterial({
-      color: 0x0d2b3a, emissive: 0x1b6f8e, emissiveIntensity: 0.85, roughness: 0.3,
-    }),
-  );
-  screen.position.set(0, 1.06, 0.352);
-  screen.rotation.y = Math.PI;
-  screen.rotation.x = 0.12;
-  const screenFrame = add(box(0.34, 0.23, 0.03, fabricDark), 0, 1.06, 0.365);
-  screenFrame.rotation.x = 0.12;
-  group.add(screen);
-  for (const kx of [-0.10, 0.10]) {
-    const dial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16).rotateX(Math.PI / 2),
-      chrome,
+  for (const [px, pw] of [[0.30, 0.075], [0.43, 0.11], [0.56, 0.06]] as const) {
+    const pedalArm = limb(
+      new THREE.Vector3(px, 0.72, 0.62), new THREE.Vector3(px, 0.56, 0.52),
+      0.012, dashMat,
     );
-    dial.position.set(kx, 0.88, 0.34);
-    group.add(dial);
+    const pedal = add(box(pw, 0.11, 0.02, mat(0x15161a, 0.7)), px, 0.545, 0.51);
+    pedal.rotation.x = -0.5;
+    group.add(pedalArm);
   }
 
-  // Quadro de instrumentos atrás do volante (dois mostradores).
-  const cluster = add(box(0.40, 0.17, 0.05, fabricDark), 0.38, 1.045, 0.47);
-  cluster.rotation.x = -0.28;
-  for (const gx of [0.285, 0.475]) {
-    const gauge = new THREE.Mesh(
-      new THREE.CircleGeometry(0.058, 24),
+  // Console central: câmbio com coifa, freio de mão, porta-copos,
+  // botões e apoio de braço.
+  add(box(0.30, 0.34, 1.05, dashMat), 0, 0.66, 0.02);
+  add(box(0.26, 0.035, 0.42, dashTop), 0, 0.845, -0.34); // apoio de braço
+  const boot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.075, 0.11, 14), fabricDark,
+  );
+  boot.position.set(0, 0.845, 0.20);
+  group.add(boot);
+  const lever = limb(
+    new THREE.Vector3(0, 0.865, 0.20), new THREE.Vector3(0, 0.97, 0.155),
+    0.014, chrome,
+  );
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 12), dashTop);
+  knob.position.set(0, 0.98, 0.15);
+  knob.scale.set(0.9, 1.15, 0.9);
+  const knobCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 0.012, 14), chrome,
+  );
+  knobCap.position.set(0, 1.015, 0.145);
+  knobCap.rotation.x = 0.35;
+  group.add(lever, knob, knobCap);
+  // Freio de mão entre câmbio e porta-copos.
+  const handbrake = limb(
+    new THREE.Vector3(0, 0.80, -0.02), new THREE.Vector3(0, 0.90, -0.20),
+    0.021, dashMat,
+  );
+  const handbrakeGrip = limb(
+    new THREE.Vector3(0, 0.885, -0.16), new THREE.Vector3(0, 0.905, -0.23),
+    0.026, fabricDark,
+  );
+  const handbrakeButton = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.013, 0.013, 0.025, 10).rotateX(1.1), chrome,
+  );
+  handbrakeButton.position.set(0, 0.91, -0.24);
+  group.add(handbrake, handbrakeGrip, handbrakeButton);
+  for (const cz of [-0.30, -0.44]) {
+    const cup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.036, 0.05, 18, 1, true),
       new THREE.MeshStandardMaterial({
-        color: 0x101418, emissive: 0x2b4a63, emissiveIntensity: 0.5, roughness: 0.4,
+        color: 0x17191d, roughness: 0.9, side: THREE.DoubleSide,
       }),
     );
-    gauge.position.set(gx, 1.055, 0.442);
-    gauge.rotation.y = Math.PI;
-    gauge.rotation.x = 0.28;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.007, 8, 24), chrome);
-    ring.position.copy(gauge.position);
-    ring.rotation.x = -0.28;
-    group.add(gauge, ring);
+    cup.position.set(0, 0.825, cz);
+    const cupRim = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.006, 8, 20), dashTop);
+    cupRim.position.set(0, 0.85, cz);
+    cupRim.rotation.x = Math.PI / 2;
+    group.add(cup, cupRim);
   }
 
-  // Volante: aro, raios, cubo e coluna; gira com a direção.
+  // Painel: corpo, tampo inclinado com costura, saídas de ar com
+  // aletas, porta-luvas com maçaneta e botão de alerta.
+  add(box(1.32, 0.27, 0.36, dashMat), 0, 0.895, 0.58);
+  const pad = add(box(1.34, 0.052, 0.34, dashTop), 0, 1.025, 0.60);
+  pad.rotation.x = 0.16;
+  const dashStitch = add(box(1.28, 0.008, 0.012, mat(0x9a7c55, 0.8)), 0, 1.008, 0.405);
+  dashStitch.rotation.x = 0.16;
+  const vent = (vx: number, vy: number, vz: number) => {
+    const frame = add(box(0.18, 0.065, 0.025, fabricDark), vx, vy, vz);
+    frame.rotation.x = -0.1;
+    for (let i = 0; i < 3; i++) {
+      const slat = add(box(0.16, 0.010, 0.012, mat(0x454b54, 0.6)),
+        vx, vy - 0.018 + i * 0.018, vz - 0.014);
+      slat.rotation.x = -0.45;
+    }
+    const tab = add(box(0.03, 0.02, 0.014, chrome), vx, vy, vz - 0.018);
+    void tab;
+  };
+  for (const vx of [-0.56, -0.155, 0.155, 0.56]) vent(vx, 0.985, 0.405);
+  add(box(0.48, 0.19, 0.02, dashTop), -0.40, 0.825, 0.405); // porta-luvas (passageiro)
+  add(box(0.16, 0.022, 0.02, chrome), -0.40, 0.895, 0.398);
+  const hazard = add(box(0.045, 0.03, 0.018, new THREE.MeshStandardMaterial({
+    color: 0xb02018, emissive: 0x7c130d, emissiveIntensity: 0.5, roughness: 0.4,
+  })), 0, 0.945, 0.402);
+  void hazard;
+
+  // Tela central com UI em canvas (mapa/rádio) e comandos do ar.
+  const screenTex = screenTexture();
+  const screenFrame = add(box(0.35, 0.24, 0.035, fabricDark), 0, 1.07, 0.425);
+  screenFrame.rotation.x = 0.12;
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.315, 0.20),
+    new THREE.MeshStandardMaterial({
+      map: screenTex, emissive: 0xffffff, emissiveMap: screenTex,
+      emissiveIntensity: 0.55, roughness: 0.25,
+    }),
+  );
+  screen.position.set(0, 1.07, 0.405);
+  screen.rotation.y = Math.PI;
+  screen.rotation.x = 0.12;
+  group.add(screen);
+  for (const kx of [-0.115, 0, 0.115]) {
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.033, 0.033, 0.032, 20).rotateX(Math.PI / 2),
+      dashTop,
+    );
+    dial.position.set(kx, 0.855, 0.405);
+    const dialRing = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.005, 8, 20), chrome);
+    dialRing.position.set(kx, 0.855, 0.39);
+    const dialMark = box(0.006, 0.02, 0.008, mat(0xe8eef2, 0.5));
+    dialMark.position.set(kx, 0.875, 0.387);
+    group.add(dial, dialRing, dialMark);
+  }
+  for (let i = 0; i < 5; i++) {
+    add(box(0.045, 0.022, 0.014, fabricDark), -0.12 + i * 0.06, 0.795, 0.405);
+  }
+
+  // Quadro de instrumentos com mostradores e agulhas em canvas.
+  const cluster = add(box(0.42, 0.185, 0.05, fabricDark), 0.38, 1.075, 0.50);
+  cluster.rotation.x = -0.28;
+  const clusterTex = clusterTexture();
+  const clusterFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.395, 0.16),
+    new THREE.MeshStandardMaterial({
+      map: clusterTex, emissive: 0xffffff, emissiveMap: clusterTex,
+      emissiveIntensity: 0.5, roughness: 0.35,
+    }),
+  );
+  clusterFace.position.set(0.38, 1.083, 0.472);
+  clusterFace.rotation.y = Math.PI;
+  clusterFace.rotation.x = 0.28;
+  group.add(clusterFace);
+  const clusterHood = add(box(0.44, 0.03, 0.15, dashTop), 0.38, 1.17, 0.47);
+  clusterHood.rotation.x = -0.28;
+
+  // Volante: aro com costura, raios, botões, cubo e coluna;
+  // gira com a direção (API inalterada).
   const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0.38, 1.01, 0.34);
+  steeringWheel.position.set(0.38, 1.03, 0.375);
   steeringWheel.rotation.x = -0.42;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.021, 12, 36), dashMat);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.021, 14, 40), dashMat);
   steeringWheel.add(rim);
-  for (const [w, h, x, y, rz] of [
-    [0.34, 0.035, 0, -0.01, 0], [0.035, 0.17, 0, -0.09, 0],
+  // Costura do aro: pontos claros ao redor da parte interna.
+  const stitchMat = mat(0xc9a876, 0.8);
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2;
+    const stitch = box(0.016, 0.005, 0.005, stitchMat);
+    stitch.position.set(Math.cos(a) * 0.168, Math.sin(a) * 0.168, -0.012);
+    stitch.rotation.z = a + Math.PI / 2;
+    steeringWheel.add(stitch);
+  }
+  for (const [w, h, x, y] of [
+    [0.34, 0.038, 0, -0.01], [0.038, 0.17, 0, -0.09],
   ] as const) {
-    const spoke = box(w, h, 0.03, dashTop);
+    const spoke = box(w, h, 0.032, dashTop);
     spoke.position.set(x, y, 0);
-    spoke.rotation.z = rz;
     steeringWheel.add(spoke);
   }
+  // Botões nos raios (volume/telefone à esquerda, piloto à direita).
+  for (const side of [-1, 1]) {
+    const padButtons = box(0.085, 0.055, 0.018, fabricDark);
+    padButtons.position.set(side * 0.115, -0.008, -0.022);
+    steeringWheel.add(padButtons);
+    for (let i = 0; i < 4; i++) {
+      const btn = box(0.028, 0.016, 0.010, mat(0x3d434c, 0.55));
+      btn.position.set(
+        side * 0.115 + (i % 2 === 0 ? -0.02 : 0.02),
+        -0.008 + (i < 2 ? 0.013 : -0.013), -0.034,
+      );
+      steeringWheel.add(btn);
+    }
+  }
   const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.062, 0.062, 0.055, 18).rotateX(Math.PI / 2),
+    new THREE.CylinderGeometry(0.064, 0.064, 0.058, 20).rotateX(Math.PI / 2),
     dashTop,
   );
-  steeringWheel.add(hub);
+  const hubBadge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.026, 0.012, 18).rotateX(Math.PI / 2), chrome,
+  );
+  hubBadge.position.z = -0.032;
+  steeringWheel.add(hub, hubBadge);
   group.add(steeringWheel);
   group.add(limb(
-    new THREE.Vector3(0.38, 0.94, 0.50), new THREE.Vector3(0.38, 1.0, 0.36),
-    0.032, dashMat,
+    new THREE.Vector3(0.38, 0.95, 0.52), new THREE.Vector3(0.38, 1.02, 0.39),
+    0.034, dashMat,
+  ));
+  // Alavancas de seta (esquerda) e limpador (direita) na coluna.
+  group.add(limb(
+    new THREE.Vector3(0.47, 1.01, 0.43), new THREE.Vector3(0.60, 1.05, 0.39),
+    0.011, dashMat,
+  ));
+  group.add(limb(
+    new THREE.Vector3(0.29, 1.01, 0.43), new THREE.Vector3(0.17, 1.04, 0.39),
+    0.011, dashMat,
   ));
 
   // Braços do avatar no volante: manga off-white, antebraço direito
@@ -1007,14 +1283,14 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
     map: tattooTexture("#8a5638"), roughness: 0.58,
   });
   const sleeve = new THREE.MeshStandardMaterial({ color: 0xefe9dd, roughness: 0.94 });
-  const handL = new THREE.Vector3(0.545, 1.045, 0.335);
-  const handR = new THREE.Vector3(0.215, 1.045, 0.335);
+  const handL = new THREE.Vector3(0.55, 1.065, 0.37);
+  const handR = new THREE.Vector3(0.21, 1.065, 0.37);
   group.add(limb(new THREE.Vector3(0.64, 0.92, 0.02),
     new THREE.Vector3(0.60, 0.98, 0.20), 0.052, sleeve));
-  group.add(limb(new THREE.Vector3(0.60, 0.98, 0.20), handL, 0.042, skin));
+  group.add(limb(new THREE.Vector3(0.60, 0.99, 0.22), handL, 0.042, skin));
   group.add(limb(new THREE.Vector3(0.12, 0.92, 0.02),
     new THREE.Vector3(0.16, 0.98, 0.20), 0.052, sleeve));
-  group.add(limb(new THREE.Vector3(0.16, 0.98, 0.20), handR, 0.042, tattooSkin));
+  group.add(limb(new THREE.Vector3(0.16, 0.99, 0.22), handR, 0.042, tattooSkin));
   for (const hand of [handL, handR]) {
     const fist = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), skin);
     fist.position.copy(hand);
@@ -1023,42 +1299,123 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
   }
   const watch = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.015, 8, 18),
     mat(0x141518, 0.5));
-  watch.position.set(0.575, 1.015, 0.265);
+  watch.position.set(0.58, 1.035, 0.30);
   watch.rotation.set(0.9, 0.3, 0);
   group.add(watch);
 
-  // Colunas A, travessa do teto, retrovisor interno e quebra-sóis.
+  // Colunas A, travessa do teto, retrovisor interno e quebra-sóis
+  // com espelho de cortesia.
   for (const side of [-1, 1]) {
     group.add(limb(
-      new THREE.Vector3(side * 0.71, 1.02, 0.66),
-      new THREE.Vector3(side * 0.60, 1.47, 0.16), 0.035, dashTop,
+      new THREE.Vector3(side * 0.62, 1.02, 0.62),
+      new THREE.Vector3(side * 0.52, 1.44, 0.24), 0.024, dashTop,
     ));
-    const visor = add(box(0.42, 0.02, 0.16, fabric), side * 0.34, 1.45, 0.30);
+    const visor = add(box(0.36, 0.015, 0.11, fabric), side * 0.29, 1.465, 0.16);
     visor.rotation.x = 0.35;
+    const vanity = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.08), chrome);
+    vanity.position.set(side * 0.29, 1.455, 0.152);
+    vanity.rotation.x = Math.PI / 2 + 0.35;
+    group.add(vanity);
   }
-  add(box(1.30, 0.09, 0.14, dashTop), 0, 1.49, 0.20);
-  const mirrorBody = add(box(0.27, 0.085, 0.025, dashMat), 0, 1.375, 0.34);
-  mirrorBody.rotation.x = -0.1;
-  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.07), chrome);
-  mirrorGlass.position.set(0, 1.375, 0.325);
+  add(box(0.92, 0.038, 0.07, dashTop), 0, 1.48, 0.18);
+  const domeLight = add(box(0.20, 0.025, 0.11, new THREE.MeshStandardMaterial({
+    color: 0xf2ead8, emissive: 0xffe9bb, emissiveIntensity: 0.35, roughness: 0.4,
+  })), 0, 1.465, -0.18);
+  void domeLight;
+  group.add(limb(
+    new THREE.Vector3(0, 1.462, 0.26), new THREE.Vector3(0, 1.43, 0.34),
+    0.012, dashMat,
+  ));
+  const mirrorBody = add(box(0.25, 0.082, 0.026, dashMat), 0, 1.40, 0.35);
+  mirrorBody.rotation.x = -0.08;
+  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.23, 0.068),
+    new THREE.MeshStandardMaterial({
+      color: 0xcfe0ea, roughness: 0.05, metalness: 0.95, envMapIntensity: 1.5,
+    }));
+  mirrorGlass.position.set(0, 1.40, 0.335);
   mirrorGlass.rotation.y = Math.PI;
+  mirrorGlass.rotation.x = 0.08;
   group.add(mirrorGlass);
 
-  // Bancos dianteiros e traseiro, painéis de porta.
+  // Bancos dianteiros com costura, abas laterais e apoios de cabeça
+  // com hastes cromadas; banco traseiro com apoios.
   for (const sx of [-0.38, 0.38]) {
-    add(box(0.54, 0.13, 0.52, fabric), sx, 0.60, -0.28);
-    const back = add(box(0.54, 0.68, 0.13, fabric), sx, 0.96, -0.56);
+    add(box(0.48, 0.13, 0.52, fabric), sx, 0.60, -0.28);
+    for (const side of [-1, 1]) {
+      const bolster = add(box(0.09, 0.16, 0.46, fabric), sx + side * 0.215, 0.63, -0.28);
+      bolster.rotation.z = -side * 0.18;
+      const backBolster = add(box(0.09, 0.54, 0.14, fabric), sx + side * 0.215, 0.94, -0.54);
+      backBolster.rotation.x = -0.16;
+      backBolster.rotation.z = -side * 0.10;
+    }
+    const back = add(box(0.48, 0.62, 0.13, fabric), sx, 0.94, -0.56);
     back.rotation.x = -0.16;
-    add(box(0.26, 0.17, 0.09, fabricDark), sx, 1.40, -0.63);
+    for (const hx of [-0.07, 0.07]) {
+      group.add(limb(
+        new THREE.Vector3(sx + hx, 1.23, -0.60),
+        new THREE.Vector3(sx + hx, 1.31, -0.615), 0.009, chrome,
+      ));
+    }
+    const headrest = add(box(0.24, 0.16, 0.10, fabric), sx, 1.385, -0.63);
+    headrest.rotation.x = -0.10;
+    // Trilhos do banco.
+    for (const side of [-1, 1]) {
+      add(box(0.045, 0.035, 0.55, dashMat), sx + side * 0.19, 0.52, -0.28);
+    }
+    // Cinto de segurança sobre o encosto.
+    const belt = add(box(0.055, 0.58, 0.012, mat(0x1a1c20, 0.95)), sx + 0.16, 0.96, -0.485);
+    belt.rotation.x = -0.16;
+    belt.rotation.z = 0.22;
   }
-  add(box(1.30, 0.13, 0.48, fabric), 0, 0.62, -1.02);
-  const benchBack = add(box(1.30, 0.60, 0.12, fabric), 0, 0.95, -1.30);
+  add(box(1.24, 0.13, 0.48, fabric), 0, 0.62, -1.02);
+  const benchBack = add(box(1.24, 0.56, 0.12, fabric), 0, 0.93, -1.30);
   benchBack.rotation.x = -0.18;
+  for (const hx of [-0.38, 0, 0.38]) {
+    const headrest = add(box(0.23, 0.13, 0.09, fabricDark), hx, 1.24, -1.36);
+    headrest.rotation.x = -0.12;
+  }
+
+  // Painéis de porta: apoio de braço, maçaneta cromada, comandos do
+  // vidro, alto-falante com grade e tweeter.
   for (const side of [-1, 1]) {
-    add(box(0.05, 0.52, 1.55, dashTop), side * 0.745, 0.78, -0.12);
-    add(box(0.06, 0.07, 0.62, dashMat), side * 0.72, 0.86, -0.05);
-    const handle = add(box(0.03, 0.035, 0.20, chrome), side * 0.715, 0.98, -0.42);
+    add(box(0.045, 0.52, 1.55, dashTop), side * 0.665, 0.78, -0.12);
+    add(box(0.04, 0.10, 1.50, fabricDark), side * 0.66, 0.99, -0.12);
+    add(box(0.07, 0.065, 0.66, dashMat), side * 0.64, 0.845, -0.05);
+    const handle = add(box(0.028, 0.032, 0.20, chrome), side * 0.633, 0.955, -0.44);
     void handle;
+    add(box(0.03, 0.05, 0.16, fabricDark), side * 0.63, 0.885, 0.12);
+    for (let i = 0; i < 2; i++) {
+      add(box(0.016, 0.018, 0.05, mat(0x454b54, 0.55)),
+        side * 0.613, 0.892, 0.085 + i * 0.07);
+    }
+    const speaker = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.105, 0.105, 0.025, 24).rotateZ(Math.PI / 2),
+      fabricDark,
+    );
+    speaker.position.set(side * 0.637, 0.63, 0.38);
+    const speakerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.105, 0.009, 8, 24), chrome,
+    );
+    speakerRing.position.set(side * 0.625, 0.63, 0.38);
+    speakerRing.rotation.y = Math.PI / 2;
+    const speakerCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.075, 0.03, 20).rotateZ(Math.PI / 2),
+      mat(0x22252b, 0.8),
+    );
+    speakerCone.position.set(side * 0.627, 0.63, 0.38);
+    group.add(speaker, speakerRing, speakerCone);
+    const tweeter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.028, 0.02, 16).rotateZ(Math.PI / 2),
+      fabricDark,
+    );
+    tweeter.position.set(side * 0.63, 0.97, 0.52);
+    group.add(tweeter);
+    // Coluna B interna e alça de teto.
+    add(box(0.04, 0.48, 0.09, dashTop), side * 0.555, 1.24, -0.28);
+    group.add(limb(
+      new THREE.Vector3(side * 0.50, 1.44, -0.02),
+      new THREE.Vector3(side * 0.50, 1.44, -0.30), 0.012, dashMat,
+    ));
   }
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) { obj.castShadow = false; obj.receiveShadow = true; }

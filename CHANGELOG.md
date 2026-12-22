@@ -6,6 +6,23 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Alterado (v13 — refinamento profundo avatar/carro)
+- **Texturas 2048** (difusa) com ORM e normal 1024 gerados por região
+  (tecido, denim twill, pele, tatuagem desenhada, cabelo/barba; no
+  carro pintura com flake, vãos de porta/capô, molduras de vidro) em
+  `tools/customize_models.py`.
+- **Detalhes 3D**: cabelo cacheado e barba em volume, cordão em V com
+  cruz, relógio/pulseira justos; carro com vidros formatados com
+  reflexo de ambiente (`scene.environment` PMREM), faróis com lente e
+  refletores, retrovisores, maçanetas, antena, limpadores, pneus com
+  banda de rodagem, disco de freio e pinça; cockpit detalhado (tela
+  com mapa/rádio, quadro de instrumentos, costuras, bancos, pedais).
+- **Correção de alinhamento**: a carroceria flutuava ~0,94 m acima das
+  rodas e o avatar afundava ~0,07 m (boundingBox mutado por
+  `geometry.scale()`); detalhes procedurais reposicionados contra a
+  superfície real das malhas, validados por render offline da cena
+  completa (`tools/render_models.py`, capturas `docs/images/*v13.jpg`).
+
 ### Alterado (v12 — ajustes pedidos sobre os modelos)
 - **Avatar mais fiel à referência**: camiseta off-white (não branca),
   jeans azul médio mais claro com desbotado nas coxas/joelhos, costura
