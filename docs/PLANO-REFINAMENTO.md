@@ -1,0 +1,213 @@
+# Plano de refinamento — Olinda Virtual
+
+> Objetivo: sair do "mapa 3D reconhecível" (v0.2.0) para uma cidade que
+> pareça Olinda de verdade na rua, sem perder o que nos diferencia:
+> **comércio e serviços reais, no navegador e no celular, sem download,
+> 100% Free**. Este plano registra o diagnóstico honesto, a referência
+> (Verdadeiro Rio de Janeiro), as decisões de tecnologia e de fontes de
+> dados, e as fases com entregáveis e critérios de aceite visuais.
+>
+> Regra que vale para todas as fases: nada é dado como pronto sem
+> captura de tela comparada com a referência real (desktop e celular),
+> com as divergências declaradas. Trabalho novo nasce na `develop`
+> (teste na Netlify) e só sobe para a `main` (Vercel) com aprovação.
+
+## 1. Diagnóstico: onde estamos e o que falta
+
+O que já é real hoje (v0.2.0):
+
+- Traçado das ruas, plantas dos 7.222 prédios, áreas e 189 pontos
+  nomeados vêm do OpenStreetMap, em escala 1:1.
+- O relevo é real (elevação SRTM/Terrain Tiles): as ladeiras existem e
+  têm a altura certa, ainda que suavizadas (resolução ~30 m).
+- Casarões coloniais e igrejas com torres sobre as plantas reais,
+  joystick no celular, busca, minimapa e pontos de referência.
+
+O que ainda está longe do desejado, em ordem de impacto visual:
+
+1. **A rua não parece rua**: piso liso de uma cor só, sem
+   paralelepípedo, sem calçada, sem meio-fio, sem faixa, sem poste.
+   É o primeiro plano de quem anda — e hoje é o elemento mais pobre.
+2. **Árvores são cones verdes** e não há mobiliário urbano (postes,
+   bancos, placas).
+3. **Luz chapada**: céu de cor única, sombra cobrindo o mapa inteiro
+   (borrada de perto) em vez de sombra nítida ao redor do jogador.
+4. **Altura e cor de cada prédio são estimadas** pelo padrão colonial,
+   não medidas: um casarão de 2 andares pode estar com 1 ou 3, e a cor
+   da fachada é sorteada da paleta, não a cor real daquela casa.
+5. **Não dá para encostar em nada**: sem colisão, sem entrar em loja,
+   sem interior.
+6. **Cidade vazia**: sem pessoas, sem carros, sem som, sem noite.
+7. **Só o Sítio Histórico e entorno**: falta o resto de Olinda, e o
+   mundo inteiro carregado de uma vez não escala para a cidade toda.
+
+## 2. Referência: como o Verdadeiro Rio de Janeiro é feito
+
+Pesquisa feita em 21/12/2026 sobre o projeto `@verdadeirorj_vrj`
+(Verdadeiro Rio de Janeiro), que o responsável apontou como inspiração:
+
+- **Motor**: Unreal Engine 5 (Nanite para geometria densa, Lumen para
+  iluminação global), publicado na plataforma Helix (Steam). Começou
+  como mod de GTA V/FiveM e migrou.
+- **Dados**: base pública do Instituto Pereira Passos (IPP), incluindo
+  **nuvem de pontos 3D/LiDAR de 2019** da cidade — é isso que dá a
+  altura e a forma reais de cada prédio, não modelagem manual.
+- **Assets modulares**: postes, calçadas e fachadas reutilizáveis
+  combinados com peças únicas dos marcos; ninguém modela casa por casa.
+- **Equipe e ritmo**: ~15 pessoas; cerca de 6 meses por bairro com
+  10 pessoas. Ou seja: mesmo com LiDAR e Unreal, fidelidade leva tempo
+  e equipe — o plano abaixo assume isso e prioriza impacto por esforço.
+
+## 3. Ferramentas deles × nossas, e a decisão de stack
+
+| Camada | Verdadeiro RJ | Olinda Virtual (decisão) |
+|---|---|---|
+| Motor 3D | Unreal Engine 5 (Nanite/Lumen) | **Three.js** no navegador |
+| Distribuição | Download (Helix/Steam), PC gamer | **Link**: abre no celular, sem instalar |
+| Dados da cidade | IPP + LiDAR 2019 (Rio) | **OSM + PE3D** (LiDAR de Pernambuco) |
+| Geometria | Nanite (bilhões de triângulos) | Instancing + geometria fundida + LOD |
+| Iluminação | Lumen (global, tempo real) | Sol direcional com sombra local, céu gradiente, tone mapping ACES; iluminação global assada (bake) no futuro |
+| Texturas | PBR fotográficas/modulares | Procedurais (canvas) agora; PBR por levantamento depois |
+| Equipe/custo | ~15 pessoas, meses por bairro | 1 responsável + agentes, **100% Free** |
+| Diferencial | Roleplay/gameplay | **Comércio e serviços reais** (Pix, parceiros) |
+
+**Decisão: não migrar para Unreal agora.** O nosso produto não é um
+jogo para baixar; é uma cidade-serviço que precisa abrir em qualquer
+celular a partir de um link (é assim que um cliente entra numa loja).
+Unreal/Helix fecharia essa porta e exigiria equipe e orçamento que o
+projeto não tem hoje. O equivalente web do que eles fazem é: dados
+LiDAR reais (PE3D, ver §4), assets modulares instanciados, texturas
+procedurais/PBR, sombras locais nítidas e, quando a cidade crescer,
+streaming por tiles com LOD. Se um dia houver investidor e equipe, a
+base de dados (plantas, alturas, fachadas levantadas) é reaproveitável
+em qualquer motor — o investimento em dados não se perde.
+
+## 4. Fontes de dados: o que pode e o que não pode
+
+| Fonte | Uso | Licença/custo |
+|---|---|---|
+| **OpenStreetMap** | Ruas, plantas, áreas, pontos (base atual) | ODbL, atribuição visível |
+| **PE3D** — Pernambuco Tridimensional (`pe3d.pe.gov.br`) | **LiDAR de todo o estado**: MDT/MDS com resolução de 1 m, ortofotos; cidades principais em 1:1.000. `MDS − MDT` = **altura real de cada prédio** | Acesso livre com **cadastro gratuito** |
+| **Mapillary** | Imagens de rua (CC BY-SA) como **referência** para cor de fachada, placa, mobiliário, rua a rua | CC BY-SA, atribuição |
+| **Wikimedia Commons / IPHAN** | Fotos e fichas dos marcos tombados (igrejas, casarões) | Variável por arquivo; conferir |
+| **Fotos próprias** | Levantamento de campo do responsável (cor exata, fachada, interior de parceiro) | Própria |
+| **Google Maps / Street View / 3D Tiles** | **Não usar como fonte de dados** | Ver abaixo |
+
+**Google Maps fica fora, e o motivo é licença, não preferência:** os
+termos do Google proíbem copiar imagens, geometria 3D e Street View
+para dentro de outro produto; os Photorealistic 3D Tiles são uma API
+paga, com custo por uso incompatível com o 100% Free e com o modelo de
+cidade própria. Usar o Google Maps como *consulta visual* (olhar um
+endereço, conferir um nome) é legítimo; extrair dele a cidade, não.
+O equivalente livre e até melhor para nós é o **PE3D**: é o "IPP de
+Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
+
+> **Passo que depende do responsável:** o download dos produtos do
+> PE3D exige cadastro gratuito no portal. A conta deve ser criada pelo
+> próprio responsável (não criamos conta em nome dele). Com os arquivos
+> MDT/MDS do recorte de Olinda em mãos, a Fase 2 troca altura estimada
+> por altura medida.
+
+## 5. Fases
+
+### Fase 1 — A rua de verdade (executada nesta entrega)
+
+- Paralelepípedo procedural no núcleo histórico; asfalto fora dele;
+  piso de pedra nos caminhos de pedestres. Textura repete por
+  distância real, acompanhando a ladeira.
+- **Calçadas dos dois lados** com meio-fio (elevadas ~12 cm), textura
+  de pedra/concreto com juntas.
+- Faixa central tracejada e **faixas de pedestres** só nas vias
+  maiores fora do núcleo, onde elas existem de verdade.
+- **Árvores de verdade**: tronco + copa em esferas com variação de
+  cor/escala (instanciadas); **palmeiras** na orla e nas áreas baixas
+  perto do mar. Fim dos cones.
+- **Postes de iluminação** ao longo das ruas (espaçamento ~45 m,
+  alternando lados), com braço, luminária e fios entre postes do
+  mesmo lado.
+- **Luz**: céu em gradiente com brilho do sol, névoa leve, tone
+  mapping ACES e **sombra nítida só ao redor da câmera** (o mapa de
+  sombra acompanha o jogador), em vez de sombra borrada no mapa todo.
+- Critério de aceite: capturas desktop e celular nos Quatro Cantos e
+  numa rua do núcleo (Rua do Amparo/Prudente de Morais) mostrando
+  paralelepípedo, calçada com meio-fio, postes e árvores; build verde;
+  busca/minimapa/joystick/deep-links intactos; triângulos e draw calls
+  medidos e declarados.
+
+### Fase 2 — Altura e cor reais, rua a rua
+
+- Baixar MDT/MDS do PE3D (cadastro do responsável) e derivar a
+  **altura medida de cada prédio** (`MDS − MDT` sobre a planta OSM);
+  onde o LiDAR falhar, manter a estimativa e marcar como estimada.
+- Levantamento de fachada por rua — começando por **Quatro Cantos,
+  Rua do Amparo e Prudente de Morais** — usando Mapillary, Wikimedia/
+  IPHAN e fotos próprias: cor real, número de andares, portas/janelas
+  da frente. Guardar como dado por imóvel (não como textura única),
+  para escalar rua a rua.
+- Marcos modelados com mais fidelidade (Sé, Carmo, São Bento, Quatro
+  Cantos) a partir de foto de referência licenciada.
+- Critério de aceite: nas três ruas iniciais, altura e cor conferem
+  com a foto de referência lado a lado; divergências listadas imóvel a
+  imóvel quando houver.
+
+### Fase 3 — Entrar na cidade
+
+- **Colisão** com prédios e limites do recorte; avatar melhor
+  (proporção, animação simples de andar).
+- **Entrar em lojas**: interiores modulares por categoria (mercado,
+  farmácia, bar, loja) atrás da fachada real; porta que abre.
+- Placas e nomes reais **só de comércios parceiros autorizados**;
+  sem parceria, fachada genérica sem marca.
+- Critério de aceite: andar dos Quatro Cantos até uma loja parceira,
+  entrar, ver prateleiras e sair, sem atravessar parede, no celular.
+
+### Fase 4 — Cidade viva
+
+- NPCs simples andando pelas calçadas; carros estacionados e
+  circulando nas vias maiores (mão correta pelo traçado OSM).
+- Sons ambiente (mar, sino, rua) com licença livre; **ciclo
+  dia/noite** com postes acendendo.
+- Eventos: Carnaval virtual de Olinda (bonecos gigantes, frevo),
+  calendário cultural real.
+- Critério de aceite: 5 minutos andando sem a cidade parecer vazia;
+  FPS estável no celular do responsável.
+
+### Fase 5 — Gente e comércio de verdade
+
+- **Multijogador**: presença, chat, encontrar amigos num ponto real.
+- **Painel do parceiro**: catálogo, preços, estoque, horários e
+  pedidos sem o comerciante saber 3D.
+- **Pix** de verdade com retirada/entrega; ingressos de
+  teatro/show; verificação de idade onde a lei exige (álcool).
+- Critério de aceite: compra real de ponta a ponta com um parceiro
+  piloto, do avatar na loja ao Pix confirmado.
+
+### Fase 6 — Olinda inteira (e além)
+
+- Expandir o recorte para **Olinda inteira** com **streaming por
+  tiles e LOD**: só o entorno do jogador em detalhe, o resto
+  simplificado — é o que permite a cidade crescer sem o celular
+  travar. Depois Recife/região metropolitana, Pernambuco e capitais,
+  na ordem já registrada no README.
+- Critério de aceite: atravessar Olinda de ponta a ponta no celular
+  sem tela de carregamento e sem queda brusca de FPS.
+
+## 6. Riscos e limites (honestos)
+
+- **Performance no celular é o teto de tudo.** Cada fase precisa
+  medir triângulos/draw calls e testar no aparelho real. Instancing,
+  geometria fundida e sombra local são obrigatórios, não opcionais.
+- **Licenças**: OSM é ODbL (atribuição + share-alike da base
+  derivada); Mapillary é CC BY-SA; foto de terceiro só com licença
+  compatível; PE3D exige cadastro e os termos do portal devem ser
+  relidos antes do uso comercial.
+- **Marcas**: fachada, logo e nome de comércio real só com parceria/
+  autorização. Sem isso, genérico.
+- **Dado real tem buraco**: OSM pode estar desatualizado, LiDAR tem
+  ruído (árvore vira "prédio" se não filtrar), e interior de imóvel
+  não existe em nenhuma base pública — interior é modelado/parceiro.
+- **Fidelidade total leva tempo**, como mostra a referência (meses
+  por bairro com equipe). A estratégia aqui é impacto visual primeiro
+  (rua, luz, árvore, poste), dado medido depois (PE3D), vida e
+  comércio em seguida — nunca prometer "igual ao real" antes da
+  captura comparada provar.

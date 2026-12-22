@@ -1,5 +1,11 @@
 # Roadmap
 
+> Refinamento visual e de dados: ver
+> [`PLANO-REFINAMENTO.md`](PLANO-REFINAMENTO.md) — diagnóstico,
+> referência (Verdadeiro RJ), fontes (PE3D/Mapillary) e fases com
+> critérios de aceite. Fase 1 dele (ruas, calçadas, árvores, postes,
+> luz) executada na `develop` em 21/12/2026.
+
 ## Fase 0 — Mapa real de Olinda ✅ (v0.1)
 
 - [x] Pipeline OpenStreetMap + elevação real

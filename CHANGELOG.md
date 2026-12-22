@@ -4,6 +4,19 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [Não lançado] — develop
+
+### Adicionado
+- **Plano de refinamento** (`docs/PLANO-REFINAMENTO.md`): diagnóstico,
+  referência Verdadeiro RJ, decisão de stack e de fontes de dados
+  (PE3D/Mapillary; Google Maps fora por licença) e fases com critérios
+  de aceite visuais.
+- **Fase 1 — a rua de verdade**: paralelepípedo procedural no núcleo
+  histórico e asfalto fora dele, calçadas com meio-fio dos dois lados,
+  faixa central e faixas de pedestres nas vias maiores, árvores com
+  tronco e copa (palmeiras na orla), postes de iluminação com fios,
+  céu em gradiente e sombra nítida ao redor da câmera.
+
 ## [0.2.0] — 2026-12-21
 
 ### Adicionado

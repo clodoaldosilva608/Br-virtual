@@ -3,6 +3,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import "./style.css";
 import { buildBuildings, type Building, type Road } from "./buildings";
+import {
+  buildStreets, buildVegetation, buildStreetLights, createSky,
+} from "./streets";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
@@ -36,7 +39,8 @@ const coordsEl = document.querySelector<HTMLSpanElement>("#coords")!;
 const attributionEl = document.querySelector<HTMLElement>("#attribution")!;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -45,8 +49,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fd3e8);
-scene.fog = new THREE.Fog(0xbfe0ee, 900, 4200);
+scene.background = new THREE.Color(0xbfe0ee);
+scene.fog = new THREE.Fog(0xd7ecf3, 1100, 4600);
 
 const camera = new THREE.PerspectiveCamera(
   55, window.innerWidth / window.innerHeight, 0.5, 8000,
@@ -61,23 +65,24 @@ controls.minDistance = 8;
 controls.maxDistance = 2600;
 controls.target.set(0, 35, 80);
 
-scene.add(new THREE.HemisphereLight(0xd9f2ff, 0x8a9a6a, 2.1));
-const sun = new THREE.DirectionalLight(0xfff2d8, 3.2);
-sun.position.set(-700, 1000, -500);
+scene.add(new THREE.HemisphereLight(0xd9f2ff, 0x8a9a6a, 1.75));
+// Sol da manhã vindo do mar (leste), como em Olinda.
+const SUN_DIRECTION = new THREE.Vector3(0.62, 0.95, -0.35).normalize();
+scene.add(createSky(SUN_DIRECTION));
+const sun = new THREE.DirectionalLight(0xfff2d8, 3.1);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -900; sun.shadow.camera.right = 900;
-sun.shadow.camera.top = 900; sun.shadow.camera.bottom = -900;
-sun.shadow.camera.far = 3000;
+// Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
+// alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
+const shadowSize = coarsePointer ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowSize, shadowSize);
+sun.shadow.camera.left = -340; sun.shadow.camera.right = 340;
+sun.shadow.camera.top = 340; sun.shadow.camera.bottom = -340;
+sun.shadow.camera.near = 50;
+sun.shadow.camera.far = 1800;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.6;
 scene.add(sun);
-
-const ROOF_COLORS = [0xa65335, 0x93452e, 0xb4653f, 0x7d4a35, 0xc07a4a]
-  .map((c) => new THREE.Color(c));
-
-function seeded(id: number): number {
-  let x = Math.sin(id * 127.1) * 43758.5453;
-  return x - Math.floor(x);
-}
+scene.add(sun.target);
 
 function paintGeometry(
   geometry: THREE.BufferGeometry,
@@ -133,53 +138,6 @@ function buildTerrain(world: World): THREE.Mesh {
   return mesh;
 }
 
-function buildRoads(world: World): THREE.Mesh {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const asphalt = new THREE.Color(0x3f454e);
-  const stone = new THREE.Color(0x655e54);
-  const path = new THREE.Color(0xb7a582);
-  let vertex = 0;
-
-  for (const road of world.roads) {
-    const color = ["footway", "path", "steps", "pedestrian", "cycleway"].includes(road.kind)
-      ? path
-      : road.kind === "residential" ? stone : asphalt;
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const a = road.points[i];
-      const b = road.points[i + 1];
-      const dx = b[0] - a[0];
-      const dz = b[2] - a[2];
-      const length = Math.hypot(dx, dz) || 1;
-      const nx = (-dz / length) * road.width / 2;
-      const nz = (dx / length) * road.width / 2;
-      positions.push(
-        a[0] + nx, a[1] + 0.35, a[2] + nz,
-        a[0] - nx, a[1] + 0.35, a[2] - nz,
-        b[0] + nx, b[1] + 0.35, b[2] + nz,
-        b[0] - nx, b[1] + 0.35, b[2] - nz,
-      );
-      for (let k = 0; k < 4; k++) colors.push(color.r, color.g, color.b);
-      indices.push(vertex, vertex + 1, vertex + 2, vertex + 1, vertex + 3, vertex + 2);
-      vertex += 4;
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 1, side: THREE.DoubleSide,
-    }),
-  );
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 function buildAreas(
   world: World,
   heightAt: (x: number, z: number) => number,
@@ -227,66 +185,14 @@ function buildAreas(
   const ocean = new THREE.Mesh(
     new THREE.PlaneGeometry(7000, 7000),
     new THREE.MeshStandardMaterial({
-      color: 0x2e8fb8, transparent: true, opacity: 0.88, roughness: 0.25,
+      color: 0x2e8fb8, transparent: true, opacity: 0.88,
+      roughness: 0.16, metalness: 0.08,
     }),
   );
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(1800, 0.25, 0);
   group.add(ocean);
   return group;
-}
-
-function pointInPolygon(x: number, z: number, polygon: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [xi, zi] = polygon[i];
-    const [xj, zj] = polygon[j];
-    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function buildTrees(world: World, heightAt: (x: number, z: number) => number): THREE.InstancedMesh {
-  const spots: THREE.Vector3[] = [];
-  let seed = 42;
-  const random = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (const area of world.areas) {
-    if (!["park", "garden", "wood", "forest", "grass"].includes(area.kind)) continue;
-    const xs = area.polygon.map((p) => p[0]);
-    const zs = area.polygon.map((p) => p[1]);
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minZ = Math.min(...zs), maxZ = Math.max(...zs);
-    const wanted = Math.min(90, Math.max(4, Math.floor((maxX - minX) * (maxZ - minZ) / 900)));
-    for (let tries = 0; tries < wanted * 8 && spots.length < 1400; tries++) {
-      const x = minX + random() * (maxX - minX);
-      const z = minZ + random() * (maxZ - minZ);
-      if (pointInPolygon(x, z, area.polygon)) {
-        spots.push(new THREE.Vector3(x, heightAt(x, z), z));
-        if (spots.length >= wanted && random() > 0.5) break;
-      }
-    }
-  }
-  const geometry = new THREE.ConeGeometry(2.6, 7, 7);
-  geometry.translate(0, 5.2, 0);
-  const trees = new THREE.InstancedMesh(
-    geometry,
-    new THREE.MeshStandardMaterial({ color: 0x3f7a3d, roughness: 1 }),
-    Math.max(1, spots.length),
-  );
-  const matrix = new THREE.Matrix4();
-  spots.forEach((spot, i) => {
-    const scale = 0.75 + seeded(i * 17) * 0.8;
-    matrix.makeScale(scale, scale, scale).setPosition(spot);
-    trees.setMatrixAt(i, matrix);
-  });
-  trees.count = spots.length;
-  trees.castShadow = true;
-  return trees;
 }
 
 async function main(): Promise<void> {
@@ -310,9 +216,10 @@ async function main(): Promise<void> {
 
   scene.add(buildTerrain(world));
   scene.add(buildAreas(world, heightAt));
-  scene.add(buildRoads(world));
+  scene.add(buildStreets(world.roads, heightAt));
   scene.add(buildBuildings(world.buildings, world.roads));
-  scene.add(buildTrees(world, heightAt));
+  scene.add(buildVegetation(world.areas, heightAt));
+  scene.add(buildStreetLights(world.roads, heightAt));
 
   // Avatar provisório: nasce nos Quatro Cantos.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
@@ -546,6 +453,15 @@ async function main(): Promise<void> {
     }
 
     controls.update();
+
+    // Caixa de sombra acompanha o alvo, encaixada numa grade de 16 m
+    // para a sombra não tremer enquanto anda.
+    const snap = (v: number) => Math.round(v / 16) * 16;
+    sun.target.position.set(
+      snap(controls.target.x), controls.target.y, snap(controls.target.z),
+    );
+    sun.position.copy(sun.target.position)
+      .addScaledVector(SUN_DIRECTION, 900);
 
     if (showLabels) {
       for (const { place, el } of labelItems) {
