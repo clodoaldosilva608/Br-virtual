@@ -57,7 +57,7 @@ renderer.shadowMap.enabled = !shotMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 0.99;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xc3d9e2);
@@ -66,7 +66,7 @@ scene.background = new THREE.Color(0xc3d9e2);
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.35;
+  scene.environmentIntensity = 0.30;
   pmrem.dispose();
 }
 // Névoa de maresia: horizonte levemente quente, começa mais perto.
@@ -85,11 +85,11 @@ controls.minDistance = 8;
 controls.maxDistance = 2600;
 controls.target.set(0, 35, 80);
 
-scene.add(new THREE.HemisphereLight(0xcfe2ec, 0x7d7a63, 1.4));
+scene.add(new THREE.HemisphereLight(0xcfe2ec, 0x7d7a63, 1.25));
 // Sol da manhã vindo do mar (leste), como em Olinda.
 const SUN_DIRECTION = new THREE.Vector3(0.62, 0.95, -0.35).normalize();
 scene.add(createSky(SUN_DIRECTION));
-const sun = new THREE.DirectionalLight(0xfff0d4, 3.35);
+const sun = new THREE.DirectionalLight(0xfff0d4, 3.10);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.

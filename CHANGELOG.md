@@ -6,6 +6,21 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Alterado (v14 — refinamento avatar/carro)
+- Barba curta e desenhada: degradê longo na bochecha na textura e
+  volume bem menor/achatado/claro; bigode conectado, boca livre.
+  Rosto com olhos redondos menores, sobrancelhas finas, pele fosca
+  (roughness 0,68, envMap 0,30); cabelo em volume menor com degradê.
+- Roupa: camiseta off-white mais quente com dobras mais marcadas,
+  cinto só nas laterais/costas (frente coberta como na referência),
+  jeans menos saturado, tênis fosco.
+- Carro: farol em carcaça afilada extrudada assentada na curva (sem
+  bloco no canto), grade preta sem filetes cromados/emblema, lente
+  fumê com lâmpadas menores, vidros mais escuros/opacos, rodas com
+  pneu mais fino e aro maior, altura 1,50 m, emissivos reduzidos.
+- Cena: exposição 0,99, sol/hemisfério/ambiente levemente menores e
+  sombras de contato mais leves — modelos menos "recortados".
+
 ### Alterado (v13 — refinamento profundo avatar/carro)
 - **Texturas 2048** (difusa) com ORM e normal 1024 gerados por região
   (tecido, denim twill, pele, tatuagem desenhada, cabelo/barba; no

@@ -141,16 +141,23 @@ def main():
     avatar = load_mesh(ROOT / "public/models/avatar.glb")
     car = load_mesh(ROOT / "public/models/carro.glb")
     shots = {
-        "avatar-frente-v13.jpg": render(*avatar, 0, 2, specular=0.12),
-        "avatar-costas-v13.jpg": render(*avatar, 180, 2, specular=0.12),
-        "avatar-lateral-v13.jpg": render(*avatar, 90, 2, specular=0.12),
-        "carro-frente-v13.jpg": render(*car, -32, 10, size=(980, 680), specular=0.85),
-        "carro-traseira-v13.jpg": render(*car, 180 - 32, 10, size=(980, 680), specular=0.85),
-        "carro-lateral-v13.jpg": render(*car, 90, 4, size=(980, 680), specular=0.85),
+        "avatar-frente-v14.jpg": render(*avatar, 0, 2, specular=0.12),
+        "avatar-costas-v14.jpg": render(*avatar, 180, 2, specular=0.12),
+        "avatar-lateral-v14.jpg": render(*avatar, 90, 2, specular=0.12),
+        "carro-frente-v14.jpg": render(*car, -32, 10, size=(980, 680), specular=0.85),
+        "carro-traseira-v14.jpg": render(*car, 180 - 32, 10, size=(980, 680), specular=0.85),
+        "carro-lateral-v14.jpg": render(*car, 90, 4, size=(980, 680), specular=0.85),
     }
     for name, image in shots.items():
         image.save(out_dir / name, quality=90)
         print(name, image.size)
+    # Closes v14: rosto (topo da frente) e farol (canto dianteiro).
+    face = shots["avatar-frente-v14.jpg"].crop((250, 30, 510, 300)).resize((780, 810), Image.LANCZOS)
+    face.save(out_dir / "avatar-rosto-v14.jpg", quality=90)
+    print("avatar-rosto-v14.jpg", face.size)
+    lamp = shots["carro-frente-v14.jpg"].crop((40, 300, 480, 560)).resize((880, 520), Image.LANCZOS)
+    lamp.save(out_dir / "carro-farol-v14.jpg", quality=90)
+    print("carro-farol-v14.jpg", lamp.size)
 
     # Comparativo referência x jogo.
     ref_a = Image.open(ROOT / "docs/concepts/avatar-referencia.webp").convert("RGB")
@@ -159,26 +166,26 @@ def main():
     canvas = Image.new("RGB", (W, H), (242, 243, 244))
     draw = ImageDraw.Draw(canvas)
     draw.text((24, 14), "Referência avatar", fill=(30, 30, 30), font=font(22))
-    draw.text((470, 14), "Jogo v13 frente", fill=(30, 30, 30), font=font(22))
-    draw.text((880, 14), "Jogo v13 costas", fill=(30, 30, 30), font=font(22))
-    draw.text((1290, 14), "Jogo v13 lateral", fill=(30, 30, 30), font=font(22))
+    draw.text((470, 14), "Jogo v14 frente", fill=(30, 30, 30), font=font(22))
+    draw.text((880, 14), "Jogo v14 costas", fill=(30, 30, 30), font=font(22))
+    draw.text((1290, 14), "Jogo v14 lateral", fill=(30, 30, 30), font=font(22))
     ref_a.thumbnail((420, 700))
     canvas.paste(ref_a, (24, 48))
-    for x, name in ((470, "avatar-frente-v13.jpg"), (880, "avatar-costas-v13.jpg"),
-                    (1290, "avatar-lateral-v13.jpg")):
+    for x, name in ((470, "avatar-frente-v14.jpg"), (880, "avatar-costas-v14.jpg"),
+                    (1290, "avatar-lateral-v14.jpg")):
         im = shots[name].copy()
         im.thumbnail((380, 700))
         canvas.paste(im, (x, 48))
     draw.text((24, 768), "Referência carro", fill=(30, 30, 30), font=font(22))
-    draw.text((880, 768), "Jogo v13 frente 3/4 · traseira 3/4", fill=(30, 30, 30), font=font(22))
+    draw.text((880, 768), "Carroceria GLB v14 (rodas/vidros/detalhes só no jogo)", fill=(30, 30, 30), font=font(22))
     ref_c.thumbnail((820, 380))
     canvas.paste(ref_c, (24, 800))
-    for x, name in ((880, "carro-frente-v13.jpg"), (1290, "carro-traseira-v13.jpg")):
+    for x, name in ((880, "carro-frente-v14.jpg"), (1290, "carro-traseira-v14.jpg")):
         im = shots[name].copy()
         im.thumbnail((380, 380))
         canvas.paste(im, (x, 800))
-    canvas.save(out_dir / "comparativo-v13.jpg", quality=90)
-    print("comparativo-v13.jpg", canvas.size)
+    canvas.save(out_dir / "comparativo-v14.jpg", quality=90)
+    print("comparativo-v14.jpg", canvas.size)
 
 
 if __name__ == "__main__":

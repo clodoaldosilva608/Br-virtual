@@ -76,14 +76,14 @@ function seeded(seed: number): () => number {
 function addHairAndBeard(rig: Rig): void {
   const random = seeded(20261222);
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x17120e, roughness: 0.92,
+    color: 0x241c16, roughness: 0.88,
   });
   const curlGeo = new THREE.IcosahedronGeometry(1, 1);
   const center = new THREE.Vector3(0, 0.145, -0.005); // rel. ao osso head
   const radii = new THREE.Vector3(0.081, 0.098, 0.099);
 
   const curls: { pos: THREE.Vector3; scale: number }[] = [];
-  for (let i = 0; i < 9000 && curls.length < 950; i++) {
+  for (let i = 0; i < 9000 && curls.length < 720; i++) {
     // Direção sobre o elipsoide do crânio (viés para o topo).
     const azimuth = random() * Math.PI * 2;
     const up = 1 - Math.pow(random(), 0.72) * 1.58; // 1 = topo, -0,58 = nuca
@@ -107,10 +107,10 @@ function addHairAndBeard(rig: Rig): void {
     const fade = THREE.MathUtils.clamp((worldY - hairline) / 0.07, 0, 1);
     if (random() > 0.18 + fade * 0.82) continue;
     const topness = THREE.MathUtils.clamp(dir.y, 0, 1);
-    const scale = (0.0075 + random() * 0.0065)
-      * (0.45 + fade * 0.55) * (0.75 + topness * 0.55);
+    const scale = (0.0058 + random() * 0.0048)
+      * (0.45 + fade * 0.55) * (0.75 + topness * 0.45);
     // Empurra só um pouco para fora: cacho rente, sem efeito afro.
-    pos.addScaledVector(dir, scale * 0.30);
+    pos.addScaledVector(dir, scale * 0.18);
     curls.push({ pos, scale });
   }
   const hair = new THREE.InstancedMesh(curlGeo, hairMat, curls.length);
@@ -130,7 +130,7 @@ function addHairAndBeard(rig: Rig): void {
   // livre. Coordenadas rel. ao osso head (y=1,50); elipse rente à
   // malha (maxilar x±0,077, frente z≈0,105).
   const beard: { pos: THREE.Vector3; scale: number }[] = [];
-  for (let i = 0; i < 1400 && beard.length < 300; i++) {
+  for (let i = 0; i < 1400 && beard.length < 150; i++) {
     const angle = (random() - 0.5) * 2.6; // 0 = frente (+z), ±1,3 = laterais
     const t = random(); // 0 = linha da bochecha, 1 = queixo
     const cheekY = 0.070 - Math.abs(angle) * 0.016;
@@ -145,31 +145,34 @@ function addHairAndBeard(rig: Rig): void {
     if (Math.abs(angle) < 0.62 && y > 0.042 && y < 0.064) continue;
     // Degradê na borda superior: ralo perto da linha da bochecha.
     if (t < 0.22 && random() > 0.35 + t * 3) continue;
-    beard.push({ pos, scale: 0.0054 + random() * 0.0038 });
+    beard.push({ pos, scale: 0.0034 + random() * 0.0024 });
   }
   // Bigode fino sobre o lábio superior (y≈1,572).
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 22; i++) {
     const angle = (random() - 0.5) * 0.8;
     beard.push({
       pos: new THREE.Vector3(
         Math.sin(angle) * 0.072, 0.064 + random() * 0.005,
         Math.cos(angle) * 0.094 + 0.003,
       ),
-      scale: 0.0048 + random() * 0.003,
+      scale: 0.0032 + random() * 0.0018,
     });
   }
-  const beardMesh = new THREE.InstancedMesh(curlGeo, hairMat, beard.length);
+  const beardMat = new THREE.MeshStandardMaterial({
+    color: 0x33261d, roughness: 0.9, transparent: true, opacity: 0.92,
+  });
+  const beardMesh = new THREE.InstancedMesh(curlGeo, beardMat, beard.length);
   beard.forEach(({ pos, scale }, i) => {
     dummy.position.copy(pos);
     dummy.rotation.set(random() * 3, random() * 3, random() * 3);
-    dummy.scale.set(scale, scale * 0.85, scale * 0.55);
+    dummy.scale.set(scale, scale * 0.8, scale * 0.38);
     dummy.updateMatrix();
     beardMesh.setMatrixAt(i, dummy.matrix);
   });
   rig.bones.head.add(beardMesh);
 
   // Orelhas (a malha base quase não as tem): achatadas, tom de pele.
-  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.62 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.72 });
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skin);
     ear.scale.set(0.011, 0.027, 0.020);
@@ -381,13 +384,13 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   // fatores em 1 para não atenuar pele/tecido/jeans.
   material.roughness = 1;
   material.metalness = 1;
-  material.envMapIntensity = 0.55;
+  material.envMapIntensity = 0.30;
   const rig = buildRig(smoothGeometry, material);
   addAccessories(rig);
   addHairAndBeard(rig);
 
   avatar.group.clear();
-  avatar.group.add(blobShadow(0.85, 0.85, 0.5));
+  avatar.group.add(blobShadow(0.78, 0.78, 0.40));
   avatar.group.add(rig.mesh);
   let phase = 0;
   let idle = 0;
@@ -445,21 +448,21 @@ function treadTexture(): THREE.CanvasTexture {
 
 /** Rodas de liga multirraios que giram/viram sobre o modelo do carro. */
 function buildWheel(): THREE.Mesh {
-  const tireGeo = new THREE.TorusGeometry(0.235, 0.098, 16, 36);
+  const tireGeo = new THREE.TorusGeometry(0.252, 0.081, 16, 40);
   tireGeo.rotateY(Math.PI / 2);
   const tread = treadTexture();
   const wheel = new THREE.Mesh(tireGeo, new THREE.MeshStandardMaterial({
     map: tread, bumpMap: tread, bumpScale: 0.6, roughness: 0.94,
   }));
   const chrome = new THREE.MeshStandardMaterial({
-    color: 0xd3d9df, roughness: 0.22, metalness: 0.9,
+    color: 0xb7bec6, roughness: 0.32, metalness: 0.88,
   });
-  const lipGeo = new THREE.TorusGeometry(0.19, 0.024, 10, 30);
+  const lipGeo = new THREE.TorusGeometry(0.205, 0.020, 10, 36);
   lipGeo.rotateY(Math.PI / 2);
   const hubGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.07, 16);
   hubGeo.rotateZ(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.05, 0.19, 0.045);
-  spokeGeo.translate(0, 0.105, 0);
+  const spokeGeo = new THREE.BoxGeometry(0.042, 0.205, 0.034);
+  spokeGeo.translate(0, 0.112, 0);
   // Disco de freio ventilado + pinça vermelha atrás dos raios.
   const discGeo = new THREE.CylinderGeometry(0.128, 0.128, 0.024, 28);
   discGeo.rotateZ(Math.PI / 2);
@@ -579,28 +582,28 @@ function buildCarDetails(): THREE.Group {
   const group = new THREE.Group();
   const trim = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.6 });
   const paint = new THREE.MeshPhysicalMaterial({
-    color: 0xc01820, roughness: 0.32, metalness: 0.1,
-    clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.15,
+    color: 0xb4141c, roughness: 0.30, metalness: 0.08,
+    clearcoat: 1, clearcoatRoughness: 0.18, envMapIntensity: 0.95,
   });
   const chrome = new THREE.MeshStandardMaterial({
     color: 0xd7dde3, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.2,
   });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0xe8f0f4, roughness: 0.05, metalness: 0, transparent: true,
-    opacity: 0.38, clearcoat: 1, envMapIntensity: 1.5, depthWrite: false,
+    opacity: 0.30, clearcoat: 1, envMapIntensity: 1.25, depthWrite: false,
   });
   const bulbMat = new THREE.MeshStandardMaterial({
-    color: 0xfff6da, emissive: 0xffe9a8, emissiveIntensity: 0.9, roughness: 0.3,
+    color: 0xf2ead2, emissive: 0xffe9a8, emissiveIntensity: 0.35, roughness: 0.35,
   });
   const drlMat = new THREE.MeshStandardMaterial({
-    color: 0xeaf6ff, emissive: 0xbfe2ff, emissiveIntensity: 1.6, roughness: 0.25,
+    color: 0xdfe9ee, emissive: 0xbfe2ff, emissiveIntensity: 0.7, roughness: 0.3,
   });
   const tailMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9c1810, emissive: 0xa81c12, emissiveIntensity: 0.5,
+    color: 0x8c1510, emissive: 0xa81c12, emissiveIntensity: 0.28,
     roughness: 0.18, clearcoat: 1, envMapIntensity: 1.1,
   });
   const amberMat = new THREE.MeshStandardMaterial({
-    color: 0xd98a2b, emissive: 0xb96a14, emissiveIntensity: 0.45, roughness: 0.3,
+    color: 0xc47e28, emissive: 0xb96a14, emissiveIntensity: 0.25, roughness: 0.35,
   });
   const box = (w: number, h: number, d: number, m: THREE.Material) =>
     new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -612,15 +615,13 @@ function buildCarDetails(): THREE.Group {
   grilleGroup.rotation.x = -0.34;
   grilleGroup.add(box(0.58, 0.088, 0.04, trim));
   for (let i = 0; i < 3; i++) {
-    const slat = box(0.56, 0.012, 0.012, chrome);
+    const slat = box(0.56, 0.012, 0.012, new THREE.MeshStandardMaterial({
+      color: 0x2e3238, roughness: 0.5, metalness: 0.3,
+    }));
     slat.position.set(0, -0.027 + i * 0.027, 0.024);
     grilleGroup.add(slat);
   }
-  const badge = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.030, 0.030, 0.014, 20).rotateX(Math.PI / 2), chrome,
-  );
-  badge.position.z = 0.028;
-  grilleGroup.add(badge);
+  // Sem emblema: grade preta lisa como na referência genérica.
   group.add(grilleGroup);
   // Entrada de ar inferior larga com filetes, rente ao para-choque
   // (z≈1,90 no centro, 1,87 nas pontas em y=0,45).
@@ -660,11 +661,24 @@ function buildCarDetails(): THREE.Group {
     // Farol angular abraçando o canto: grupo inclinado seguindo a
     // curvatura da frente (z cai de 1,79 no centro p/ 1,47 no canto).
     const head = new THREE.Group();
-    head.position.set(side * 0.49, 0.775, 1.585);
+    head.position.set(side * 0.49, 0.775, 1.575);
     head.rotation.y = side * 0.58;
     head.rotation.x = -0.52; // topo recuado, seguindo o capô
-    const housing = box(0.34, 0.105, 0.06, trim);
-    head.add(housing);
+    // Carcaça afilada (ponta externa mais baixa/estreita) extrudada
+    // fina, assentada na curva — sem bloco no canto (v14).
+    const headShape = new THREE.Shape();
+    headShape.moveTo(-side * 0.17, -0.052);
+    headShape.lineTo(side * 0.10, -0.046);
+    headShape.quadraticCurveTo(side * 0.175, -0.030, side * 0.168, 0.012);
+    headShape.quadraticCurveTo(side * 0.16, 0.042, side * 0.08, 0.050);
+    headShape.lineTo(-side * 0.17, 0.054);
+    headShape.quadraticCurveTo(-side * 0.185, 0, -side * 0.17, -0.052);
+    const housingGeo = new THREE.ExtrudeGeometry(headShape, {
+      depth: 0.032, bevelEnabled: true, bevelThickness: 0.008,
+      bevelSize: 0.008, bevelSegments: 2,
+    });
+    housingGeo.translate(0, 0, -0.016);
+    head.add(new THREE.Mesh(housingGeo, trim));
     // Refletores internos cônicos + lâmpadas.
     for (const [dx, rad] of [[-0.09, 0.054], [0.072, 0.042]] as const) {
       const reflector = new THREE.Mesh(
@@ -686,8 +700,8 @@ function buildCarDetails(): THREE.Group {
     const indicator = box(0.09, 0.045, 0.016, amberMat);
     indicator.position.set(side * 0.133, 0.018, 0.042);
     // Lente transparente sobre o conjunto.
-    const headLens = box(0.335, 0.10, 0.013, lensMat);
-    headLens.position.z = 0.045;
+    const headLens = box(0.32, 0.092, 0.010, lensMat);
+    headLens.position.z = 0.038;
     head.add(drl, indicator, headLens);
     group.add(head);
 
@@ -720,7 +734,7 @@ function buildCarDetails(): THREE.Group {
       const segment = box(0.095, 0.14, 0.014, new THREE.MeshPhysicalMaterial({
         color: i === 1 ? 0xd8dee2 : 0xb02018,
         emissive: i === 1 ? 0x555f66 : 0xc02418,
-        emissiveIntensity: i === 1 ? 0.25 : 0.75,
+        emissiveIntensity: i === 1 ? 0.12 : 0.4,
         roughness: 0.16, clearcoat: 1,
       }));
       segment.position.set(side * (-0.104 + i * 0.104), 0, -0.031);
@@ -820,9 +834,9 @@ function buildCarDetails(): THREE.Group {
 
   // Vidros com formato certo e reflexo de ambiente.
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x2a4256, roughness: 0.05, metalness: 0,
-    transparent: true, opacity: 0.42, depthWrite: false,
-    side: THREE.DoubleSide, clearcoat: 1, envMapIntensity: 1.6,
+    color: 0x1e303e, roughness: 0.06, metalness: 0,
+    transparent: true, opacity: 0.58, depthWrite: false,
+    side: THREE.DoubleSide, clearcoat: 1, envMapIntensity: 1.3,
   });
   // Para-brisa rente à superfície: base (y1,06 z0,98) -> topo
   // (y1,50 z0,22); sem moldura em caixa (a vedação já está na
@@ -887,23 +901,26 @@ export async function loadCarModel(car: Car): Promise<void> {
   const size = new THREE.Vector3();
   box.getSize(size);
   // 3,82 m de comprimento, 1,66 m de largura, ~1,54 m de altura.
-  geometry.scale(1.66 / size.x, 1.54 / size.y, 3.82 / size.z);
-  geometry.translate(0, -box.min.y * (1.54 / size.y), 0);
+  geometry.scale(1.66 / size.x, 1.50 / size.y, 3.82 / size.z);
+  geometry.translate(0, -box.min.y * (1.50 / size.y), 0);
   const smoothGeometry = smoothNormals(geometry);
   const material = (source.material as THREE.MeshStandardMaterial).clone();
   // ORM por região (pintura/plástico/lente) já vem no GLB.
   material.roughness = 1;
   material.metalness = 1;
-  material.envMapIntensity = 1.15;
+  material.envMapIntensity = 0.95;
   material.alphaTest = 0.5; // vidros recortados no alpha da textura
   const body = new THREE.Mesh(smoothGeometry, material);
   body.castShadow = true;
 
   car.group.clear();
-  car.group.add(blobShadow(2.15, 4.35, 0.55));
+  car.group.add(blobShadow(2.05, 4.25, 0.44));
   car.group.add(body);
-  car.group.add(buildCarDetails());
+  const details = buildCarDetails();
+  details.scale.y = 1.50 / 1.54; // acompanha a altura nova da carroceria
+  car.group.add(details);
   const cockpit = buildCockpit();
+  cockpit.group.scale.y = 1.50 / 1.54;
   car.group.add(cockpit.group);
   car.cockpit = cockpit.group;
   car.steeringWheel = cockpit.steeringWheel;
