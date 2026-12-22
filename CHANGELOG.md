@@ -7,6 +7,14 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 ## [Não lançado] — develop
 
 ### Alterado
+- **Avatar e carro refeitos pelas referências aprovadas**
+  (`docs/concepts/avatar-referencia.webp` e `carro-referencia.webp`):
+  avatar moreno de camiseta off-white, jeans slim com barra dobrada e
+  bolsos traseiros, tênis branco, tatuagem no braço direito, cordão
+  prateado com cruz, relógio preto e pulseira, barba e cabelo cacheado
+  com degradê; hatch compacto alto vermelho (3,82 × 1,66 × 1,54 m, sem
+  marca) com grade preta horizontal, faróis angulares, neblina,
+  aerofólio, lanternas laterais e rodas de liga multirraios.
 - **Refinamento visual e de alinhamento** (feedback: "ruas não estão
   alinhadas com a realidade e o visual está como desenho"):
   pista/calçada limitadas pela distância real até a fachada de cada

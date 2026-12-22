@@ -388,6 +388,8 @@ export interface AvatarStyle {
   pants?: number;
   hair?: number;
   shoes?: number;
+  /** Personagem principal conforme a referência aprovada (docs/concepts). */
+  hero?: boolean;
 }
 
 /** Tecido procedural (ruído fino + costura) para não parecer plástico. */
@@ -423,135 +425,393 @@ function fabricTexture(base: string, seam: string): THREE.CanvasTexture {
 const hex = (color: number): string =>
   `#${color.toString(16).padStart(6, "0")}`;
 
+/** Denim azul médio com trama, desbotado central e costura laranja. */
+function denimTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createLinearGradient(0, 0, 256, 0);
+  grad.addColorStop(0, "#3d5f86");
+  grad.addColorStop(0.5, "#5d82ab");
+  grad.addColorStop(1, "#3d5f86");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  let seed = 4242;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 9000; i++) {
+    const light = random() > 0.5;
+    ctx.fillStyle = light ? "rgba(200,220,245,0.13)" : "rgba(18,34,58,0.16)";
+    ctx.fillRect(random() * 256, random() * 256, 2.2, 1);
+  }
+  ctx.strokeStyle = "rgba(216,164,92,0.5)";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.moveTo(0, 250); ctx.lineTo(256, 250); ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Pele com tatuagem escura (traços e escrita) para o braço direito. */
+function tattooTexture(skin: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = skin;
+  ctx.fillRect(0, 0, 256, 256);
+  let seed = 1313;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  ctx.strokeStyle = "rgba(28,24,30,0.88)";
+  for (let i = 0; i < 46; i++) {
+    ctx.lineWidth = 1.4 + random() * 2.6;
+    ctx.beginPath();
+    const x = random() * 256, y = random() * 256;
+    ctx.moveTo(x, y);
+    ctx.bezierCurveTo(
+      x + (random() - 0.5) * 90, y + (random() - 0.5) * 60,
+      x + (random() - 0.5) * 90, y + (random() - 0.5) * 60,
+      x + (random() - 0.5) * 110, y + (random() - 0.5) * 80,
+    );
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(28,24,30,0.85)";
+  ctx.font = "italic 700 17px Georgia, serif";
+  for (let i = 0; i < 7; i++) {
+    ctx.save();
+    ctx.translate(random() * 200, 24 + random() * 220);
+    ctx.rotate((random() - 0.5) * 0.7);
+    ctx.fillText("fé · família", 0, 0);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Bolso traseiro do jeans com costura, desenhado em canvas. */
+function pocketTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.fillStyle = "#46698f";
+  ctx.beginPath();
+  ctx.moveTo(14, 10); ctx.lineTo(114, 10); ctx.lineTo(108, 92);
+  ctx.lineTo(64, 120); ctx.lineTo(20, 92); ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(216,164,92,0.95)";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([6, 4]);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /**
- * Personagem conforme o conceito aprovado: proporções humanas reais
- * (~1,75 m, cabeça de ~24 cm), camiseta, jeans e tênis, rosto simples
- * mas realista (olhos, nariz, boca, orelhas, cabelo curto), membros
- * com cotovelo/joelho animados proceduralmente. Sem assets externos.
- * Frente = +z.
+ * Personagem principal conforme a referência aprovada em
+ * docs/concepts/avatar-referencia.webp: homem brasileiro ~1,75 m, pele
+ * morena, cabelo curto cacheado com degradê, barba curta desenhada,
+ * camiseta off-white lisa, jeans azul slim com barra dobrada, tênis
+ * branco, tatuagem no braço direito, cordão prateado com cruz, relógio
+ * preto no pulso esquerdo e pulseira no direito. Atendentes usam o
+ * mesmo corpo com uniforme (sem os acessórios do personagem).
+ * Frente = +z (braço direito em +x).
  */
 export function createAvatar(style: AvatarStyle = {}): Avatar {
+  const hero = style.hero ?? false;
   const group = new THREE.Group();
-  const skinColor = style.skin ?? 0x9c6642;
-  const shirtColor = style.shirt ?? 0xd95f33;
-  const pantsColor = style.pants ?? 0x2c4a73;
-  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62 });
+  const skinColor = style.skin ?? 0x8a5638;
+  const shirtColor = style.shirt ?? 0xefe9dd;
+  const pantsColor = style.pants ?? 0x4a6f96;
+  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.58 });
+  const tattooSkin = new THREE.MeshStandardMaterial({
+    map: tattooTexture(hex(skinColor)), roughness: 0.58,
+  });
   const shirt = new THREE.MeshStandardMaterial({
-    map: fabricTexture(hex(shirtColor), "rgba(0,0,0,0.35)"), roughness: 0.92,
+    map: fabricTexture(hex(shirtColor), "rgba(0,0,0,0)"), roughness: 0.94,
   });
-  const pants = new THREE.MeshStandardMaterial({
-    map: fabricTexture(hex(pantsColor), "rgba(240,200,120,0.55)"), roughness: 0.95,
+  const pants = hero
+    ? new THREE.MeshStandardMaterial({ map: denimTexture(), roughness: 0.95 })
+    : new THREE.MeshStandardMaterial({
+        map: fabricTexture(hex(pantsColor), "rgba(240,200,120,0.55)"), roughness: 0.95,
+      });
+  const shoes = mat(style.shoes ?? 0xf2f0ec, 0.5);
+  const hairMat = mat(style.hair ?? 0x17110d, 0.92);
+  const dark = mat(0x17110c, 0.45);
+  const silver = new THREE.MeshStandardMaterial({
+    color: 0xc9ced4, roughness: 0.28, metalness: 0.9,
   });
-  const shoes = mat(style.shoes ?? 0xe8e6e1, 0.55);
-  const sole = mat(0x2b2b2e, 0.8);
-  const hairMat = mat(style.hair ?? 0x1d150f, 0.88);
-  const dark = mat(0x17110c, 0.5);
 
-  // Tronco afunilado (ombros largos, cintura estreita) + quadril.
+  // Tronco: camiseta solta, ombros, barra na altura do quadril.
   const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.205, 0.155, 0.58, 18), shirt,
+    new THREE.CylinderGeometry(0.20, 0.165, 0.54, 20), shirt,
   );
-  torso.position.y = 1.24;
-  torso.scale.set(1.18, 1, 0.72);
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 12), shirt);
-  chest.position.y = 1.50;
-  chest.scale.set(1.22, 0.62, 0.74);
-  const collar = new THREE.Mesh(
-    new THREE.TorusGeometry(0.085, 0.022, 8, 18), shirt,
-  );
-  collar.position.y = 1.565;
+  torso.position.y = 1.23;
+  torso.scale.set(1.16, 1, 0.70);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 14), shirt);
+  chest.position.y = 1.47;
+  chest.scale.set(1.20, 0.60, 0.72);
+  const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.172, 0.176, 0.055, 20), shirt);
+  hem.position.y = 0.975;
+  hem.scale.set(1.16, 1, 0.70);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.018, 8, 20), shirt);
+  collar.position.y = 1.545;
   collar.rotation.x = Math.PI / 2;
-  const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.15, 0.24, 16), pants);
-  hips.position.y = 0.93;
-  hips.scale.set(1.12, 1, 0.76);
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.05, 16), mat(0x3a2a1c, 0.7));
-  belt.position.y = 1.035;
-  belt.scale.set(1.12, 1, 0.76);
-  group.add(torso, chest, collar, hips, belt);
+  collar.scale.set(1, 0.85, 1);
+  const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.15, 0.26, 18), pants);
+  hips.position.y = 0.90;
+  hips.scale.set(1.10, 1, 0.74);
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.160, 0.160, 0.04, 18), mat(0x191919, 0.55),
+  );
+  belt.position.y = 1.005;
+  belt.scale.set(1.10, 1, 0.74);
+  group.add(torso, chest, hem, collar, hips, belt);
 
-  // Cabeça com rosto: olhos, sobrancelhas, nariz, boca, orelhas, cabelo.
+  if (hero) {
+    // Bolsos traseiros do jeans + braguilha/botão na frente.
+    const pocketMat = new THREE.MeshStandardMaterial({
+      map: pocketTexture(), transparent: true, roughness: 0.95,
+      polygonOffset: true, polygonOffsetFactor: -1,
+    });
+    for (const side of [-1, 1]) {
+      const pocket = new THREE.Mesh(new THREE.PlaneGeometry(0.125, 0.14), pocketMat);
+      pocket.position.set(side * 0.088, 0.905, -0.126);
+      pocket.rotation.y = Math.PI;
+      pocket.rotation.x = 0.10;
+      group.add(pocket);
+
+    }
+    const button = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.01, 12), silver);
+    button.rotation.x = Math.PI / 2;
+    button.position.set(0, 0.985, 0.126);
+    group.add(button);
+
+    // Cordão prateado com cruz sobre o peito.
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.10, 0.0085, 6, 28), silver);
+    chain.position.set(0, 1.43, 0.105);
+    chain.rotation.x = 1.08;
+    chain.scale.set(0.92, 1.25, 1);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.064, 0.008), silver);
+    crossV.position.set(0, 1.30, 0.168);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.014, 0.008), silver);
+    crossH.position.set(0, 1.313, 0.168);
+    group.add(chain, crossV, crossH);
+  }
+
+  // Cabeça: rosto, barba desenhada, cabelo cacheado com degradê.
   const headGroup = new THREE.Group();
-  headGroup.position.y = 1.60;
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.06, 0.11, 12), skin);
-  neck.position.y = 0.0;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 18), skin);
+  headGroup.position.y = 1.545;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.058, 0.12, 14), skin);
+  neck.position.y = 0.01;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.113, 26, 20), skin);
   head.position.y = 0.135;
-  head.scale.set(0.92, 1.08, 0.98);
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 12), skin);
-  jaw.position.set(0, 0.055, 0.018);
-  jaw.scale.set(0.9, 0.82, 0.92);
+  head.scale.set(0.90, 1.10, 0.97);
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.092, 20, 14), skin);
+  jaw.position.set(0, 0.052, 0.016);
+  jaw.scale.set(0.88, 0.85, 0.90);
   headGroup.add(neck, head, jaw);
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0135, 10, 8), dark);
-    eye.position.set(side * 0.042, 0.148, 0.108);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.009, 0.01), hairMat);
-    brow.position.set(side * 0.043, 0.178, 0.11);
-    brow.rotation.z = -side * 0.12;
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), skin);
-    ear.position.set(side * 0.108, 0.13, 0.005);
-    ear.scale.set(0.45, 0.85, 0.65);
-    headGroup.add(eye, brow, ear);
+    const eyeWhite = new THREE.Mesh(
+      new THREE.SphereGeometry(0.011, 12, 10), mat(0xe8ded2, 0.35),
+    );
+    eyeWhite.position.set(side * 0.040, 0.150, 0.098);
+    eyeWhite.scale.set(1.25, 0.62, 0.45);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 10, 8), dark);
+    iris.position.set(side * 0.040, 0.150, 0.104);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.010, 0.012), hairMat);
+    brow.position.set(side * 0.041, 0.182, 0.104);
+    brow.rotation.z = -side * 0.10;
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.027, 12, 10), skin);
+    ear.position.set(side * 0.102, 0.132, 0.004);
+    ear.scale.set(0.42, 0.85, 0.62);
+    headGroup.add(eyeWhite, iris, brow, ear);
   }
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.055, 10), skin);
-  nose.position.set(0, 0.112, 0.122);
-  nose.rotation.x = Math.PI / 2.25;
-  const mouth = new THREE.Mesh(
-    new THREE.BoxGeometry(0.045, 0.009, 0.008), mat(0x7c4a3a, 0.7),
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.019, 0.052, 12), skin);
+  nose.position.set(0, 0.112, 0.116);
+  nose.rotation.x = Math.PI / 2.3;
+  const lips = new THREE.Mesh(
+    new THREE.SphereGeometry(0.024, 14, 10), mat(0x8a5748, 0.6),
   );
-  mouth.position.set(0, 0.062, 0.104);
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.124, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+  lips.position.set(0, 0.064, 0.098);
+  lips.scale.set(1.05, 0.42, 0.5);
+  headGroup.add(nose, lips);
+
+  if (hero) {
+    // Barba curta: volume na mandíbula/queixo + bigode, boca livre.
+    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.092, 22, 16), hairMat);
+    beard.position.set(0, 0.042, 0.038);
+    beard.scale.set(0.88, 0.72, 0.78);
+    const beardCut = new THREE.Mesh(new THREE.SphereGeometry(0.086, 20, 14), skin);
+    beardCut.position.set(0, 0.098, 0.040);
+    beardCut.scale.set(0.84, 0.74, 0.86);
+    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.014, 0.016), hairMat);
+    mustache.position.set(0, 0.082, 0.104);
+    const earring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0035, 6, 14), silver);
+    earring.position.set(-0.104, 0.104, 0.004);
+    earring.rotation.y = Math.PI / 2;
+    headGroup.add(beard, beardCut, mustache, earring);
+    headGroup.add(lips); // lábios por cima da barba
+  }
+
+  // Cabelo: base curta (degradê nas laterais) + cachos no topo.
+  const hairBase = new THREE.Mesh(
+    new THREE.SphereGeometry(0.118, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.62),
     hairMat,
   );
-  hairCap.position.set(0, 0.148, -0.008);
-  hairCap.scale.set(0.95, 1.05, 1.0);
-  hairCap.rotation.x = -0.16;
-  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 12), hairMat);
-  hairBack.position.set(0, 0.145, -0.028);
-  hairBack.scale.set(0.94, 1.0, 0.9);
-  headGroup.add(nose, mouth, hairBack, hairCap);
+  hairBase.position.set(0, 0.142, -0.010);
+  hairBase.scale.set(0.93, 1.06, 0.99);
+  hairBase.rotation.x = -0.14;
+  headGroup.add(hairBase);
+  if (hero) {
+    let seed = 99;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const curlGeo = new THREE.SphereGeometry(0.021, 8, 6);
+    for (let i = 0; i < 64; i++) {
+      const angle = random() * Math.PI * 2;
+      const radius = Math.sqrt(random()) * 0.082;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius * 1.05 - 0.012;
+      const y = 0.238 - radius * radius * 2.4 + random() * 0.012;
+      const curl = new THREE.Mesh(curlGeo, hairMat);
+      curl.position.set(x, y, z);
+      curl.scale.setScalar(0.8 + random() * 0.55);
+      headGroup.add(curl);
+    }
+  }
   group.add(headGroup);
 
   // Membro em dois segmentos (ombro/cotovelo, quadril/joelho).
   const makeArm = (side: number) => {
+    const isRight = side > 0;
+    const armSkin = hero && isRight ? tattooSkin : skin;
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.245, 1.50, 0);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.20, 4, 12), shirt);
-    upper.position.y = -0.14;
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.062, 0.13, 12), shirt);
-    sleeve.position.y = -0.07;
-    shoulder.add(upper, sleeve);
+    shoulder.position.set(side * 0.238, 1.455, 0);
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), shirt);
+    deltoid.position.y = -0.02;
+    deltoid.scale.set(0.9, 1.05, 0.95);
+    const upper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.054, 0.046, 0.27, 14), armSkin,
+    );
+    upper.position.y = -0.155;
+    // Manga curta da camiseta até o meio do braço.
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.066, 0.060, 0.17, 14), shirt,
+    );
+    sleeve.position.y = -0.095;
+    const sleeveHem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.062, 0.062, 0.025, 14), shirt,
+    );
+    sleeveHem.position.y = -0.175;
+    shoulder.add(deltoid, upper, sleeve, sleeveHem);
     const elbow = new THREE.Group();
     elbow.position.y = -0.29;
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.19, 4, 12), skin);
+    const forearm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.044, 0.036, 0.25, 14), armSkin,
+    );
     forearm.position.y = -0.125;
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.11, 0.028), skin);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.105, 0.026), skin);
     hand.position.y = -0.30;
-    elbow.add(forearm, hand);
+    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.05, 0.024), skin);
+    fingers.position.y = -0.365;
+    elbow.add(forearm, hand, fingers);
+    if (hero && !isRight) {
+      // Relógio preto no pulso esquerdo + anel prateado.
+      const strap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.043, 0.043, 0.035, 14), mat(0x141518, 0.6),
+      );
+      strap.position.y = -0.235;
+      const watchFace = new THREE.Mesh(
+        new THREE.BoxGeometry(0.045, 0.02, 0.05), mat(0x23262b, 0.35),
+      );
+      watchFace.position.set(0, -0.235, 0.038);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.004, 6, 14), silver);
+      ring.position.set(0.012, -0.345, 0);
+      ring.rotation.x = Math.PI / 2;
+      elbow.add(strap, watchFace, ring);
+    }
+    if (hero && isRight) {
+      // Pulseira escura no pulso direito.
+      for (const dy of [-0.228, -0.248]) {
+        const bracelet = new THREE.Mesh(
+          new THREE.TorusGeometry(0.040, 0.006, 6, 18), mat(0x2a2320, 0.7),
+        );
+        bracelet.position.y = dy;
+        bracelet.rotation.x = Math.PI / 2;
+        elbow.add(bracelet);
+      }
+    }
     shoulder.add(elbow);
-    shoulder.rotation.z = side * 0.09;
+    shoulder.rotation.z = side * 0.085;
     group.add(shoulder);
     return { shoulder, elbow };
   };
   const makeLeg = (side: number) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.095, 0.88, 0);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.30, 4, 12), pants);
-    thigh.position.y = -0.21;
+    hip.position.set(side * 0.093, 0.86, 0);
+    const thigh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.066, 0.40, 16), pants,
+    );
+    thigh.position.y = -0.20;
     hip.add(thigh);
     const knee = new THREE.Group();
-    knee.position.y = -0.44;
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.28, 4, 12), pants);
-    shin.position.y = -0.19;
+    knee.position.y = -0.42;
+    const shin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.062, 0.048, 0.40, 16), pants,
+    );
+    shin.position.y = -0.16;
     knee.add(shin);
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.07, 0.27), shoes);
-    shoe.position.set(0, -0.405, 0.055);
-    const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, 0.29), sole);
-    shoeSole.position.set(0, -0.442, 0.055);
-    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), shoes);
-    toe.position.set(0, -0.41, 0.185);
-    toe.scale.set(0.95, 0.65, 1);
-    knee.add(shoe, shoeSole, toe);
+    if (hero) {
+      // Barra dobrada do jeans no tornozelo (lado claro do tecido).
+      const cuff = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.054, 0.075, 16),
+        new THREE.MeshStandardMaterial({ color: 0x7d9cbd, roughness: 0.95 }),
+      );
+      cuff.position.y = -0.345;
+      const ankle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.034, 0.032, 0.05, 12), skin,
+      );
+      ankle.position.y = -0.40;
+      knee.add(cuff, ankle);
+    }
+    // Tênis branco de cano baixo com sola grossa e faixa lateral escura.
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.100, 0.068, 0.27), shoes);
+    shoe.position.set(0, -0.452, 0.048);
+    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), shoes);
+    toe.position.set(0, -0.458, 0.168);
+    toe.scale.set(0.98, 0.62, 1.05);
+    const heel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.085, 0.07), shoes);
+    heel.position.set(0, -0.442, -0.055);
+    const sole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.098, 0.034, 0.28), mat(0xe9e6df, 0.65),
+    );
+    sole.position.set(0, -0.493, 0.05);
+    knee.add(shoe, toe, heel, sole);
+    if (hero) {
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.006, 0.028, 0.13), mat(0x22242a, 0.6),
+      );
+      stripe.position.set(side * 0.048, -0.452, 0.03);
+      stripe.rotation.x = -0.25;
+      const laces = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, 0.012, 0.11), mat(0xdcd8d0, 0.8),
+      );
+      laces.position.set(0, -0.418, 0.085);
+      laces.rotation.x = 0.18;
+      knee.add(stripe, laces);
+    }
     hip.add(knee);
     group.add(hip);
     return { hip, knee };
@@ -580,9 +840,9 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
     armL.elbow.rotation.x += (elbowBend - armL.elbow.rotation.x) * lerp;
     armR.elbow.rotation.x += (elbowBend - armR.elbow.rotation.x) * lerp;
     const bob = moving && grounded ? Math.abs(Math.sin(phase)) * 0.04 : 0;
-    torso.position.y = 1.24 + bob;
-    chest.position.y = 1.50 + bob;
-    headGroup.position.y = 1.60 + bob;
+    torso.position.y = 1.23 + bob;
+    chest.position.y = 1.47 + bob;
+    headGroup.position.y = 1.545 + bob;
     headGroup.rotation.y = moving ? Math.sin(phase) * 0.06 : 0;
     group.rotation.z = moving ? Math.sin(phase) * 0.025 : 0;
     group.rotation.x = moving ? Math.min(0.14, speed * 0.016) : 0;
@@ -590,9 +850,9 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
   const updateIdle = (dt: number): void => {
     idlePhase += dt;
     const breath = Math.sin(idlePhase * 1.6) * 0.012;
-    chest.position.y = 1.50 + breath;
-    chest.scale.y = 0.62 + breath * 0.7;
-    headGroup.position.y = 1.60 + breath * 0.6;
+    chest.position.y = 1.47 + breath;
+    chest.scale.y = 0.60 + breath * 0.7;
+    headGroup.position.y = 1.545 + breath * 0.6;
     headGroup.rotation.y = Math.sin(idlePhase * 0.45) * 0.28;
     armL.shoulder.rotation.x = Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
     armR.shoulder.rotation.x = -Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
@@ -609,22 +869,20 @@ export interface Car {
   frontPivots: THREE.Group[];
 }
 
-/** Placa genérica (sem número real) desenhada em canvas. */
+/** Placa genérica branca (sem número real) desenhada em canvas. */
 function plateTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256; canvas.height = 84;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#f4f6f8";
   ctx.fillRect(0, 0, 256, 84);
-  ctx.fillStyle = "#17365d";
-  ctx.fillRect(0, 0, 256, 20);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "700 13px system-ui, sans-serif";
+  ctx.strokeStyle = "#9aa3ab";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 250, 78);
+  ctx.fillStyle = "#3c4652";
+  ctx.font = "800 42px system-ui, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("OLINDA · PE", 128, 15);
-  ctx.fillStyle = "#111418";
-  ctx.font = "800 40px system-ui, sans-serif";
-  ctx.fillText("OLV·2026", 128, 62);
+  ctx.fillText("OLV·2026", 128, 58);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -632,30 +890,33 @@ function plateTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Hatch conforme o conceito aprovado: silhueta extrudada do perfil
- * lateral real de um compacto, pintura vermelha metálica com verniz
- * (clearcoat), vidros com reflexo, faróis/lanternas, grade, maçanetas,
- * retrovisores, rodas com pneu e aro de liga, placa genérica.
- * Frente = +z. Sem marca nem asset externo.
+ * Hatch compacto alto conforme a referência aprovada em
+ * docs/concepts/carro-referencia.webp (formato tipo Fox, sem marca):
+ * 3,82 m de comprimento, 1,66 m de largura, 1,54 m de altura, capô
+ * curto inclinado, teto reto, traseira vertical com aerofólio, grade
+ * preta horizontal, faróis grandes angulares, farol de neblina,
+ * lanternas nas laterais da traseira, rodas de liga multirraios.
+ * Frente = +z.
  */
 export function createCar(): Car {
   const group = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({
-    color: 0xc1271f, roughness: 0.34, metalness: 0.55,
-    clearcoat: 0.85, clearcoatRoughness: 0.22,
+    color: 0xc91820, roughness: 0.30, metalness: 0.28,
+    clearcoat: 1, clearcoatRoughness: 0.14,
   });
   const glass = new THREE.MeshPhysicalMaterial({
-    color: 0x16222e, roughness: 0.08, metalness: 0.1,
-    clearcoat: 1, clearcoatRoughness: 0.06,
+    color: 0x141e28, roughness: 0.07, metalness: 0.15,
+    clearcoat: 1, clearcoatRoughness: 0.05,
   });
-  const trim = mat(0x1d2024, 0.65);
+  const trim = mat(0x17191c, 0.6);
   const chrome = new THREE.MeshStandardMaterial({
-    color: 0xd7dde3, roughness: 0.22, metalness: 0.9,
+    color: 0xd7dde3, roughness: 0.2, metalness: 0.92,
   });
 
   // Perfil lateral (z = comprimento, y = altura), extrudado na largura.
   const profile = (
     points: [number, number][], width: number, material: THREE.Material,
+    bevel = 0.04,
   ): THREE.Mesh => {
     const shape = new THREE.Shape();
     points.forEach(([z, y], i) => {
@@ -665,10 +926,9 @@ export function createCar(): Car {
     shape.closePath();
     const geometry = new THREE.ExtrudeGeometry(shape, {
       depth: width, bevelEnabled: true,
-      bevelThickness: 0.045, bevelSize: 0.045, bevelSegments: 2,
+      bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3,
       steps: 1,
     });
-    // Extrusão sai em +z do shape: gira para largura em x, frente em +z.
     geometry.rotateY(-Math.PI / 2);
     geometry.translate(width / 2, 0, 0);
     const mesh = new THREE.Mesh(geometry, material);
@@ -676,112 +936,205 @@ export function createCar(): Car {
     return mesh;
   };
 
-  // Carroceria: para-choque, capô inclinado, cintura, traseira hatch.
+  // Carroceria baixa: para-choques, capô curto inclinado, cintura alta,
+  // traseira quase vertical (hatch alto).
   profile([
-    [2.08, 0.30], [2.14, 0.52], [2.02, 0.72], [1.55, 0.86],
-    [0.95, 0.94], [-1.55, 0.98], [-2.02, 0.94], [-2.12, 0.66],
-    [-2.10, 0.34], [-1.55, 0.24], [1.45, 0.24],
-  ], 1.66, paint);
-  // Cabine envidraçada: para-brisa, teto e vigia traseiro inclinados.
+    [1.88, 0.30], [1.93, 0.52], [1.90, 0.72], [1.68, 0.84],
+    [1.10, 0.95], [0.80, 1.00], [-1.70, 1.04], [-1.90, 0.98],
+    [-1.93, 0.62], [-1.90, 0.34], [-1.45, 0.24], [1.42, 0.24],
+  ], 1.58, paint);
+  // Cabine envidraçada alta: para-brisa inclinado, teto reto, vigia
+  // traseiro inclinado até a tampa vertical.
   profile([
-    [0.98, 0.92], [0.38, 1.42], [-0.78, 1.46], [-1.52, 1.02],
-    [-1.58, 0.94], [0.92, 0.90],
-  ], 1.46, glass);
-  // Teto pintado sobre a cabine.
+    [0.86, 0.98], [0.22, 1.47], [-1.02, 1.50], [-1.68, 1.06],
+    [-1.72, 0.99], [0.82, 0.96],
+  ], 1.42, glass, 0.035);
+  // Teto pintado reto sobre a cabine.
   profile([
-    [0.42, 1.435], [-0.80, 1.475], [-0.95, 1.40], [0.30, 1.37],
-  ], 1.50, paint);
-  // Colunas A/C pintadas nas laterais da cabine.
+    [0.14, 1.40], [-1.16, 1.43], [-1.04, 1.50], [0.26, 1.465],
+  ], 1.46, new THREE.MeshStandardMaterial({ color: 0xc91820, roughness: 0.42, metalness: 0.2 }), 0.03);
+  // Aerofólio pequeno sobre a vigia traseira.
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.04, 0.26), paint);
+  spoiler.position.set(0, 1.50, -1.18);
+  spoiler.rotation.x = 0.16;
+  const brakeLight = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.035, 0.02),
+    new THREE.MeshStandardMaterial({
+      color: 0x8c1610, emissive: 0xc01e14, emissiveIntensity: 0.7, roughness: 0.3,
+    }),
+  );
+  brakeLight.position.set(0, 1.50, -1.365);
+  brakeLight.rotation.x = 0.16;
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.010, 0.11, 8), trim);
+  antenna.position.set(0, 1.565, -0.92);
+  antenna.rotation.x = 0.35;
+  group.add(spoiler, brakeLight, antenna);
+
+  // Laterais: colunas, friso de porta, maçanetas na cor, retrovisores,
+  // vincos das portas e caixas de roda.
   for (const side of [-1, 1]) {
-    const pillarA = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 0.10), paint);
-    pillarA.position.set(side * 0.755, 1.18, 0.68);
-    pillarA.rotation.x = 0.72;
-    const pillarC = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.58, 0.16), paint);
-    pillarC.position.set(side * 0.755, 1.20, -1.18);
-    pillarC.rotation.x = -0.85;
-    const pillarB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.5, 0.07), trim);
-    pillarB.position.set(side * 0.76, 1.18, -0.22);
-    // Maçanetas e friso lateral.
-    const handleF = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.20), chrome);
-    handleF.position.set(side * 0.885, 0.86, 0.28);
-    const handleR = handleF.clone();
-    handleR.position.z = -0.72;
-    const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.07, 2.5), trim);
-    sideTrim.position.set(side * 0.88, 0.52, -0.1);
-    const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.05), trim);
-    mirrorArm.position.set(side * 0.86, 1.06, 0.72);
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.15, 0.24), paint);
-    mirror.position.set(side * 0.97, 1.08, 0.72);
-    const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.20), chrome);
-    mirrorGlass.position.set(side * 0.97, 1.08, 0.585);
-    group.add(pillarA, pillarC, pillarB, handleF, handleR, sideTrim,
-      mirrorArm, mirror, mirrorGlass);
+    const pillarB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.52, 0.075), trim);
+    pillarB.position.set(side * 0.745, 1.25, -0.28);
+    const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 2.05), trim);
+    windowTrim.position.set(side * 0.79, 1.015, -0.42);
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, 2.55), paint);
+    crease.position.set(side * 0.835, 0.60, -0.18);
+    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 1.95), trim);
+    rocker.position.set(side * 0.80, 0.27, -0.02);
+    group.add(pillarB, windowTrim, crease, rocker);
+    for (const z of [0.62, -0.58, -1.30]) {
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.68, 0.016), trim);
+      seam.position.set(side * 0.828, 0.68, z);
+      group.add(seam);
+    }
+    for (const z of [0.34, -0.86]) {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.19), paint);
+      handle.position.set(side * 0.845, 0.92, z);
+      group.add(handle);
+    }
+    const mirrorBase = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.10), trim);
+    mirrorBase.position.set(side * 0.80, 1.06, 0.68);
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.15, 0.23), paint);
+    mirror.position.set(side * 0.90, 1.09, 0.68);
+    const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.125, 0.19), chrome);
+    mirrorGlass.position.set(side * 0.90, 1.09, 0.558);
+    group.add(mirrorBase, mirror, mirrorGlass);
+    // Caixa de roda escura atrás da roda.
+    for (const z of [1.23, -1.23]) {
+      const arch = new THREE.Mesh(new THREE.CircleGeometry(0.39, 24), trim);
+      arch.position.set(side * 0.815, 0.335, z);
+      arch.rotation.y = side * Math.PI / 2;
+      group.add(arch);
+    }
   }
 
-  // Frente: grade, faróis, entrada de ar; traseira: lanternas.
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.17, 0.06), trim);
-  grille.position.set(0, 0.63, 2.13);
-  grille.rotation.x = -0.12;
-  const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.035, 0.02), chrome);
-  grilleBar.position.set(0, 0.66, 2.165);
-  const intake = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.16, 0.05), trim);
-  intake.position.set(0, 0.36, 2.12);
-  group.add(grille, grilleBar, intake);
-  const lightMat = new THREE.MeshStandardMaterial({
-    color: 0xf5f2df, emissive: 0xfff0b3, emissiveIntensity: 0.85, roughness: 0.25,
+  // Frente: grade preta horizontal entre faróis grandes angulares,
+  // entrada de ar inferior larga e faróis de neblina nos cantos.
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.10, 0.05), trim);
+  grille.position.set(0, 0.745, 1.925);
+  grille.rotation.x = -0.10;
+  group.add(grille);
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.014, 0.012), mat(0x33383f, 0.5));
+    slat.position.set(0, 0.715 + i * 0.032, 1.952);
+    slat.rotation.x = -0.10;
+    group.add(slat);
+  }
+  const intake = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.17, 0.05), trim);
+  intake.position.set(0, 0.40, 1.915);
+  intake.rotation.x = 0.06;
+  group.add(intake);
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.016, 0.012), mat(0x33383f, 0.5));
+    slat.position.set(0, 0.355 + i * 0.045, 1.942);
+    group.add(slat);
+  }
+  const headHousing = mat(0x22262c, 0.35);
+  const headLens = new THREE.MeshStandardMaterial({
+    color: 0xe9eef2, emissive: 0xfff3c4, emissiveIntensity: 0.55, roughness: 0.18,
+    metalness: 0.3,
   });
   const tailMat = new THREE.MeshStandardMaterial({
-    color: 0x7e1712, emissive: 0xb01e16, emissiveIntensity: 0.65, roughness: 0.3,
+    color: 0x8c1610, emissive: 0xb01e16, emissiveIntensity: 0.6, roughness: 0.25,
   });
   for (const side of [-1, 1]) {
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.07), lightMat);
-    head.position.set(side * 0.60, 0.70, 2.10);
-    head.rotation.y = -side * 0.22;
-    head.rotation.x = -0.1;
-    const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 14), lightMat);
+    // Farol angular que abraça o canto (frente + lateral).
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.135, 0.09), headLens);
+    head.position.set(side * 0.565, 0.76, 1.885);
+    head.rotation.y = -side * 0.30;
+    head.rotation.x = -0.08;
+    group.add(head);
+    for (const [dx, r] of [[-0.10, 0.062], [0.11, 0.048]] as const) {
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.03, 18), headLens);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.rotation.y = -side * 0.30;
+      lamp.position.set(side * 0.565 + dx, 0.765, 1.932 - Math.abs(dx) * 0.28);
+      group.add(lamp);
+    }
+    const indicator = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.045, 0.02),
+      new THREE.MeshStandardMaterial({
+        color: 0xd98a2b, emissive: 0xb96a14, emissiveIntensity: 0.4, roughness: 0.3,
+      }),
+    );
+    indicator.position.set(side * 0.70, 0.705, 1.895);
+    indicator.rotation.y = -side * 0.30;
+    group.add(indicator);
+    // Neblina redondo em moldura preta no para-choque.
+    const fogHousing = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.17, 0.05), trim);
+    fogHousing.position.set(side * 0.63, 0.405, 1.90);
+    fogHousing.rotation.y = -side * 0.18;
+    const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.035, 16), headLens);
     fog.rotation.x = Math.PI / 2;
-    fog.position.set(side * 0.68, 0.38, 2.13);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.06), tailMat);
-    tail.position.set(side * 0.58, 0.82, -2.10);
-    tail.rotation.y = side * 0.15;
-    group.add(head, fog, tail);
+    fog.position.set(side * 0.63, 0.405, 1.928);
+    group.add(fogHousing, fog);
+    // Lanterna traseira nas laterais, abraçando o canto.
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.20, 0.07), tailMat);
+    tail.position.set(side * 0.60, 0.93, -1.915);
+    tail.rotation.y = side * 0.22;
+    const tailSide = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.17, 0.28), tailMat);
+    tailSide.position.set(side * 0.805, 0.93, -1.80);
+    const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.045, 0.03), tailMat);
+    reflector.position.set(side * 0.58, 0.42, -1.925);
+    group.add(tail, tailSide, reflector);
   }
-  const plateMat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.5 });
-  const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.025), plateMat);
-  plateF.position.set(0, 0.47, 2.16);
-  const plateR = plateF.clone();
-  plateR.position.set(0, 0.58, -2.14);
-  plateR.rotation.y = Math.PI;
-  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 12), chrome);
-  exhaust.rotation.x = Math.PI / 2;
-  exhaust.position.set(0.55, 0.24, -2.14);
-  group.add(plateF, plateR, exhaust);
+  // Limpadores do para-brisa e da vigia traseira.
+  for (const side of [-1, 1]) {
+    const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.52), trim);
+    wiper.position.set(side * 0.34, 1.015, 0.83);
+    wiper.rotation.set(0.72, side * 0.5, 0);
+    group.add(wiper);
+  }
+  const rearWiper = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.42), trim);
+  rearWiper.position.set(0.22, 1.13, -1.70);
+  rearWiper.rotation.set(-0.72, 0.9, 0);
+  group.add(rearWiper);
 
-  // Rodas: pneu com sulco, aro de liga com raios, caixa de roda escura.
-  const tireGeo = new THREE.TorusGeometry(0.245, 0.095, 12, 26);
+  const plateMat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.45 });
+  const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);
+  plateF.position.set(0, 0.565, 1.96);
+  const plateR = plateF.clone();
+  plateR.position.set(0, 0.60, -1.96);
+  plateR.rotation.y = Math.PI;
+  const rearValance = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.14, 0.05), trim);
+  rearValance.position.set(0, 0.335, -1.915);
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.14, 12), chrome);
+  exhaust.rotation.x = Math.PI / 2;
+  exhaust.position.set(0.52, 0.26, -1.93);
+  group.add(plateF, plateR, rearValance, exhaust);
+
+  // Rodas de liga prateadas multirraios (10 raios) com pneu.
+  const tireGeo = new THREE.TorusGeometry(0.24, 0.095, 14, 30);
   tireGeo.rotateY(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.10, 20);
-  rimGeo.rotateZ(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.115, 0.34, 0.055);
-  const archGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.1, 20, 1, false, 0, Math.PI);
-  archGeo.rotateZ(Math.PI / 2);
-  archGeo.rotateY(Math.PI / 2);
+  const rimLipGeo = new THREE.TorusGeometry(0.195, 0.022, 10, 28);
+  rimLipGeo.rotateY(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.06, 16);
+  hubGeo.rotateZ(Math.PI / 2);
+  const spokeGeo = new THREE.BoxGeometry(0.045, 0.185, 0.042);
+  spokeGeo.translate(0, 0.105, 0);
   const wheels: THREE.Mesh[] = [];
   const frontPivots: THREE.Group[] = [];
-  for (const [x, z, front] of [[-0.80, 1.38, true], [0.80, 1.38, true], [-0.80, -1.38, false], [0.80, -1.38, false]] as const) {
-    const arch = new THREE.Mesh(archGeo, trim);
-    arch.position.set(x * 1.04, 0.36, z);
-    group.add(arch);
+  for (const [x, z, front] of [[-0.77, 1.23, true], [0.77, 1.23, true], [-0.77, -1.23, false], [0.77, -1.23, false]] as const) {
     const pivot = new THREE.Group();
-    pivot.position.set(x, 0.34, z);
-    const wheel = new THREE.Mesh(tireGeo, mat(0x17181a, 0.92));
-    const rim = new THREE.Mesh(rimGeo, chrome);
-    wheel.add(rim);
-    for (let i = 0; i < 5; i++) {
+    pivot.position.set(x, 0.335, z);
+    const wheel = new THREE.Mesh(tireGeo, mat(0x151618, 0.94));
+    const outboard = Math.sign(x) * 0.055;
+    const lip = new THREE.Mesh(rimLipGeo, chrome);
+    lip.position.x = outboard;
+    const hub = new THREE.Mesh(hubGeo, chrome);
+    hub.position.x = outboard;
+    wheel.add(lip, hub);
+    for (let i = 0; i < 10; i++) {
       const spoke = new THREE.Mesh(spokeGeo, chrome);
-      spoke.rotation.x = (i / 5) * Math.PI;
+      spoke.position.x = outboard;
+      spoke.rotation.x = (i / 10) * Math.PI * 2;
       wheel.add(spoke);
     }
+    const brake = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13, 0.13, 0.03, 20).rotateZ(Math.PI / 2),
+      mat(0x6d7278, 0.45),
+    );
+    wheel.add(brake);
     pivot.add(wheel);
     group.add(pivot);
     wheels.push(wheel);

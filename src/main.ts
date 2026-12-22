@@ -292,7 +292,7 @@ async function main(): Promise<void> {
   let showPins = true;
   let pinsVisible = 0;
 
-  const avatar = createAvatar();
+  const avatar = createAvatar({ hero: true });
   const player = avatar.group;
   player.position.set(start.x, heightAt(start.x, start.z), start.z);
   collision.resolve(player.position, 0.45);
