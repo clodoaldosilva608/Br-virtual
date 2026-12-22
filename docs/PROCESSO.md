@@ -33,7 +33,7 @@ definido e sempre apresentável**.
 ideia / fase do roadmap
         │
         ▼
-develop ──► build verde + conferência visual (antes/depois, desktop e celular)
+develop ──► Netlify (teste) + build verde + conferência visual (antes/depois, desktop e celular)
         │
         ▼
 aprovado pelo responsável do projeto?
@@ -45,11 +45,23 @@ pull request develop → main
 merge na main ──► nova versão (semver) ──► tag ──► release no GitHub
         │                                          + entrada no CHANGELOG.md
         ▼
-preview/produção atualizados a partir da main
+produção atualizada na Vercel a partir da main
 ```
 
 Se não for aprovado, a novidade é ajustada na `develop` — a `main` nunca
 carrega trabalho pela metade.
+
+## Ambientes
+
+| Ambiente | Branch | Hospedagem | Endereço | Para quê |
+|---|---|---|---|---|
+| Teste | `develop` | Netlify | https://olinda-virtual-preview.netlify.app | validar cada novidade no celular antes de aprovar |
+| Produção | `main` | Vercel | https://olinda-virtual.vercel.app | versão oficial, só o que foi aprovado |
+
+A Vercel ignora builds de qualquer branch que não seja a `main`
+(Ignored Build Step), para a cota gratuita de deploys só ser consumida
+quando uma versão aprovada sobe. A Netlify absorve todos os deploys de
+teste da `develop`.
 
 ## Versões e releases
 

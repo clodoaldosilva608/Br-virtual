@@ -324,8 +324,8 @@ ser apresentado a parceiros e investidores a qualquer momento:
 
 | Branch | Papel |
 |---|---|
-| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. |
-| `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. |
+| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada na **Vercel** (produção): https://olinda-virtual.vercel.app |
+| `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. Publicada na **Netlify** (teste): https://olinda-virtual-preview.netlify.app |
 
 Regras do fluxo:
 
