@@ -11,14 +11,25 @@ import type { Building, Road, Vec2 } from "./buildings";
  */
 
 export interface PlaceLike {
+  id?: string;
   name: string;
   category?: string;
+  group?: string;
   x: number;
   y: number;
   z: number;
+  lat?: number;
+  lon?: number;
+  phone?: string;
+  website?: string;
+  openingHours?: string;
+  address?: string;
+  brand?: string;
+  operator?: string;
+  unnamed?: boolean;
 }
 
-export type InteriorKind = "loja" | "restaurante" | "igreja" | "mercado" | "generico";
+export type InteriorKind = "loja" | "restaurante" | "igreja" | "mercado" | "publico" | "generico";
 
 export interface Enterable {
   place: PlaceLike;
@@ -31,14 +42,22 @@ export interface Enterable {
   kind: InteriorKind;
 }
 
+// Todos os pontos comerciais/públicos têm porta e interior; ficam de
+// fora só espaços abertos sem atendimento (praça, mirante, monumento).
 const ENTERABLE_CATEGORIES = new Set([
   "restaurant", "cafe", "pub", "bar", "fast_food", "bakery", "ice_cream",
+  "food_court", "seafood", "nightclub", "bbq", "outdoor_seating",
   "supermarket", "clothes", "furniture", "hardware", "department_store",
   "gift", "books", "hairdresser", "lottery", "post_office", "bank",
+  "kiosk", "watches", "pet", "handicraft", "fishing", "dry_cleaning",
+  "bicycle_rental", "yes", "craft", "lawyer", "fuel",
   "place_of_worship", "museum", "arts_centre", "gallery", "theatre",
-  "cinema", "hotel", "hostel", "guest_house", "townhall", "police",
-  "fire_station", "clinic", "kiosk", "building", "attraction", "castle",
-  "social_facility", "coworking_space", "fuel", "bus_station",
+  "cinema", "dance", "attraction", "castle", "coworking_space",
+  "hotel", "hostel", "guest_house",
+  "townhall", "police", "fire_station", "clinic", "hospital", "pharmacy",
+  "school", "library", "courthouse", "government", "diplomatic",
+  "district", "information", "community_centre", "social_facility",
+  "bus_station", "building",
 ]);
 
 export function interiorKind(place: PlaceLike): InteriorKind {
@@ -47,7 +66,11 @@ export function interiorKind(place: PlaceLike): InteriorKind {
   if (cat === "place_of_worship" || /igreja|catedral|convento|mosteiro|capela|santuário/.test(name)) return "igreja";
   if (/mercado|supermercado/.test(name) || cat === "supermarket") return "mercado";
   if (["restaurant", "cafe", "pub", "bar", "fast_food", "bakery", "ice_cream"].includes(cat)) return "restaurante";
-  if (["clothes", "furniture", "hardware", "department_store", "gift", "books", "hairdresser", "kiosk"].includes(cat)) return "loja";
+  if (["clothes", "furniture", "hardware", "department_store", "gift", "books", "hairdresser", "kiosk", "watches", "pet", "handicraft", "fishing", "dry_cleaning", "yes"].includes(cat)) return "loja";
+  if (place.group === "publico" || place.group === "saude" ||
+      ["townhall", "police", "fire_station", "post_office", "library",
+       "courthouse", "government", "school", "clinic", "information",
+       "community_centre", "social_facility", "lottery"].includes(cat)) return "publico";
   return "generico";
 }
 
@@ -355,79 +378,229 @@ const mat = (color: number, roughness = 0.8) =>
 export interface Avatar {
   group: THREE.Group;
   update: (dt: number, speed: number, grounded: boolean) => void;
+  /** Idle do atendente: respiração e balanço leve atrás do balcão. */
+  updateIdle: (dt: number) => void;
 }
 
-/** Personagem em terceira pessoa com membros animados proceduralmente. */
-export function createAvatar(): Avatar {
-  const group = new THREE.Group();
-  const skin = mat(0x8d5524, 0.75);
-  const shirt = mat(0xe4572e, 0.7);
-  const pants = mat(0x24507e, 0.85);
-  const shoes = mat(0xf5f5f5, 0.6);
-  const hair = mat(0x241a12, 0.9);
+export interface AvatarStyle {
+  skin?: number;
+  shirt?: number;
+  pants?: number;
+  hair?: number;
+  shoes?: number;
+}
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.30, 0.52, 6, 14), shirt);
-  torso.position.y = 1.28;
-  torso.scale.set(1.15, 1, 0.78);
-  const hips = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.30, 0.30), pants);
-  hips.position.y = 0.92;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), skin);
-  head.position.y = 1.86;
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.255, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hair,
-  );
-  hairCap.position.y = 1.90;
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), skin);
-  nose.position.set(0, 1.84, 0.24);
-  group.add(torso, hips, head, hairCap, nose);
-
-  const makeLimb = (
-    x: number, y: number, upperLen: number, radius: number,
-    upperMat: THREE.Material, lowerMat: THREE.Material,
-  ) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, y, 0);
-    const limb = new THREE.Mesh(
-      new THREE.CapsuleGeometry(radius, upperLen, 4, 10), upperMat,
-    );
-    limb.position.y = -upperLen / 2 - radius * 0.4;
-    pivot.add(limb);
-    const end = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 10, 8), lowerMat);
-    end.position.y = -upperLen - radius * 1.1;
-    pivot.add(end);
-    group.add(pivot);
-    return pivot;
+/** Tecido procedural (ruído fino + costura) para não parecer plástico. */
+function fabricTexture(base: string, seam: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 128, 128);
+  let seed = 777;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
   };
-  const armL = makeLimb(-0.42, 1.52, 0.52, 0.095, shirt, skin);
-  const armR = makeLimb(0.42, 1.52, 0.52, 0.095, shirt, skin);
-  const legL = makeLimb(-0.16, 0.88, 0.66, 0.125, pants, shoes);
-  const legR = makeLimb(0.16, 0.88, 0.66, 0.125, pants, shoes);
-  // Pés apontando para frente (+z é a frente do avatar).
-  for (const leg of [legL, legR]) {
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.30), shoes);
-    foot.position.set(0, -0.84, 0.07);
-    leg.add(foot);
+  for (let i = 0; i < 5200; i++) {
+    const v = 118 + Math.floor(random() * 40);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
+    ctx.fillRect(random() * 128, random() * 128, 1.6, 1.6);
   }
+  ctx.strokeStyle = seam;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(6, 0); ctx.lineTo(6, 128);
+  ctx.moveTo(122, 0); ctx.lineTo(122, 128);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const hex = (color: number): string =>
+  `#${color.toString(16).padStart(6, "0")}`;
+
+/**
+ * Personagem conforme o conceito aprovado: proporções humanas reais
+ * (~1,75 m, cabeça de ~24 cm), camiseta, jeans e tênis, rosto simples
+ * mas realista (olhos, nariz, boca, orelhas, cabelo curto), membros
+ * com cotovelo/joelho animados proceduralmente. Sem assets externos.
+ * Frente = +z.
+ */
+export function createAvatar(style: AvatarStyle = {}): Avatar {
+  const group = new THREE.Group();
+  const skinColor = style.skin ?? 0x9c6642;
+  const shirtColor = style.shirt ?? 0xd95f33;
+  const pantsColor = style.pants ?? 0x2c4a73;
+  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62 });
+  const shirt = new THREE.MeshStandardMaterial({
+    map: fabricTexture(hex(shirtColor), "rgba(0,0,0,0.35)"), roughness: 0.92,
+  });
+  const pants = new THREE.MeshStandardMaterial({
+    map: fabricTexture(hex(pantsColor), "rgba(240,200,120,0.55)"), roughness: 0.95,
+  });
+  const shoes = mat(style.shoes ?? 0xe8e6e1, 0.55);
+  const sole = mat(0x2b2b2e, 0.8);
+  const hairMat = mat(style.hair ?? 0x1d150f, 0.88);
+  const dark = mat(0x17110c, 0.5);
+
+  // Tronco afunilado (ombros largos, cintura estreita) + quadril.
+  const torso = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.205, 0.155, 0.58, 18), shirt,
+  );
+  torso.position.y = 1.24;
+  torso.scale.set(1.18, 1, 0.72);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 12), shirt);
+  chest.position.y = 1.50;
+  chest.scale.set(1.22, 0.62, 0.74);
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.085, 0.022, 8, 18), shirt,
+  );
+  collar.position.y = 1.565;
+  collar.rotation.x = Math.PI / 2;
+  const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.15, 0.24, 16), pants);
+  hips.position.y = 0.93;
+  hips.scale.set(1.12, 1, 0.76);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.05, 16), mat(0x3a2a1c, 0.7));
+  belt.position.y = 1.035;
+  belt.scale.set(1.12, 1, 0.76);
+  group.add(torso, chest, collar, hips, belt);
+
+  // Cabeça com rosto: olhos, sobrancelhas, nariz, boca, orelhas, cabelo.
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 1.60;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.06, 0.11, 12), skin);
+  neck.position.y = 0.0;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 18), skin);
+  head.position.y = 0.135;
+  head.scale.set(0.92, 1.08, 0.98);
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 12), skin);
+  jaw.position.set(0, 0.055, 0.018);
+  jaw.scale.set(0.9, 0.82, 0.92);
+  headGroup.add(neck, head, jaw);
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0135, 10, 8), dark);
+    eye.position.set(side * 0.042, 0.148, 0.108);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.009, 0.01), hairMat);
+    brow.position.set(side * 0.043, 0.178, 0.11);
+    brow.rotation.z = -side * 0.12;
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), skin);
+    ear.position.set(side * 0.108, 0.13, 0.005);
+    ear.scale.set(0.45, 0.85, 0.65);
+    headGroup.add(eye, brow, ear);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.055, 10), skin);
+  nose.position.set(0, 0.112, 0.122);
+  nose.rotation.x = Math.PI / 2.25;
+  const mouth = new THREE.Mesh(
+    new THREE.BoxGeometry(0.045, 0.009, 0.008), mat(0x7c4a3a, 0.7),
+  );
+  mouth.position.set(0, 0.062, 0.104);
+  const hairCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.124, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    hairMat,
+  );
+  hairCap.position.set(0, 0.148, -0.008);
+  hairCap.scale.set(0.95, 1.05, 1.0);
+  hairCap.rotation.x = -0.16;
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 12), hairMat);
+  hairBack.position.set(0, 0.145, -0.028);
+  hairBack.scale.set(0.94, 1.0, 0.9);
+  headGroup.add(nose, mouth, hairBack, hairCap);
+  group.add(headGroup);
+
+  // Membro em dois segmentos (ombro/cotovelo, quadril/joelho).
+  const makeArm = (side: number) => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.245, 1.50, 0);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.20, 4, 12), shirt);
+    upper.position.y = -0.14;
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.062, 0.13, 12), shirt);
+    sleeve.position.y = -0.07;
+    shoulder.add(upper, sleeve);
+    const elbow = new THREE.Group();
+    elbow.position.y = -0.29;
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.19, 4, 12), skin);
+    forearm.position.y = -0.125;
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.11, 0.028), skin);
+    hand.position.y = -0.30;
+    elbow.add(forearm, hand);
+    shoulder.add(elbow);
+    shoulder.rotation.z = side * 0.09;
+    group.add(shoulder);
+    return { shoulder, elbow };
+  };
+  const makeLeg = (side: number) => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.095, 0.88, 0);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.30, 4, 12), pants);
+    thigh.position.y = -0.21;
+    hip.add(thigh);
+    const knee = new THREE.Group();
+    knee.position.y = -0.44;
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.28, 4, 12), pants);
+    shin.position.y = -0.19;
+    knee.add(shin);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.07, 0.27), shoes);
+    shoe.position.set(0, -0.405, 0.055);
+    const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.035, 0.29), sole);
+    shoeSole.position.set(0, -0.442, 0.055);
+    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), shoes);
+    toe.position.set(0, -0.41, 0.185);
+    toe.scale.set(0.95, 0.65, 1);
+    knee.add(shoe, shoeSole, toe);
+    hip.add(knee);
+    group.add(hip);
+    return { hip, knee };
+  };
+  const armL = makeArm(-1), armR = makeArm(1);
+  const legL = makeLeg(-1), legR = makeLeg(1);
   group.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.castShadow = true; });
 
   let phase = 0;
+  let idlePhase = Math.random() * Math.PI * 2;
   const update = (dt: number, speed: number, grounded: boolean): void => {
     const moving = speed > 0.4;
-    if (moving && grounded) phase += dt * (4.2 + speed * 1.15);
-    const amp = moving ? Math.min(0.85, 0.35 + speed * 0.07) : 0;
+    if (moving && grounded) phase += dt * (3.6 + speed * 1.05);
+    const amp = moving ? Math.min(0.8, 0.3 + speed * 0.065) : 0;
     const swing = Math.sin(phase) * amp;
-    const target = grounded ? swing : 0.45;
     const lerp = Math.min(1, dt * 14);
-    legL.rotation.x += (target - legL.rotation.x) * lerp;
-    legR.rotation.x += (-target - legR.rotation.x) * lerp;
-    armL.rotation.x += (-target * 0.8 - armL.rotation.x) * lerp;
-    armR.rotation.x += (target * 0.8 - armR.rotation.x) * lerp;
-    armL.rotation.z = 0.10;
-    armR.rotation.z = -0.10;
-    torso.position.y = 1.28 + (moving && grounded ? Math.abs(Math.sin(phase)) * 0.045 : 0);
-    group.rotation.z = moving ? Math.sin(phase) * 0.03 : 0;
+    const bend = (offset: number): number =>
+      grounded ? Math.max(0, -Math.sin(phase + offset)) * amp * 1.15 : 0.5;
+    legL.hip.rotation.x += ((grounded ? swing : 0.5) - legL.hip.rotation.x) * lerp;
+    legR.hip.rotation.x += ((grounded ? -swing : -0.35) - legR.hip.rotation.x) * lerp;
+    legL.knee.rotation.x += (bend(0) - legL.knee.rotation.x) * lerp;
+    legR.knee.rotation.x += (bend(Math.PI) - legR.knee.rotation.x) * lerp;
+    armL.shoulder.rotation.x += (-swing * 0.75 - armL.shoulder.rotation.x) * lerp;
+    armR.shoulder.rotation.x += (swing * 0.75 - armR.shoulder.rotation.x) * lerp;
+    const elbowBend = moving ? -0.45 - amp * 0.35 : -0.12;
+    armL.elbow.rotation.x += (elbowBend - armL.elbow.rotation.x) * lerp;
+    armR.elbow.rotation.x += (elbowBend - armR.elbow.rotation.x) * lerp;
+    const bob = moving && grounded ? Math.abs(Math.sin(phase)) * 0.04 : 0;
+    torso.position.y = 1.24 + bob;
+    chest.position.y = 1.50 + bob;
+    headGroup.position.y = 1.60 + bob;
+    headGroup.rotation.y = moving ? Math.sin(phase) * 0.06 : 0;
+    group.rotation.z = moving ? Math.sin(phase) * 0.025 : 0;
+    group.rotation.x = moving ? Math.min(0.14, speed * 0.016) : 0;
   };
-  return { group, update };
+  const updateIdle = (dt: number): void => {
+    idlePhase += dt;
+    const breath = Math.sin(idlePhase * 1.6) * 0.012;
+    chest.position.y = 1.50 + breath;
+    chest.scale.y = 0.62 + breath * 0.7;
+    headGroup.position.y = 1.60 + breath * 0.6;
+    headGroup.rotation.y = Math.sin(idlePhase * 0.45) * 0.28;
+    armL.shoulder.rotation.x = Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
+    armR.shoulder.rotation.x = -Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
+    armL.elbow.rotation.x = -0.55;
+    armR.elbow.rotation.x = -0.55;
+    group.rotation.z = Math.sin(idlePhase * 0.8) * 0.012;
+  };
+  return { group, update, updateIdle };
 }
 
 export interface Car {
@@ -436,58 +609,179 @@ export interface Car {
   frontPivots: THREE.Group[];
 }
 
-/** Hatch simples, bem proporcionado, rodas que giram e viram. Frente = +z. */
+/** Placa genérica (sem número real) desenhada em canvas. */
+function plateTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256; canvas.height = 84;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#f4f6f8";
+  ctx.fillRect(0, 0, 256, 84);
+  ctx.fillStyle = "#17365d";
+  ctx.fillRect(0, 0, 256, 20);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "700 13px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("OLINDA · PE", 128, 15);
+  ctx.fillStyle = "#111418";
+  ctx.font = "800 40px system-ui, sans-serif";
+  ctx.fillText("OLV·2026", 128, 62);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/**
+ * Hatch conforme o conceito aprovado: silhueta extrudada do perfil
+ * lateral real de um compacto, pintura vermelha metálica com verniz
+ * (clearcoat), vidros com reflexo, faróis/lanternas, grade, maçanetas,
+ * retrovisores, rodas com pneu e aro de liga, placa genérica.
+ * Frente = +z. Sem marca nem asset externo.
+ */
 export function createCar(): Car {
   const group = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: 0xd63a2f, roughness: 0.32, metalness: 0.25 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1d2b3a, roughness: 0.12, metalness: 0.4 });
-  const trim = mat(0x22262b, 0.7);
+  const paint = new THREE.MeshPhysicalMaterial({
+    color: 0xc1271f, roughness: 0.34, metalness: 0.55,
+    clearcoat: 0.85, clearcoatRoughness: 0.22,
+  });
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0x16222e, roughness: 0.08, metalness: 0.1,
+    clearcoat: 1, clearcoatRoughness: 0.06,
+  });
+  const trim = mat(0x1d2024, 0.65);
+  const chrome = new THREE.MeshStandardMaterial({
+    color: 0xd7dde3, roughness: 0.22, metalness: 0.9,
+  });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.62, 4.15), paint);
-  body.position.y = 0.62;
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.70, 0.34, 0.55), paint);
-  nose.position.set(0, 0.52, 2.05);
-  nose.rotation.x = 0.18;
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.58, 2.05), glass);
-  cabin.position.set(0, 1.18, -0.18);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.09, 1.95), paint);
-  roof.position.set(0, 1.50, -0.18);
-  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.24, 0.28), trim);
-  bumperF.position.set(0, 0.38, 2.12);
-  const bumperR = bumperF.clone();
-  bumperR.position.z = -2.12;
-  group.add(body, nose, cabin, roof, bumperF, bumperR);
+  // Perfil lateral (z = comprimento, y = altura), extrudado na largura.
+  const profile = (
+    points: [number, number][], width: number, material: THREE.Material,
+  ): THREE.Mesh => {
+    const shape = new THREE.Shape();
+    points.forEach(([z, y], i) => {
+      if (i === 0) shape.moveTo(z, y);
+      else shape.lineTo(z, y);
+    });
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: width, bevelEnabled: true,
+      bevelThickness: 0.045, bevelSize: 0.045, bevelSegments: 2,
+      steps: 1,
+    });
+    // Extrusão sai em +z do shape: gira para largura em x, frente em +z.
+    geometry.rotateY(-Math.PI / 2);
+    geometry.translate(width / 2, 0, 0);
+    const mesh = new THREE.Mesh(geometry, material);
+    group.add(mesh);
+    return mesh;
+  };
 
-  const lightMat = new THREE.MeshStandardMaterial({ color: 0xfff3b0, emissive: 0xffe98a, emissiveIntensity: 0.7 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x8c1d18, emissive: 0xc0271d, emissiveIntensity: 0.5 });
-  for (const side of [-0.58, 0.58]) {
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.06), lightMat);
-    head.position.set(side, 0.72, 2.30);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.06), tailMat);
-    tail.position.set(side, 0.74, -2.09);
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.14, 0.22), paint);
-    mirror.position.set(side * 1.55, 1.12, 0.72);
-    group.add(head, tail, mirror);
+  // Carroceria: para-choque, capô inclinado, cintura, traseira hatch.
+  profile([
+    [2.08, 0.30], [2.14, 0.52], [2.02, 0.72], [1.55, 0.86],
+    [0.95, 0.94], [-1.55, 0.98], [-2.02, 0.94], [-2.12, 0.66],
+    [-2.10, 0.34], [-1.55, 0.24], [1.45, 0.24],
+  ], 1.66, paint);
+  // Cabine envidraçada: para-brisa, teto e vigia traseiro inclinados.
+  profile([
+    [0.98, 0.92], [0.38, 1.42], [-0.78, 1.46], [-1.52, 1.02],
+    [-1.58, 0.94], [0.92, 0.90],
+  ], 1.46, glass);
+  // Teto pintado sobre a cabine.
+  profile([
+    [0.42, 1.435], [-0.80, 1.475], [-0.95, 1.40], [0.30, 1.37],
+  ], 1.50, paint);
+  // Colunas A/C pintadas nas laterais da cabine.
+  for (const side of [-1, 1]) {
+    const pillarA = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 0.10), paint);
+    pillarA.position.set(side * 0.755, 1.18, 0.68);
+    pillarA.rotation.x = 0.72;
+    const pillarC = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.58, 0.16), paint);
+    pillarC.position.set(side * 0.755, 1.20, -1.18);
+    pillarC.rotation.x = -0.85;
+    const pillarB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.5, 0.07), trim);
+    pillarB.position.set(side * 0.76, 1.18, -0.22);
+    // Maçanetas e friso lateral.
+    const handleF = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.20), chrome);
+    handleF.position.set(side * 0.885, 0.86, 0.28);
+    const handleR = handleF.clone();
+    handleR.position.z = -0.72;
+    const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.07, 2.5), trim);
+    sideTrim.position.set(side * 0.88, 0.52, -0.1);
+    const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.05), trim);
+    mirrorArm.position.set(side * 0.86, 1.06, 0.72);
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.15, 0.24), paint);
+    mirror.position.set(side * 0.97, 1.08, 0.72);
+    const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.20), chrome);
+    mirrorGlass.position.set(side * 0.97, 1.08, 0.585);
+    group.add(pillarA, pillarC, pillarB, handleF, handleR, sideTrim,
+      mirrorArm, mirror, mirrorGlass);
   }
-  const plate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.62, 0.20, 0.04),
-    mat(0xf4f6f8, 0.5),
-  );
-  plate.position.set(0, 0.52, -2.27);
-  group.add(plate);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 20);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 12);
-  hubGeo.rotateZ(Math.PI / 2);
+  // Frente: grade, faróis, entrada de ar; traseira: lanternas.
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.17, 0.06), trim);
+  grille.position.set(0, 0.63, 2.13);
+  grille.rotation.x = -0.12;
+  const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.035, 0.02), chrome);
+  grilleBar.position.set(0, 0.66, 2.165);
+  const intake = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.16, 0.05), trim);
+  intake.position.set(0, 0.36, 2.12);
+  group.add(grille, grilleBar, intake);
+  const lightMat = new THREE.MeshStandardMaterial({
+    color: 0xf5f2df, emissive: 0xfff0b3, emissiveIntensity: 0.85, roughness: 0.25,
+  });
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: 0x7e1712, emissive: 0xb01e16, emissiveIntensity: 0.65, roughness: 0.3,
+  });
+  for (const side of [-1, 1]) {
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.07), lightMat);
+    head.position.set(side * 0.60, 0.70, 2.10);
+    head.rotation.y = -side * 0.22;
+    head.rotation.x = -0.1;
+    const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 14), lightMat);
+    fog.rotation.x = Math.PI / 2;
+    fog.position.set(side * 0.68, 0.38, 2.13);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.06), tailMat);
+    tail.position.set(side * 0.58, 0.82, -2.10);
+    tail.rotation.y = side * 0.15;
+    group.add(head, fog, tail);
+  }
+  const plateMat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.5 });
+  const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.025), plateMat);
+  plateF.position.set(0, 0.47, 2.16);
+  const plateR = plateF.clone();
+  plateR.position.set(0, 0.58, -2.14);
+  plateR.rotation.y = Math.PI;
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 12), chrome);
+  exhaust.rotation.x = Math.PI / 2;
+  exhaust.position.set(0.55, 0.24, -2.14);
+  group.add(plateF, plateR, exhaust);
+
+  // Rodas: pneu com sulco, aro de liga com raios, caixa de roda escura.
+  const tireGeo = new THREE.TorusGeometry(0.245, 0.095, 12, 26);
+  tireGeo.rotateY(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.10, 20);
+  rimGeo.rotateZ(Math.PI / 2);
+  const spokeGeo = new THREE.BoxGeometry(0.115, 0.34, 0.055);
+  const archGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.1, 20, 1, false, 0, Math.PI);
+  archGeo.rotateZ(Math.PI / 2);
+  archGeo.rotateY(Math.PI / 2);
   const wheels: THREE.Mesh[] = [];
   const frontPivots: THREE.Group[] = [];
-  for (const [x, z, front] of [[-0.82, 1.38, true], [0.82, 1.38, true], [-0.82, -1.38, false], [0.82, -1.38, false]] as const) {
+  for (const [x, z, front] of [[-0.80, 1.38, true], [0.80, 1.38, true], [-0.80, -1.38, false], [0.80, -1.38, false]] as const) {
+    const arch = new THREE.Mesh(archGeo, trim);
+    arch.position.set(x * 1.04, 0.36, z);
+    group.add(arch);
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.34, z);
-    const wheel = new THREE.Mesh(wheelGeo, trim);
-    const hub = new THREE.Mesh(hubGeo, mat(0xc9ced4, 0.35));
-    wheel.add(hub);
+    const wheel = new THREE.Mesh(tireGeo, mat(0x17181a, 0.92));
+    const rim = new THREE.Mesh(rimGeo, chrome);
+    wheel.add(rim);
+    for (let i = 0; i < 5; i++) {
+      const spoke = new THREE.Mesh(spokeGeo, chrome);
+      spoke.rotation.x = (i / 5) * Math.PI;
+      wheel.add(spoke);
+    }
     pivot.add(wheel);
     group.add(pivot);
     wheels.push(wheel);
@@ -614,6 +908,18 @@ export function buildInterior(e: Enterable): THREE.Group {
       }
     }
     box(-1.5, 0, 1.6, 0.9, 1.0, 0xe58bb1); // expositor central
+  } else if (e.kind === "publico") {
+    // Órgão público / saúde / lotérica: balcão, senha, espera, guichês.
+    box(3.8, 0, 4.4, 1.08, 0.9, 0x24507e); // balcão de atendimento
+    box(3.8, 0, 4.4, 0.08, 1.0, 0xf2c230, floorY + 1.08); // tampo
+    box(5.4, -2.6, 1.7, 2.1, 0.45, 0x8a5a33); // arquivo
+    box(5.4, 2.6, 1.7, 2.1, 0.45, 0x8a5a33);
+    box(-4.6, 3.1, 0.55, 1.5, 0.45, 0x17365d); // totem de senha
+    for (const [du, dv] of [[-2.8, -2.1], [-2.8, -1.2], [-2.8, 1.2], [-2.8, 2.1],
+                            [-0.6, -2.3], [-0.6, 2.3], [1.4, -2.5], [1.4, 2.5]] as const) {
+      box(du, dv, 0.52, 0.52, 0.52, 0x39a7a5); // cadeiras de espera
+      box(du - 0.28, dv, 0.08, 0.95, 0.52, 0x2b7f7d);
+    }
   } else {
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
     for (const [du, dv] of [[-2.6, -2], [-2.6, 2], [0.2, -2.4], [0.2, 2.4]] as const) {
@@ -621,6 +927,32 @@ export function buildInterior(e: Enterable): THREE.Group {
     }
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
+  }
+
+  // Atendente virtual atrás do balcão (futuro agente de IA ou humano
+  // em home office — ver docs/PARCEIROS.md). Uniforme por tipo de ponto.
+  const attendantStyles: Record<InteriorKind, AvatarStyle> = {
+    restaurante: { shirt: 0xf3ead8, pants: 0x333a44, skin: 0x7a4a2b },
+    loja: { shirt: 0x24507e, pants: 0x2c3138, skin: 0xb07a4f },
+    mercado: { shirt: 0x2e7d4f, pants: 0x2c4a73, skin: 0x8d5524 },
+    publico: { shirt: 0xe8edf2, pants: 0x24344d, skin: 0x9c6642 },
+    igreja: { shirt: 0xf7f3e8, pants: 0x4a4238, skin: 0xa06a42 },
+    generico: { shirt: 0x5b6a80, pants: 0x2c3138, skin: 0x8d5524 },
+  };
+  const attendantSpots: [number, number][] =
+    e.kind === "mercado" ? [[4.6, 0], [4.6, 1.6], [-3.9, 0]]
+    : e.kind === "igreja" ? [[3.4, 2.6], [3.4, -2.6], [1.8, 2.8]]
+    : [[4.85, 0], [4.7, 1.1], [4.7, -1.1], [4.2, 0]];
+  for (const [du, dv] of attendantSpots) {
+    if (!inside(du, dv)) continue;
+    const attendant = createAvatar(attendantStyles[e.kind]);
+    const [ax2, az2] = at(du, dv);
+    attendant.group.position.set(ax2, floorY, az2);
+    // Olha para a porta (quem entra), de frente para o balcão.
+    attendant.group.rotation.y = Math.atan2(-ux, -uz);
+    group.add(attendant.group);
+    group.userData.attendant = attendant;
+    break;
   }
 
   const sign = createSign(e.place.name);
@@ -637,6 +969,93 @@ export function buildInterior(e: Enterable): THREE.Group {
   ambient.position.set(ax, floorY + wallH - 0.6, az);
   group.add(ambient);
   return group;
+}
+
+
+/** Cor do pino por grupo de ponto (legenda no HUD). */
+export const GROUP_COLORS: Record<string, number> = {
+  alimentacao: 0xe4572e,
+  comercio: 0xf2a007,
+  hospedagem: 0x8e5bb5,
+  publico: 0x24507e,
+  saude: 0xd64541,
+  cultura_turismo: 0x1b9aaa,
+  lazer: 0x4e9a51,
+  religiao: 0xc9a227,
+  servicos: 0x5b6a80,
+};
+
+export const GROUP_LABELS: Record<string, string> = {
+  alimentacao: "Alimentação",
+  comercio: "Comércio",
+  hospedagem: "Hospedagem",
+  publico: "Público",
+  saude: "Saúde",
+  cultura_turismo: "Cultura e turismo",
+  lazer: "Lazer",
+  religiao: "Religião",
+  servicos: "Serviços",
+};
+
+export interface Pins {
+  mesh: THREE.InstancedMesh;
+  /** Mostra só pinos num raio do jogador e escala pela distância. */
+  update: (focus: THREE.Vector3, camera: THREE.Camera) => number;
+}
+
+/**
+ * Pinos de todos os pontos comerciais/públicos, instanciados (1 draw
+ * call para os 239). Sem poluir: só aparecem num raio do jogador,
+ * encolhem de perto e somem dentro de interior (controle no main).
+ */
+export function buildPins(places: PlaceLike[]): Pins {
+  const head = new THREE.SphereGeometry(0.42, 14, 10);
+  head.translate(0, 1.05, 0);
+  const tip = new THREE.ConeGeometry(0.30, 1.05, 14);
+  tip.rotateX(Math.PI);
+  tip.translate(0, 0.42, 0);
+  const geometry = mergeGeometries([head, tip], false)!;
+  const material = new THREE.MeshStandardMaterial({
+    roughness: 0.45, emissive: 0x222222, emissiveIntensity: 0.35,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, places.length);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  const color = new THREE.Color();
+  places.forEach((place, i) => {
+    color.setHex(GROUP_COLORS[place.group ?? "servicos"] ?? 0x5b6a80);
+    mesh.setColorAt(i, color);
+  });
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+  const matrix = new THREE.Matrix4();
+  const quat = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  const update = (focus: THREE.Vector3, camera: THREE.Camera): number => {
+    let visible = 0;
+    const camDist = camera.position.distanceTo(focus);
+    // Vista de cima/longe: raio maior; andando: só o entorno.
+    const radius = THREE.MathUtils.clamp(camDist * 2.6, 260, 2400);
+    places.forEach((place, i) => {
+      const d = Math.hypot(place.x - focus.x, place.z - focus.z);
+      if (d > radius) {
+        mesh.setMatrixAt(i, hidden);
+        return;
+      }
+      visible++;
+      const s = THREE.MathUtils.clamp(camDist / 55, 0.38, 9) *
+        THREE.MathUtils.clamp(d / 300, 0.7, 1.6);
+      pos.set(place.x, place.y + 5.4 + Math.sin(performance.now() / 700 + i) * 0.18, place.z);
+      scale.setScalar(s);
+      matrix.compose(pos, quat, scale);
+      mesh.setMatrixAt(i, matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    return visible;
+  };
+  return { mesh, update };
 }
 
 export function disposeGroup(group: THREE.Group): void {

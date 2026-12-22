@@ -230,3 +230,60 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
   #joystick { width: 92px; height: 92px; }
   #touch-actions button { width: 54px; height: 54px; font-size: 12px; }
 }
+
+/* Fase 4: legenda de pinos e painel do ponto (parceiro) */
+#pins-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 9px;
+  font-size: 11px; font-weight: 700; color: #43536b;
+}
+#pins-legend span { display: inline-flex; align-items: center; gap: 4px; }
+#pins-legend i {
+  width: 10px; height: 10px; border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg); display: inline-block;
+  border: 1.5px solid white; box-shadow: 0 1px 4px rgba(20,40,70,.35);
+}
+#point-panel {
+  position: fixed; left: 14px; top: 150px; z-index: 8; width: 300px;
+  max-width: calc(100vw - 28px);
+  background: rgba(255,255,255,.94); backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,.85); border-radius: 18px;
+  box-shadow: 0 14px 38px rgba(25,55,90,.22); padding: 16px 18px;
+}
+#point-panel[hidden] { display: none; }
+#point-close {
+  position: absolute; top: 8px; right: 8px; width: 40px; height: 40px;
+  border-radius: 50%; padding: 0; font-size: 20px; box-shadow: none;
+}
+.point-group {
+  margin: 0; text-transform: uppercase; letter-spacing: .12em;
+  font-size: 10px; font-weight: 800; color: #d94f26;
+}
+#point-name { margin: 3px 34px 6px 0; font-size: 21px; line-height: 1.15; }
+#point-status {
+  display: inline-block; margin: 0 0 8px; padding: 4px 10px;
+  border-radius: 999px; background: #fdf0d5; color: #8a5a00;
+  font-size: 12px; font-weight: 800;
+}
+#point-details {
+  margin: 0 0 8px; padding: 0; list-style: none;
+  font-size: 13px; line-height: 1.5; color: #43536b; overflow-wrap: anywhere;
+}
+#point-attendant { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: #43536b; }
+#point-activate {
+  width: 100%; min-height: 48px; border: 0; border-radius: 14px;
+  background: #17365d; color: white; font-size: 15px;
+}
+#point-activate:hover { background: #d94f26; }
+#point-note {
+  margin: 10px 0 0; padding: 10px 12px; border-radius: 12px;
+  background: #eef4fb; font-size: 12.5px; line-height: 1.45; color: #33465f;
+}
+@media (max-width: 760px) {
+  #point-panel {
+    left: 8px; right: 8px; width: auto;
+    top: calc(128px + env(safe-area-inset-top));
+    max-height: calc(100dvh - 330px); overflow-y: auto; padding: 14px 16px;
+  }
+  #point-name { font-size: 19px; }
+  body.panel-open #point-panel { display: none; }
+}

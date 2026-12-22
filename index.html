@@ -51,13 +51,17 @@
           <button id="mode" type="button">Modo: andar</button>
           <button id="top" type="button">Vista de cima</button>
           <button id="labels-toggle" type="button">Rótulos: sim</button>
+          <button id="pins-toggle" type="button">Pontos: sim</button>
         </div>
+        <div id="pins-legend" aria-label="Legenda dos pontos"></div>
         <details id="help-details">
           <summary>Como jogar</summary>
           <p class="help">
             <b>W A S D</b> ou setas para andar · arraste para olhar · roda do mouse
             aproxima · <b>Shift</b> corre · <b>Espaço</b> pula · <b>E</b> entra/sai
             de prédio e do carro · <b>F</b> voa (Q/E desce/sobe).
+            Os pinos coloridos são os pontos comerciais e públicos reais:
+            entre num deles para ver o atendente virtual e o painel do ponto.
             No celular: joystick anda/dirige, arraste para olhar, pinça aproxima
             e use os botões na tela.
           </p>
@@ -71,6 +75,16 @@
         <button id="btn-jump" type="button">Pular</button>
         <button id="btn-run" type="button">Correr</button>
       </div>
+      <section id="point-panel" aria-label="Painel do ponto" hidden>
+        <button id="point-close" type="button" aria-label="Fechar painel do ponto">×</button>
+        <p class="point-group" id="point-group"></p>
+        <h2 id="point-name"></h2>
+        <p id="point-status"></p>
+        <ul id="point-details"></ul>
+        <p id="point-attendant"></p>
+        <button id="point-activate" type="button">Quero ativar meu ponto</button>
+        <p id="point-note" hidden></p>
+      </section>
       <div id="prompt" role="status"></div>
       <div id="speed" aria-label="Velocímetro"></div>
       <footer id="attribution"></footer>

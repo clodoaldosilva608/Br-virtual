@@ -8,8 +8,9 @@ import {
 } from "./streets";
 import {
   CollisionWorld, buildEnterables, buildDoorMarkers, buildInterior,
-  createAvatar, createCar, createSign, disposeGroup, pointInPolygon,
-  type Enterable,
+  buildPins, createAvatar, createCar, createSign, disposeGroup,
+  pointInPolygon, GROUP_COLORS, GROUP_LABELS,
+  type Avatar, type Enterable,
 } from "./gameplay";
 
 type Vec2 = [number, number];
@@ -17,8 +18,10 @@ type Vec3 = [number, number, number];
 
 interface Area { name: string | null; kind: string; base: number; polygon: Vec2[] }
 interface Place {
-  name: string; category?: string;
+  id?: string; name: string; category?: string; group?: string;
   x: number; y: number; z: number; lat: number; lon: number;
+  phone?: string; website?: string; openingHours?: string;
+  address?: string; brand?: string; operator?: string; unnamed?: boolean;
 }
 interface World {
   meta: {
@@ -52,11 +55,12 @@ renderer.shadowMap.enabled = !shotMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.02;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbfe0ee);
-scene.fog = new THREE.Fog(0xd7ecf3, 1100, 4600);
+scene.background = new THREE.Color(0xc3d9e2);
+// Névoa de maresia: horizonte levemente quente, começa mais perto.
+scene.fog = new THREE.Fog(0xdfe7dd, 850, 4200);
 
 const camera = new THREE.PerspectiveCamera(
   55, window.innerWidth / window.innerHeight, 0.5, 8000,
@@ -71,22 +75,22 @@ controls.minDistance = 8;
 controls.maxDistance = 2600;
 controls.target.set(0, 35, 80);
 
-scene.add(new THREE.HemisphereLight(0xd9f2ff, 0x8a9a6a, 1.75));
+scene.add(new THREE.HemisphereLight(0xcfe2ec, 0x7d7a63, 1.4));
 // Sol da manhã vindo do mar (leste), como em Olinda.
 const SUN_DIRECTION = new THREE.Vector3(0.62, 0.95, -0.35).normalize();
 scene.add(createSky(SUN_DIRECTION));
-const sun = new THREE.DirectionalLight(0xfff2d8, 3.1);
+const sun = new THREE.DirectionalLight(0xfff0d4, 3.35);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
 const shadowSize = coarsePointer ? 1024 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
-sun.shadow.camera.left = -340; sun.shadow.camera.right = 340;
-sun.shadow.camera.top = 340; sun.shadow.camera.bottom = -340;
+sun.shadow.camera.left = -300; sun.shadow.camera.right = 300;
+sun.shadow.camera.top = 300; sun.shadow.camera.bottom = -300;
 sun.shadow.camera.near = 50;
 sun.shadow.camera.far = 1800;
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.6;
+sun.shadow.bias = -0.0002;
+sun.shadow.normalBias = 0.45;
 scene.add(sun);
 scene.add(sun.target);
 
@@ -113,10 +117,10 @@ function buildTerrain(world: World): THREE.Mesh {
   geometry.rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors = new Float32Array(position.count * 3);
-  const sand = new THREE.Color(0xe8d9a8);
-  const grass = new THREE.Color(0x93ad6d);
-  const urban = new THREE.Color(0xc7bda6);
-  const hill = new THREE.Color(0x7fa15f);
+  const sand = new THREE.Color(0xdcc9a0);
+  const grass = new THREE.Color(0x7f9a5e);
+  const urban = new THREE.Color(0xb3a892);
+  const hill = new THREE.Color(0x6f8f57);
   const centerX = (t.minX + t.maxX) / 2;
   const centerZ = (t.minZ + t.maxZ) / 2;
 
@@ -136,12 +140,53 @@ function buildTerrain(world: World): THREE.Mesh {
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
+  const grain = groundGrainTexture();
   const mesh = new THREE.Mesh(
     geometry,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
+    new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 1,
+      map: grain.map, bumpMap: grain.bump, bumpScale: 0.3,
+    }),
   );
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Grão de terra/grama procedural sobre o terreno e as áreas. */
+function groundGrainTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#efede8";
+  ctx.fillRect(0, 0, size, size);
+  let seed = 4242;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 30; i++) {
+    const x = random() * size, y = random() * size, r = 26 + random() * 110;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, i % 2 ? "rgba(140,132,104,0.20)" : "rgba(255,255,248,0.16)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (let i = 0; i < 16000; i++) {
+    const shade = 185 + Math.floor(random() * 65);
+    ctx.fillStyle = `rgba(${shade},${shade - 4},${shade - 16},0.6)`;
+    ctx.fillRect(random() * size, random() * size, 2, 2);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(240, 240);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const bump = new THREE.CanvasTexture(canvas);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(240, 240);
+  return { map, bump };
 }
 
 function buildAreas(
@@ -151,11 +196,11 @@ function buildAreas(
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const palette: Record<string, THREE.Color> = {
-    park: new THREE.Color(0x6fa356), garden: new THREE.Color(0x7db063),
-    wood: new THREE.Color(0x4e7d43), forest: new THREE.Color(0x4e7d43),
-    grass: new THREE.Color(0x91b96d), beach: new THREE.Color(0xecd9a3),
-    water: new THREE.Color(0x4d9fc4), pitch: new THREE.Color(0x69a85b),
-    cemetery: new THREE.Color(0x8aa37a), swimming_pool: new THREE.Color(0x55b6d9),
+    park: new THREE.Color(0x5f8a4c), garden: new THREE.Color(0x6c9857),
+    wood: new THREE.Color(0x496f42), forest: new THREE.Color(0x496f42),
+    grass: new THREE.Color(0x7fa35f), beach: new THREE.Color(0xe2d0a2),
+    water: new THREE.Color(0x4d8fae), pitch: new THREE.Color(0x5d9455),
+    cemetery: new THREE.Color(0x7d9470), swimming_pool: new THREE.Color(0x4f9dbd),
   };
   for (const area of world.areas) {
     const color = palette[area.kind];
@@ -179,9 +224,15 @@ function buildAreas(
     } catch { /* ignora polígono inválido */ }
   }
   if (geometries.length) {
+    const grain = groundGrainTexture();
+    grain.map.repeat.set(0.14, 0.14);
+    grain.bump.repeat.set(0.14, 0.14);
     const mesh = new THREE.Mesh(
       mergeGeometries(geometries, false)!,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 1,
+        map: grain.map, bumpMap: grain.bump, bumpScale: 0.25,
+      }),
     );
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -191,8 +242,8 @@ function buildAreas(
   const ocean = new THREE.Mesh(
     new THREE.PlaneGeometry(7000, 7000),
     new THREE.MeshStandardMaterial({
-      color: 0x2e8fb8, transparent: true, opacity: 0.88,
-      roughness: 0.16, metalness: 0.08,
+      color: 0x2a7ea6, transparent: true, opacity: 0.9,
+      roughness: 0.12, metalness: 0.05,
     }),
   );
   ocean.rotation.x = -Math.PI / 2;
@@ -222,18 +273,24 @@ async function main(): Promise<void> {
 
   scene.add(buildTerrain(world));
   scene.add(buildAreas(world, heightAt));
-  scene.add(buildStreets(world.roads, heightAt));
-  scene.add(buildBuildings(world.buildings, world.roads));
-  scene.add(buildVegetation(world.areas, heightAt));
-  scene.add(buildStreetLights(world.roads, heightAt));
+  scene.add(buildStreets(world.roads, heightAt, world.buildings));
+  scene.add(buildBuildings(world.buildings, world.roads, heightAt));
+  scene.add(buildVegetation(world.areas, heightAt, world.buildings));
+  scene.add(buildStreetLights(world.roads, heightAt, world.buildings));
 
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
   const collision = new CollisionWorld(world.buildings);
   const enterables = buildEnterables(
-    [...world.landmarks, ...world.pois], collision, world.roads, heightAt,
+    [...world.pois, ...world.landmarks], collision, world.roads, heightAt,
   );
   scene.add(buildDoorMarkers(enterables));
+
+  // Fase 4: pinos de todos os pontos comerciais/públicos por grupo.
+  const pins = buildPins(world.pois);
+  scene.add(pins.mesh);
+  let showPins = true;
+  let pinsVisible = 0;
 
   const avatar = createAvatar();
   const player = avatar.group;
@@ -302,6 +359,7 @@ async function main(): Promise<void> {
   let carSteer = 0;
   let inside: Enterable | null = null;
   let interiorGroup: THREE.Group | null = null;
+  let attendant: Avatar | null = null;
   let runToggle = false;
 
   const modeButton = document.querySelector<HTMLButtonElement>("#mode")!;
@@ -344,6 +402,13 @@ async function main(): Promise<void> {
     camDist = THREE.MathUtils.clamp(distance, 5, 60);
     if (yawDegrees !== undefined) camYaw = THREE.MathUtils.degToRad(yawDegrees);
     player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+    // Teleporte: câmera já nasce atrás do avatar (sem voo de convergência).
+    camera.position.set(
+      player.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+      player.position.y + 1.75 + Math.sin(camPitch) * camDist,
+      player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
+    );
+    camera.lookAt(player.position.x, player.position.y + 1.75, player.position.z);
     streetEl.textContent = place.name;
   };
 
@@ -358,7 +423,15 @@ async function main(): Promise<void> {
 
   // Busca por pontos reais e ruas nomeadas.
   const searchable = new Map<string, Place>();
-  for (const poi of world.pois) searchable.set(poi.name.toLowerCase(), poi);
+  for (const poi of world.pois) {
+    // Sem nome no OSM se repete ("Restaurante (sem nome…)"): a busca
+    // desambigua pelo endereço/coordenada em vez de sobrescrever.
+    let label = poi.name;
+    if (searchable.has(label.toLowerCase())) {
+      label = `${poi.name} — ${poi.address ?? `${poi.lat.toFixed(4)}, ${poi.lon.toFixed(4)}`}`;
+    }
+    searchable.set(label.toLowerCase(), { ...poi, name: label });
+  }
   for (const road of world.roads) {
     if (!road.name || searchable.has(road.name.toLowerCase())) continue;
     const mid = road.points[Math.floor(road.points.length / 2)];
@@ -398,6 +471,71 @@ async function main(): Promise<void> {
   });
 
 
+  const legendEl = document.querySelector<HTMLDivElement>("#pins-legend")!;
+  for (const [group, label] of Object.entries(GROUP_LABELS)) {
+    const count = world.pois.filter((poi) => poi.group === group).length;
+    if (!count) continue;
+    const item = document.createElement("span");
+    const dot = document.createElement("i");
+    dot.style.background = `#${(GROUP_COLORS[group] ?? 0x5b6a80).toString(16).padStart(6, "0")}`;
+    item.append(dot, document.createTextNode(`${label} ${count}`));
+    legendEl.appendChild(item);
+  }
+  const pinsButton = document.querySelector<HTMLButtonElement>("#pins-toggle")!;
+  pinsButton.addEventListener("click", () => {
+    showPins = !showPins;
+    pinsButton.textContent = `Pontos: ${showPins ? "sim" : "não"}`;
+    legendEl.style.display = showPins ? "flex" : "none";
+  });
+
+  // Painel do ponto: status de ativação e contato público do OSM.
+  const pointPanel = document.querySelector<HTMLElement>("#point-panel")!;
+  const pointNote = document.querySelector<HTMLParagraphElement>("#point-note")!;
+  document.querySelector<HTMLButtonElement>("#point-close")!
+    .addEventListener("click", () => { pointPanel.hidden = true; });
+  document.querySelector<HTMLButtonElement>("#point-activate")!
+    .addEventListener("click", () => {
+      // Placeholder documentado (docs/PARCEIROS.md): nada é enviado.
+      pointNote.hidden = false;
+      pointNote.textContent =
+        "O cadastro de parceiros abre em breve. Quando abrir, o " +
+        "responsável pelo ponto ativa aqui, cadastra catálogo/serviços " +
+        "e escolhe o atendente: agente de IA ou humano em home office. " +
+        "Nenhum dado foi enviado agora.";
+    });
+  const showPointPanel = (place: Place): void => {
+    document.querySelector<HTMLElement>("#point-group")!.textContent =
+      GROUP_LABELS[place.group ?? ""] ?? "Ponto";
+    document.querySelector<HTMLElement>("#point-name")!.textContent = place.name;
+    document.querySelector<HTMLElement>("#point-status")!.textContent =
+      "● Ainda não ativado";
+    const details = document.querySelector<HTMLUListElement>("#point-details")!;
+    details.replaceChildren();
+    const rows: [string, string | undefined][] = [
+      ["Endereço", place.address],
+      ["Telefone (público no mapa)", place.phone],
+      ["Site", place.website],
+      ["Horário", place.openingHours],
+      ["Operador", place.operator],
+    ];
+    for (const [label, value] of rows) {
+      if (!value) continue;
+      const li = document.createElement("li");
+      li.textContent = `${label}: ${value}`;
+      details.appendChild(li);
+    }
+    if (place.unnamed) {
+      const li = document.createElement("li");
+      li.textContent = "Sem nome no mapa aberto — identificar em campo.";
+      details.appendChild(li);
+    }
+    document.querySelector<HTMLElement>("#point-attendant")!.textContent =
+      "O atendente virtual já está no balcão. Ao ativar o ponto, ele " +
+      "passa a atender de verdade: agente de IA ou humano em home office.";
+    pointNote.hidden = true;
+    pointPanel.hidden = false;
+  };
+
   // --- Interações: entrar/sair de prédios e do carro ---
   const nearestEnterable = (): Enterable | null => {
     let best: Enterable | null = null;
@@ -415,7 +553,9 @@ async function main(): Promise<void> {
   function enterInterior(e: Enterable): void {
     inside = e;
     interiorGroup = buildInterior(e);
+    attendant = (interiorGroup.userData.attendant as Avatar | undefined) ?? null;
     scene.add(interiorGroup);
+    showPointPanel(e.place as Place);
     const [ox, oz] = e.outward;
     player.position.set(
       e.door.x - ox * 6.5, e.base + 0.16, e.door.z - oz * 6.5,
@@ -431,6 +571,8 @@ async function main(): Promise<void> {
     if (!inside) return;
     const e = inside;
     inside = null;
+    attendant = null;
+    pointPanel.hidden = true;
     if (interiorGroup) { scene.remove(interiorGroup); disposeGroup(interiorGroup); interiorGroup = null; }
     player.position.set(
       e.door.x + e.outward[0] * 1.6, 0, e.door.z + e.outward[1] * 1.6,
@@ -543,7 +685,7 @@ async function main(): Promise<void> {
   });
   interactButton.addEventListener("click", () => interact());
 
-  drawMinimap(world, player, car.group);
+  drawMinimap(world, player, car.group, showPins);
   const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!;
   minimap.addEventListener("click", (event) => {
     const rect = minimap.getBoundingClientRect();
@@ -617,7 +759,7 @@ async function main(): Promise<void> {
       player.position.x / (111320 * Math.cos(world.meta.origin.lat * Math.PI / 180));
     coordsEl.textContent =
       `${lat.toFixed(5)}, ${lon.toFixed(5)} · altitude ${player.position.y.toFixed(0)} m`;
-    drawMinimap(world, player, car.group);
+    drawMinimap(world, player, car.group, showPins);
   };
 
   // Deep-links de conferência visual:
@@ -653,7 +795,9 @@ async function main(): Promise<void> {
   } else if (wantedMode === "inside") {
     const target = enterables.find(
       (e) => e.place.name.toLowerCase() === initial.name.toLowerCase(),
-    ) ?? enterables[0];
+    ) ?? [...enterables].sort((a, b) =>
+      Math.hypot(a.place.x - initial.x, a.place.z - initial.z) -
+      Math.hypot(b.place.x - initial.x, b.place.z - initial.z))[0];
     if (target) enterInterior(target);
   }
   loadingEl.classList.add("done");
@@ -873,6 +1017,16 @@ async function main(): Promise<void> {
       }
     }
 
+    if (attendant) attendant.updateIdle(dt);
+    pins.mesh.visible = showPins && !inside;
+    if (pins.mesh.visible) {
+      pinsVisible = pins.update(
+        mode === "carro" ? car.group.position : player.position, camera,
+      );
+    } else {
+      pinsVisible = 0;
+    }
+
     updateStreet(performance.now());
     renderer.render(scene, camera);
     (window as unknown as { __olindaStats?: object }).__olindaStats = {
@@ -880,6 +1034,8 @@ async function main(): Promise<void> {
       calls: renderer.info.render.calls,
       mode,
       enterables: enterables.length,
+      pois: world.pois.length,
+      pinsVisible,
       inside: inside?.place.name ?? null,
       player: [player.position.x, player.position.y, player.position.z],
       car: [car.group.position.x, car.group.position.y, car.group.position.z],
@@ -889,7 +1045,9 @@ async function main(): Promise<void> {
   animate();
 }
 
-function drawMinimap(world: World, player: THREE.Group, carGroup?: THREE.Group): void {
+function drawMinimap(
+  world: World, player: THREE.Group, carGroup?: THREE.Group, showPins = true,
+): void {
   const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
   if (!canvasEl) return;
   const ctx = canvasEl.getContext("2d")!;
@@ -918,6 +1076,14 @@ function drawMinimap(world: World, player: THREE.Group, carGroup?: THREE.Group):
       else ctx.lineTo(sx(p[0]), sz(p[2]));
     });
     ctx.stroke();
+  }
+  if (showPins) {
+    for (const poi of world.pois) {
+      ctx.fillStyle = `#${(GROUP_COLORS[poi.group ?? "servicos"] ?? 0x5b6a80).toString(16).padStart(6, "0")}`;
+      ctx.beginPath();
+      ctx.arc(sx(poi.x), sz(poi.z), 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   if (carGroup) {
     ctx.fillStyle = "#24507e";
