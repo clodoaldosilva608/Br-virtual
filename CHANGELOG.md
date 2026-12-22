@@ -6,6 +6,24 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Alterado (v15 — alinhamento de traços avatar/carro)
+- Face medida contra a referência (queixo 0,858, boca 0,892, nariz
+  0,904, olhos 0,928, sobrancelhas 0,937, cabelo 0,968; olhos a
+  6,9 cm entre centros): traços originais da textura apagados
+  (fim do olho/sobrancelha duplicados) e redesenhados simétricos
+  nos marcos — olhos descem 1,0 cm, sobrancelhas arqueadas descem
+  1,5 cm, boca sobe 0,7 cm, bigode estreito entre nariz e boca,
+  linha do cabelo e costeletas simétricas, orelhas no marco
+  medido. Barba/cabelo em volume e orelhas 3D nas mesmas medidas.
+- Carro com coordenadas canônicas únicas entre textura e detalhes
+  3D: maçanetas (desencontro de 56 cm em z e 5,6 cm em y zerado),
+  vinco das portas (5,3 cm), faróis (3,3 cm), grade (largura),
+  placa dianteira (3,5 cm), lanternas, neblina, escape (6,1 cm),
+  arcos centrados nas rodas (1,8 cm) e vãos de porta alinhados à
+  coluna B. Diferença esquerda×direita = 0 por construção.
+- Validação com grade de alinhamento antes/depois
+  (`docs/images/*grade*v15.jpg`, `comparativo-v15.jpg`).
+
 ### Alterado (v14 — refinamento avatar/carro)
 - Barba curta e desenhada: degradê longo na bochecha na textura e
   volume bem menor/achatado/claro; bigode conectado, boca livre.

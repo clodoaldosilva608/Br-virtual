@@ -519,22 +519,51 @@ def customize_avatar(img, field, nfield):
         ctx["height"][fade_side] *= 1 - fade_amt[fade_side] * 0.7
         # Orelhas em tom de pele com sombra interna.
         ear = valid & (np.abs(x) > 0.076) & (np.abs(x) < 0.108) \
-            & (np.hypot((z + 0.004) / 0.030, (y - 0.912) / 0.032) < 1)
+            & (np.hypot((z + 0.004) / 0.030, (y - 0.918) / 0.032) < 1)
         _paint(ctx, ear, skin_tone * 0.92, alpha=0.55, rough=0.55, metal=0.0,
                height=0.05)
         inner_ear = ear & (np.hypot((np.abs(x) - 0.092) / 0.010,
-                                    (y - 0.914) / 0.016) < 1)
+                                    (y - 0.918) / 0.016) < 1)
         _shade(ctx, inner_ear, 0.72)
         ctx["height"][inner_ear] = -0.25
         ctx["ao"][inner_ear] *= 0.85
 
+        # ---- Apaga os traços originais da textura (v15) ------------
+        # Sem isto sobram olhos/sobrancelhas/boca originais por baixo
+        # dos pintados (traço duplicado/desalinhado). A frente do
+        # rosto vira pele lisa com o sombreado suave preservado;
+        # os traços novos entram nas coordenadas medidas abaixo.
+        face_erase = valid & (nz > 0.30) & (y > 0.852) & (y < 0.962) \
+            & (np.abs(x) < 0.082) & (z > 0.02)
+        smooth_lum = _blur_map(lum, 14)
+        erase_col = skin_tone * (1.02 + np.clip(smooth_lum / 255.0, 0, 1)
+                                 * 0.30)[..., None]
+        _paint(ctx, face_erase, erase_col, alpha=0.88, rough=0.68,
+               metal=0.0)
+        ctx["height"][face_erase] = (pores[face_erase] - 0.5) * 0.08
+        # Linha do cabelo simétrica (frente 0,968, laterais 0,945):
+        # cobre a franja original assimétrica com cabelo escuro.
+        hairline = 0.968 - 0.023 * np.clip((np.abs(x) - 0.030) / 0.050, 0, 1) \
+            - 0.018 * np.clip(-z / 0.08, 0, 1)
+        hair_cap = valid & (y > hairline) & (y < 0.996) \
+            & (np.abs(x) < 0.104) & (lum < 185)
+        _paint(ctx, hair_cap, np.array([34.0, 27.0, 22.0], np.float32)
+               * (0.82 + curl[..., None] * 0.45), alpha=0.94, rough=0.84,
+               metal=0.0)
+        ctx["height"][hair_cap] = (curl[hair_cap] - 0.5) * 0.8
+
         # ---- Barba desenhada com fio, bigode, costeleta ------------
-        beard_top = 0.891 + np.clip(np.abs(x) - 0.028, 0, 0.055) * 0.55
+        # Marcos medidos (v15): queixo y=0,858, boca y=0,892,
+        # ponta do nariz y=0,904, olhos y=0,928, sobrancelhas
+        # y=0,937, linha do cabelo y=0,968 (proporções da
+        # referência: olho a 36% e boca a 69% do caminho
+        # cabelo->queixo; distância entre olhos 6,9 cm, x=±0,037).
+        beard_top = 0.886 + np.clip(np.abs(x) - 0.028, 0, 0.055) * 0.55
         beard_bottom = 0.856 + np.clip(np.abs(x) - 0.030, 0, 0.06) * 0.52
-        lips_zone = (np.hypot(x / 0.030, (y - 0.888) / 0.009) < 1) & (z > 0.05)
-        beard = skin & (y > beard_bottom) & (y < beard_top) & (z > 0.005) \
-            & (nz > -0.25) & (np.abs(x) < 0.090) & ~lips_zone \
-            & ((np.abs(x) > 0.024) | (y < 0.884))
+        lips_zone = (np.hypot(x / 0.030, (y - 0.892) / 0.008) < 1) & (z > 0.05)
+        beard = (skin | face_erase) & (y > beard_bottom) & (y < beard_top) \
+            & (z > 0.005) & (nz > -0.25) & (np.abs(x) < 0.090) \
+            & ~lips_zone & ((np.abs(x) > 0.024) | (y < 0.886))
         strand = np.sin(x * 950 + _smooth_noise(rng, size, 300, 1.5) * 26)
         grain = 0.80 + _smooth_noise(rng, size, 520, 0.7) * 0.34 \
             + strand * 0.07
@@ -550,60 +579,92 @@ def customize_avatar(img, field, nfield):
         ctx["rough"][beard] = 0.86
         ctx["height"][beard] = 0.05 + strand[beard] * 0.07
         ctx["ao"][beard] *= 0.985
+        # Bigode entre a base do nariz (0,900) e a boca (0,892),
+        # estreito e com mergulho no centro — não sobre o lábio.
         mustache = valid & (nz > 0.45) & (z > 0.05) \
-            & (np.hypot(x / 0.031, (y - 0.895) / 0.0034) < 1)
+            & (np.hypot(x / 0.026, (y - 0.8965) / 0.0021) < 1) \
+            & (np.abs(x) > 0.0035)
         px[mustache] = px[mustache] * 0.30 \
             + beard_col * (0.92 + strand[mustache][:, None] * 0.08) * 0.70
         ctx["rough"][mustache] = 0.78
         ctx["height"][mustache] = 0.06
-        sideburn = valid & (np.abs(x) > 0.064) & (np.abs(x) < 0.088) \
-            & (y > 0.925) & (y < 0.952) & (z > 0.012) & (z < 0.052) \
-            & (lum < 150)
-        px[sideburn] = px[sideburn] * 0.45 \
-            + beard_col * grain[sideburn][:, None] * 0.55
+        sideburn = valid & (np.abs(x) > 0.070) & (np.abs(x) < 0.086) \
+            & (y > 0.922) & (y < 0.944) & (z > 0.012) & (z < 0.052)
+        px[sideburn] = px[sideburn] * 0.62 \
+            + beard_col * grain[sideburn][:, None] * 0.38
         ctx["rough"][sideburn] = 0.75
         ctx["height"][sideburn] = 0.2
 
-        # ---- Rosto: sobrancelhas, olhos, nariz, lábios -------------
+        # ---- Rosto alinhado aos marcos medidos (v15) ---------------
+        # Olhos y=0,928 x=±0,037 (6,9 cm entre centros), sobran-
+        # celhas arqueadas y=0,937 x=±0,038, narinas y=0,8995
+        # x=±0,011, boca y=0,892. Tudo simétrico por construção
+        # (mesma fórmula nos dois lados, diferença E/D = 0).
         face = valid & (nz > 0.45) & (y > 0.84) & (y < 0.97)
         for s in (-1, 1):
-            brow = face & (np.hypot((x - s * 0.040) / 0.020,
-                                    (y - 0.9455) / 0.0016) < 1)
-            px[brow] = px[brow] * 0.42 \
-                + beard_col * (0.85 + strand[brow][:, None] * 0.12) * 0.58
-            ctx["rough"][brow] = 0.72
-            ctx["height"][brow] = 0.22
-            eye = face & (np.hypot((x - s * 0.040) / 0.0135,
-                                   (y - 0.9337) / 0.0049) < 1)
-            _paint(ctx, eye, [206, 196, 184], alpha=0.12, rough=0.35,
+            # Sobrancelha arqueada: distância a uma curva quadrática
+            # (pico no terço externo), espessura afilando nas pontas.
+            brow_d = np.full(x.shape, 9.0, np.float32)
+            for k in range(9):
+                u0, u1 = k / 9, (k + 1) / 9
+                def brow_pt(u):
+                    return (s * (0.016 + u * 0.046),
+                            0.9355 + 0.0038 * np.sin(u * np.pi * 0.82))
+                ax, ay = brow_pt(u0)
+                bx, by = brow_pt(u1)
+                brow_d = np.minimum(brow_d, _seg_dist(x, y, ax, ay, bx, by))
+            brow = face & (brow_d < 0.0026)
+            brow_a = np.clip(1 - brow_d / 0.0026, 0, 1) * 0.85
+            _paint(ctx, brow, beard_col
+                   * (0.85 + strand[..., None] * 0.12), alpha=brow_a,
+                   rough=0.72, height=0.22)
+            # Olho: branco, íris, pupila, brilho e linha da pálpebra.
+            eye = face & (np.hypot((x - s * 0.037) / 0.0145,
+                                   (y - 0.9285) / 0.0042) < 1)
+            _paint(ctx, eye, [214, 205, 194], alpha=0.55, rough=0.35,
                    metal=0.0, height=0.02)
-            iris = face & (np.hypot((x - s * 0.040) / 0.0052,
-                                    (y - 0.9337) / 0.0034) < 1)
-            _paint(ctx, iris, [74, 46, 30], alpha=0.8, rough=0.25, height=0.05)
-            pupil = face & (np.hypot((x - s * 0.040) / 0.0022,
-                                     (y - 0.9337) / 0.0019) < 1)
+            iris = face & (np.hypot((x - s * 0.037) / 0.0050,
+                                    (y - 0.9285) / 0.0038) < 1)
+            _paint(ctx, iris, [74, 46, 30], alpha=0.9, rough=0.25, height=0.05)
+            pupil = face & (np.hypot((x - s * 0.037) / 0.0022,
+                                     (y - 0.9285) / 0.0022) < 1)
             _paint(ctx, pupil, [16, 12, 10], rough=0.18, height=0.06)
-            glint = face & (np.hypot((x - s * 0.0378) / 0.0013,
-                                     (y - 0.9358) / 0.0013) < 1)
-            _paint(ctx, glint, [240, 238, 232], alpha=0.7, rough=0.2, height=0.08)
-            lid = face & (np.hypot((x - s * 0.040) / 0.0175,
-                                   (y - 0.9337) / 0.0072) < 1) \
-                & (y > 0.9382)
-            _shade(ctx, lid, 0.78)
-            ctx["height"][lid] = -0.18
-            nostril = face & (np.hypot((x - s * 0.0115) / 0.0038,
-                                       (y - 0.8985) / 0.0028) < 1)
-            _shade(ctx, nostril, 0.55)
+            glint = face & (np.hypot((x - s * 0.0352) / 0.0013,
+                                     (y - 0.9306) / 0.0013) < 1)
+            _paint(ctx, glint, [240, 238, 232], alpha=0.8, rough=0.2, height=0.08)
+            lid_d = np.full(x.shape, 9.0, np.float32)
+            for k in range(7):
+                u0, u1 = k / 7, (k + 1) / 7
+                def lid_pt(u):
+                    return (s * (0.024 + u * 0.026),
+                            0.9312 + 0.0022 * np.sin(u * np.pi))
+                ax, ay = lid_pt(u0)
+                bx, by = lid_pt(u1)
+                lid_d = np.minimum(lid_d, _seg_dist(x, y, ax, ay, bx, by))
+            lid = face & (lid_d < 0.0016)
+            _paint(ctx, lid, [52, 38, 30], alpha=0.75, rough=0.6,
+                   height=-0.10)
+            socket = face & (np.hypot((x - s * 0.037) / 0.019,
+                                      (y - 0.930) / 0.008) < 1) & ~eye
+            _shade(ctx, socket, 0.94)
+            nostril = face & (np.hypot((x - s * 0.011) / 0.0036,
+                                       (y - 0.8995) / 0.0026) < 1)
+            _shade(ctx, nostril, 0.52)
             ctx["height"][nostril] = -0.3
-        nose_shadow = face & (np.abs(np.abs(x) - 0.019) < 0.003) \
-            & (y > 0.900) & (y < 0.920)
-        _shade(ctx, nose_shadow, 0.90)
-        lips = face & (np.hypot(x / 0.028, (y - 0.888) / 0.0068) < 1)
+            ala = face & (np.abs(np.hypot((x - s * 0.013) / 0.0075,
+                                          (y - 0.902) / 0.006) - 1) < 0.22)
+            _shade(ctx, ala, 0.90)
+        nose_shadow = face & (np.abs(np.abs(x) - 0.017) < 0.0028) \
+            & (y > 0.902) & (y < 0.920)
+        _shade(ctx, nose_shadow, 0.91)
+        nose_bridge = face & (np.abs(x) < 0.006) & (y > 0.904) & (y < 0.926)
+        _shade(ctx, nose_bridge, 1.05)
+        lips = face & (np.hypot(x / 0.027, (y - 0.892) / 0.0052) < 1)
         lip_col = np.array([116.0, 72.0, 62.0], np.float32)
-        _paint(ctx, lips, lip_col, alpha=0.72, rough=0.58, metal=0.0,
+        _paint(ctx, lips, lip_col, alpha=0.66, rough=0.58, metal=0.0,
                height=0.14)
-        _shade(ctx, lips & (y < 0.886), 1.10)
-        lip_line = face & (np.abs(y - 0.8885) < 0.0014) & (np.abs(x) < 0.028)
+        _shade(ctx, lips & (y < 0.890), 1.10)
+        lip_line = face & (np.abs(y - 0.892) < 0.0012) & (np.abs(x) < 0.027)
         _paint(ctx, lip_line, [92, 50, 44], alpha=0.85, height=-0.12)
 
         # ---- Tatuagem densa e desenhada no braço direito -----------
@@ -725,9 +786,9 @@ def customize_car(img, field, nfield):
         ctx["height"][blue] = (flake_fine[blue] - 0.5) * 0.05
         # Variação sutil entre painéis (portas, capô, teto, tampa).
         side = valid & (np.abs(nx) > 0.55) & (np.abs(x) > 0.26)
-        _shade(ctx, blue & side & (z > -0.042) & (z < 0.052)
+        _shade(ctx, blue & side & (z > -0.028) & (z < 0.058)
                & (y > 0.20) & (y < 0.625), 1.025)   # porta dianteira
-        _shade(ctx, blue & side & (z > -0.112) & (z < -0.042)
+        _shade(ctx, blue & side & (z > -0.106) & (z < -0.028)
                & (y > 0.20) & (y < 0.625), 0.985)   # porta traseira
         _shade(ctx, blue & (ny > 0.5) & (z > 0.06) & (y > 0.5), 1.03)  # capô
         _shade(ctx, blue & (y > 0.93), 1.02)                            # teto
@@ -769,7 +830,7 @@ def customize_car(img, field, nfield):
         _paint(ctx, frame_paint, [18, 19, 22], rough=0.55, metal=0.05,
                height=0.08, ao=0.92)
         # Friso cromado escuro na cintura (base dos vidros laterais).
-        belt_trim = cabin_side & (y > 0.628) & (y < 0.646) \
+        belt_trim = cabin_side & (y > 0.655) & (y < 0.672) \
             & (z > -0.135) & (z < 0.058)
         _paint(ctx, belt_trim, [52, 56, 62], rough=0.35, metal=0.45,
                height=0.12)
@@ -783,7 +844,7 @@ def customize_car(img, field, nfield):
         _paint(ctx, skirt, [22, 23, 26], rough=0.7, metal=0.0, height=-0.05,
                ao=0.9)
         for cz in (0.110, -0.135):  # moldura dos arcos de roda
-            arch_d = np.hypot((z - cz) / 0.038, (y - 0.210) / 0.245)
+            arch_d = np.hypot((z - cz) / 0.038, (y - 0.222) / 0.240)
             arch = side & (arch_d > 0.98) & (arch_d < 1.16) & (y > 0.17)
             _paint(ctx, arch, [26, 27, 30], alpha=0.92, rough=0.7,
                    metal=0.0, height=0.10, ao=0.9)
@@ -796,24 +857,24 @@ def customize_car(img, field, nfield):
         _shade(ctx, side & blue & (np.abs(y - 0.428) < 0.003)
                & (z > -0.115) & (z < 0.06), 1.10)
         # Vãos de porta: verticais, base e cintura.
-        door_side = side & (y > 0.20) & (y < 0.63) & (z > -0.16) & (z < 0.10)
+        door_side = side & (y > 0.20) & (y < 0.655) & (z > -0.16) & (z < 0.10)
         gaps = door_side & (
-            ((np.abs(z - 0.052) < 0.0016) & (y > 0.215))
-            | ((np.abs(z + 0.042) < 0.0016) & (y > 0.215))
-            | ((np.abs(z + 0.112) < 0.0016) & (y > 0.215))
-            | ((np.abs(y - 0.222) < 0.0022) & (z > -0.112) & (z < 0.052))
-            | ((np.abs(y - 0.620) < 0.0022) & (z > -0.112) & (z < 0.052))
+            ((np.abs(z - 0.058) < 0.0016) & (y > 0.215))
+            | ((np.abs(z + 0.028) < 0.0016) & (y > 0.215))
+            | ((np.abs(z + 0.106) < 0.0016) & (y > 0.215))
+            | ((np.abs(y - 0.222) < 0.0022) & (z > -0.106) & (z < 0.058))
+            | ((np.abs(y - 0.645) < 0.0022) & (z > -0.106) & (z < 0.058))
             | ((np.abs(z - 0.118) < 0.0016) & (y > 0.20) & (y < 0.46))
             | ((np.abs(z + 0.148) < 0.0016) & (y > 0.20) & (y < 0.46)))
         _paint(ctx, gaps, [30, 8, 10], alpha=0.92, rough=0.6, metal=0.0,
                height=-0.55, ao=0.72)
         # Maçanetas com recesso.
-        for hz in (-0.026, -0.096):
-            recess = side & (np.hypot((z - hz) / 0.017, (y - 0.565) / 0.012) < 1)
+        for hz in (-0.014, -0.092):
+            recess = side & (np.hypot((z - hz) / 0.017, (y - 0.572) / 0.012) < 1)
             _shade(ctx, recess, 0.86)
             ctx["height"][recess] = -0.3
             ctx["ao"][recess] *= 0.85
-            handle = side & (np.hypot((z - hz) / 0.013, (y - 0.568) / 0.006) < 1)
+            handle = side & (np.hypot((z - hz) / 0.013, (y - 0.575) / 0.006) < 1)
             _paint(ctx, handle, [168, 24, 30], rough=0.32, metal=0.15,
                    height=0.22)
         # Portinhola do tanque e repetidor lateral.
@@ -861,22 +922,22 @@ def customize_car(img, field, nfield):
                [22, 23, 26], rough=0.7, metal=0.0, ao=0.9)
         _paint(ctx, rear_face & (y < 0.195) & (np.abs(x) < 0.28),
                [22, 23, 26], rough=0.7, metal=0.0, ao=0.9)
-        exhaust = rear_face & (np.hypot((x - 0.185) / 0.020,
+        exhaust = rear_face & (np.hypot((x - 0.211) / 0.020,
                                         (y - 0.140) / 0.026) < 1)
         _paint(ctx, exhaust, [58, 60, 64], rough=0.35, metal=0.8, height=0.1)
-        exhaust_hole = rear_face & (np.hypot((x - 0.185) / 0.012,
+        exhaust_hole = rear_face & (np.hypot((x - 0.211) / 0.012,
                                              (y - 0.140) / 0.016) < 1)
         _paint(ctx, exhaust_hole, [8, 8, 9], rough=0.8, metal=0.2, height=-0.4)
 
         # ---- Frente: faróis, grade, entrada de ar, neblina ---------
         front = valid & (z > 0.148)
-        head_housing = front & (y > 0.445) & (y < 0.605) \
+        head_housing = front & (y > 0.452) & (y < 0.586) \
             & (np.abs(x) > 0.105) & (np.abs(x) < 0.305)
         _paint(ctx, head_housing, [22, 24, 28], rough=0.5, metal=0.1,
                height=0.02, ao=0.92)
-        head = front & (y > 0.458) & (y < 0.592) \
+        head = front & (y > 0.465) & (y < 0.573) \
             & (np.abs(x) > 0.118) & (np.abs(x) < 0.295)
-        lens_grad = 0.78 + np.clip((y - 0.458) / 0.134, 0, 1) * 0.30
+        lens_grad = 0.78 + np.clip((y - 0.465) / 0.108, 0, 1) * 0.30
         lens_col = np.stack([132 * lens_grad, 148 * lens_grad,
                              162 * lens_grad], axis=-1)
         _paint(ctx, head, lens_col, rough=0.15, metal=0.05, height=0.10)
@@ -888,20 +949,20 @@ def customize_car(img, field, nfield):
             for dx, rad in ((-0.038, 0.021), (0.042, 0.017)):
                 ccx = cx + dx * np.sign(cx)
                 ring = front & (np.hypot((x - ccx) / (rad * 1.38),
-                                         (y - 0.525) / (rad * 2.05)) < 1)
+                                         (y - 0.519) / (rad * 2.05)) < 1)
                 _paint(ctx, ring, [62, 70, 80], rough=0.32, metal=0.7,
                        height=0.18)
                 lamp = front & (np.hypot((x - ccx) / rad,
-                                         (y - 0.525) / (rad * 1.5)) < 1)
+                                         (y - 0.519) / (rad * 1.5)) < 1)
                 _paint(ctx, lamp, [148, 162, 172], rough=0.2, metal=0.4,
                        height=0.30)
                 bulb = front & (np.hypot((x - ccx) / (rad * 0.34),
-                                         (y - 0.525) / (rad * 0.50)) < 1)
+                                         (y - 0.519) / (rad * 0.50)) < 1)
                 _paint(ctx, bulb, [226, 218, 188], rough=0.15, metal=0.1,
                        height=0.42)
-        drl = head & (y > 0.574) & (y < 0.584)
+        drl = head & (y > 0.558) & (y < 0.568)
         _paint(ctx, drl, [214, 224, 228], rough=0.18, metal=0.05, height=0.2)
-        indicator = front & (y > 0.458) & (y < 0.502) \
+        indicator = front & (y > 0.465) & (y < 0.505) \
             & (np.abs(x) > 0.242) & (np.abs(x) < 0.295)
         _paint(ctx, indicator, [216, 138, 43], rough=0.2, metal=0.0,
                height=0.14)
@@ -910,7 +971,7 @@ def customize_car(img, field, nfield):
         grille = front & (y > 0.465) & (y < 0.545) & (np.abs(x) < 0.108)
         _paint(ctx, grille, [16, 17, 20], rough=0.55, metal=0.05,
                height=-0.05, ao=0.9)
-        for sy in (0.493, 0.510, 0.527):
+        for sy in (0.485, 0.505, 0.525):
             slat = grille & (np.abs(y - sy) < 0.0032)
             _paint(ctx, slat, [52, 56, 62], rough=0.45, metal=0.3,
                    height=0.22)
@@ -924,44 +985,44 @@ def customize_car(img, field, nfield):
         for sy in (0.232, 0.262, 0.292):
             _paint(ctx, intake & (np.abs(y - sy) < 0.003),
                    [44, 48, 54], rough=0.55, metal=0.2, height=0.14)
-        for cx in (-0.245, 0.245):
+        for cx in (-0.240, 0.240):
             housing = valid & (z > 0.125) & (nz > 0.20) & (y > 0.205) \
-                & (y < 0.330) & (np.abs(np.abs(x) - 0.245) < 0.058)
+                & (y < 0.330) & (np.abs(np.abs(x) - 0.240) < 0.058)
             _paint(ctx, housing, [19, 20, 23], rough=0.65, metal=0.0,
                    height=0.0, ao=0.92)
             fog_ring = valid & (z > 0.125) & (np.hypot((x - cx) / 0.029,
-                                         (y - 0.265) / 0.041) < 1)
+                                         (y - 0.273) / 0.041) < 1)
             _paint(ctx, fog_ring, [96, 102, 110], rough=0.3, metal=0.7,
                    height=0.16)
-            fog = valid & (z > 0.125) & (np.hypot((x - cx) / 0.021, (y - 0.265) / 0.031) < 1)
+            fog = valid & (z > 0.125) & (np.hypot((x - cx) / 0.021, (y - 0.273) / 0.031) < 1)
             _paint(ctx, fog, [234, 240, 242], rough=0.15, metal=0.15,
                    height=0.28)
             _paint(ctx, valid & (z > 0.125) & (np.hypot((x - cx) / 0.009,
-                                          (y - 0.265) / 0.014) < 1),
+                                          (y - 0.273) / 0.014) < 1),
                    [242, 238, 210], rough=0.12, height=0.4)
 
         # ---- Traseira: lanternas, ré, refletores, brake light ------
         rear = valid & (z < -0.148)
-        tail = rear & (y > 0.535) & (y < 0.705) & (np.abs(x) > 0.145)
+        tail = rear & (y > 0.545) & (y < 0.695) & (np.abs(x) > 0.145)
         seg = (np.floor(y * 85) % 2) == 0
         tail_col = np.where(seg[..., None],
                             np.array([138.0, 20.0, 24.0], np.float32),
                             np.array([152.0, 23.0, 27.0], np.float32))
         _paint(ctx, tail, tail_col, rough=0.18, metal=0.05, height=0.12)
-        tail_lines = tail & ((np.abs(y - 0.590) < 0.003)
-                             | (np.abs(y - 0.648) < 0.003)
+        tail_lines = tail & ((np.abs(y - 0.600) < 0.003)
+                             | (np.abs(y - 0.655) < 0.003)
                              | (np.abs(np.abs(x) - 0.215) < 0.003))
         _paint(ctx, tail_lines, [70, 10, 12], alpha=0.9, rough=0.3,
                height=-0.15)
-        reverse = rear & (y > 0.596) & (y < 0.630) \
+        reverse = rear & (y > 0.605) & (y < 0.638) \
             & (np.abs(x) > 0.195) & (np.abs(x) < 0.262)
         _paint(ctx, reverse, [228, 232, 234], rough=0.15, metal=0.05,
                height=0.16)
-        tail_indicator = rear & (y > 0.652) & (y < 0.688) \
+        tail_indicator = rear & (y > 0.658) & (y < 0.690) \
             & (np.abs(x) > 0.235) & (np.abs(x) < 0.290)
         _paint(ctx, tail_indicator, [206, 116, 36], rough=0.2, height=0.14)
         tail_side = valid & (np.abs(x) > 0.292) & (z < -0.102) & (z > -0.19) \
-            & (y > 0.535) & (y < 0.695)
+            & (y > 0.545) & (y < 0.685)
         _paint(ctx, tail_side, [164, 23, 27], rough=0.18, metal=0.05,
                height=0.12)
         _paint(ctx, tail_side & (np.abs(y - 0.615) < 0.003),

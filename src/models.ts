@@ -133,8 +133,8 @@ function addHairAndBeard(rig: Rig): void {
   for (let i = 0; i < 1400 && beard.length < 150; i++) {
     const angle = (random() - 0.5) * 2.6; // 0 = frente (+z), ±1,3 = laterais
     const t = random(); // 0 = linha da bochecha, 1 = queixo
-    const cheekY = 0.070 - Math.abs(angle) * 0.016;
-    const y = cheekY - t * (0.064 - Math.abs(angle) * 0.024);
+    const cheekY = 0.051 + Math.abs(angle) * 0.015;
+    const y = cheekY - t * (0.046 + Math.abs(angle) * 0.010);
     const shrink = 1 - t * 0.13;
     const pos = new THREE.Vector3(
       Math.sin(angle) * 0.074 * shrink,
@@ -142,7 +142,7 @@ function addHairAndBeard(rig: Rig): void {
       Math.cos(angle) * 0.095 * shrink + 0.003,
     );
     // Boca livre: frente, altura dos lábios (y rel. 0,045..0,068).
-    if (Math.abs(angle) < 0.62 && y > 0.042 && y < 0.064) continue;
+    if (Math.abs(angle) < 0.62 && y > 0.050 && y < 0.070) continue;
     // Degradê na borda superior: ralo perto da linha da bochecha.
     if (t < 0.22 && random() > 0.35 + t * 3) continue;
     beard.push({ pos, scale: 0.0034 + random() * 0.0024 });
@@ -152,7 +152,7 @@ function addHairAndBeard(rig: Rig): void {
     const angle = (random() - 0.5) * 0.8;
     beard.push({
       pos: new THREE.Vector3(
-        Math.sin(angle) * 0.072, 0.064 + random() * 0.005,
+        Math.sin(angle) * 0.072, 0.066 + random() * 0.004,
         Math.cos(angle) * 0.094 + 0.003,
       ),
       scale: 0.0032 + random() * 0.0018,
@@ -176,7 +176,7 @@ function addHairAndBeard(rig: Rig): void {
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skin);
     ear.scale.set(0.011, 0.027, 0.020);
-    ear.position.set(side * 0.084, 0.115, -0.006);
+    ear.position.set(side * 0.086, 0.107, -0.006);
     ear.rotation.z = side * 0.12;
     rig.bones.head.add(ear);
   }
@@ -611,11 +611,11 @@ function buildCarDetails(): THREE.Group {
   // Grade preta horizontal entre os faróis, inclinada acompanhando
   // a frente (z recua de 1,81 em y=0,75 para 1,76 em y=0,85).
   const grilleGroup = new THREE.Group();
-  grilleGroup.position.set(0, 0.765, 1.782);
+  grilleGroup.position.set(0, 0.778, 1.782);
   grilleGroup.rotation.x = -0.34;
-  grilleGroup.add(box(0.58, 0.088, 0.04, trim));
+  grilleGroup.add(box(0.52, 0.088, 0.04, trim));
   for (let i = 0; i < 3; i++) {
-    const slat = box(0.56, 0.012, 0.012, new THREE.MeshStandardMaterial({
+    const slat = box(0.50, 0.012, 0.012, new THREE.MeshStandardMaterial({
       color: 0x2e3238, roughness: 0.5, metalness: 0.3,
     }));
     slat.position.set(0, -0.027 + i * 0.027, 0.024);
@@ -661,7 +661,7 @@ function buildCarDetails(): THREE.Group {
     // Farol angular abraçando o canto: grupo inclinado seguindo a
     // curvatura da frente (z cai de 1,79 no centro p/ 1,47 no canto).
     const head = new THREE.Group();
-    head.position.set(side * 0.49, 0.775, 1.575);
+    head.position.set(side * 0.49, 0.800, 1.575);
     head.rotation.y = side * 0.58;
     head.rotation.x = -0.52; // topo recuado, seguindo o capô
     // Carcaça afilada (ponta externa mais baixa/estreita) extrudada
@@ -768,44 +768,44 @@ function buildCarDetails(): THREE.Group {
     group.add(stalk, mirrorShell, mirrorGlass, mirrorStripe);
 
     // Maçanetas na cor da carroceria, vincos e friso das portas.
-    for (const z of [0.30, -0.90]) {
+    for (const z of [-0.14, -0.92]) {
       const recess = box(0.016, 0.038, 0.18, trim);
-      recess.position.set(side * 0.718, 0.925, z);
+      recess.position.set(side * 0.718, 0.880, z);
       const handle = box(0.022, 0.028, 0.155, paint);
-      handle.position.set(side * 0.726, 0.932, z);
+      handle.position.set(side * 0.726, 0.886, z);
       group.add(recess, handle);
     }
     const crease = box(0.014, 0.028, 1.75, paint);
-    crease.position.set(side * 0.723, 0.585, -0.12);
+    crease.position.set(side * 0.723, 0.640, -0.12);
     const rocker = box(0.02, 0.085, 1.55, trim);
     rocker.position.set(side * 0.712, 0.265, -0.12);
     group.add(crease, rocker);
     // Linhas finas de abertura das portas (frente/trás).
-    for (const z of [0.62, -0.30, -1.22]) {
-      const seam = box(0.010, 0.62, 0.014, new THREE.MeshStandardMaterial({
+    for (const z of [0.58, -0.28, -1.06]) {
+      const seam = box(0.010, 0.56, 0.014, new THREE.MeshStandardMaterial({
         color: 0x5d0d10, roughness: 0.6,
       }));
-      seam.position.set(side * 0.723, 0.69, z);
+      seam.position.set(side * 0.723, 0.70, z);
       group.add(seam);
     }
     // Caixas de roda escuras (fecham o recorte das rodas originais).
     for (const z of [1.10, -1.35]) {
-      const arch = new THREE.Mesh(new THREE.CircleGeometry(0.405, 28),
+      const arch = new THREE.Mesh(new THREE.CircleGeometry(0.37, 28),
         new THREE.MeshStandardMaterial({ color: 0x101114, roughness: 0.95 }));
-      arch.position.set(side * 0.675, 0.335, z);
+      arch.position.set(side * 0.675, 0.342, z);
       arch.rotation.y = side * Math.PI / 2;
       const tub = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.40, 0.40, 0.30, 24, 1, true).rotateZ(Math.PI / 2),
+        new THREE.CylinderGeometry(0.37, 0.37, 0.30, 24, 1, true).rotateZ(Math.PI / 2),
         new THREE.MeshStandardMaterial({
           color: 0x141518, roughness: 0.95, side: THREE.DoubleSide,
         }),
       );
-      tub.position.set(side * 0.60, 0.335, z);
+      tub.position.set(side * 0.60, 0.342, z);
       // Arco do para-lama na cor da carroceria.
       const archLip = new THREE.Mesh(
-        new THREE.TorusGeometry(0.40, 0.022, 8, 24, Math.PI), paint,
+        new THREE.TorusGeometry(0.37, 0.022, 8, 24, Math.PI), paint,
       );
-      archLip.position.set(side * 0.722, 0.335, z);
+      archLip.position.set(side * 0.722, 0.342, z);
       archLip.rotation.y = Math.PI / 2;
       group.add(arch, tub, archLip);
     }
@@ -945,7 +945,7 @@ export async function loadCarModel(car: Car): Promise<void> {
     map: plateTexture(), roughness: 0.45,
   });
   const plateFrame = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.6 });
-  for (const [z, y] of [[1.895, 0.545], [-1.90, 0.58]] as const) {
+  for (const [z, y] of [[1.895, 0.515], [-1.90, 0.555]] as const) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.165, 0.018), plateFrame);
     frame.position.set(0, y, z * 0.998);
     const plate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);
