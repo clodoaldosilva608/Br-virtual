@@ -2,18 +2,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import "./style.css";
+import { buildBuildings, type Building, type Road } from "./buildings";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
 
-interface Building {
-  id: number; name: string | null; kind: string;
-  height: number; base: number; polygon: Vec2[];
-}
-interface Road {
-  id: number; name: string | null; kind: string;
-  width: number; points: Vec3[];
-}
 interface Area { name: string | null; kind: string; base: number; polygon: Vec2[] }
 interface Place {
   name: string; category?: string;
@@ -78,10 +71,6 @@ sun.shadow.camera.top = 900; sun.shadow.camera.bottom = -900;
 sun.shadow.camera.far = 3000;
 scene.add(sun);
 
-const WALL_COLORS = [
-  0xf6e7c8, 0xf3d9a4, 0xeec39a, 0xf7f0df, 0xe8b48c, 0xdfe9e4,
-  0xcfe0ea, 0xf2c9bb, 0xe7d7b8, 0xd9e6c9, 0xf6d7d7, 0xfff6e5,
-].map((c) => new THREE.Color(c));
 const ROOF_COLORS = [0xa65335, 0x93452e, 0xb4653f, 0x7d4a35, 0xc07a4a]
   .map((c) => new THREE.Color(c));
 
@@ -140,41 +129,6 @@ function buildTerrain(world: World): THREE.Mesh {
     geometry,
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
   );
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-function buildBuildings(world: World): THREE.Mesh {
-  const geometries: THREE.BufferGeometry[] = [];
-  for (const building of world.buildings) {
-    const shape = new THREE.Shape();
-    building.polygon.forEach(([x, z], index) => {
-      if (index === 0) shape.moveTo(x, -z);
-      else shape.lineTo(x, -z);
-    });
-    shape.closePath();
-    try {
-      const geometry = new THREE.ExtrudeGeometry(shape, {
-        depth: building.height + 1,
-        bevelEnabled: false,
-      });
-      geometry.rotateX(-Math.PI / 2);
-      geometry.translate(0, building.base - 1, 0);
-      const wall = building.kind === "church"
-        ? new THREE.Color(0xfff8ea)
-        : WALL_COLORS[Math.floor(seeded(building.id) * WALL_COLORS.length)];
-      const roof = ROOF_COLORS[Math.floor(seeded(building.id + 99) * ROOF_COLORS.length)];
-      geometries.push(paintGeometry(geometry, wall, roof));
-    } catch {
-      // Um polígono inválido no OSM não deve impedir a cidade de abrir.
-    }
-  }
-  const merged = mergeGeometries(geometries, false)!;
-  const mesh = new THREE.Mesh(
-    merged,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }),
-  );
-  mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -357,7 +311,7 @@ async function main(): Promise<void> {
   scene.add(buildTerrain(world));
   scene.add(buildAreas(world, heightAt));
   scene.add(buildRoads(world));
-  scene.add(buildBuildings(world));
+  scene.add(buildBuildings(world.buildings, world.roads));
   scene.add(buildTrees(world, heightAt));
 
   // Avatar provisório: nasce nos Quatro Cantos.
@@ -396,10 +350,15 @@ async function main(): Promise<void> {
     return { place, el };
   });
 
-  const flyTo = (place: Place, distance = 150, height = 95): void => {
+  const flyTo = (place: Place, distance = 150, height = 95, yawDegrees = 135): void => {
     const target = new THREE.Vector3(place.x, place.y + 4, place.z);
     controls.target.copy(target);
-    camera.position.set(place.x - distance * 0.72, place.y + height, place.z + distance * 0.72);
+    const yaw = THREE.MathUtils.degToRad(yawDegrees);
+    camera.position.set(
+      place.x + Math.cos(yaw) * distance,
+      place.y + height,
+      place.z + Math.sin(yaw) * distance,
+    );
     player.position.set(place.x, heightAt(place.x, place.z), place.z);
     streetEl.textContent = place.name;
   };
@@ -493,7 +452,20 @@ async function main(): Promise<void> {
     drawMinimap(world, player);
   };
 
-  flyTo(start, 230, 150);
+  // Deep-link para conferência visual: ?place=Igreja do Carmo&dist=90&height=35
+  const params = new URLSearchParams(window.location.search);
+  const wanted = params.get("place")?.toLowerCase();
+  const initial = wanted
+    ? [...world.landmarks, ...world.pois].find(
+        (p) => p.name.toLowerCase() === wanted,
+      ) ?? start
+    : start;
+  flyTo(
+    initial,
+    Number(params.get("dist")) || 230,
+    Number(params.get("height")) || 150,
+    Number(params.get("yaw")) || 135,
+  );
   loadingEl.classList.add("done");
 
   const clock = new THREE.Clock();
@@ -551,6 +523,10 @@ async function main(): Promise<void> {
 
     updateStreet(performance.now());
     renderer.render(scene, camera);
+    (window as unknown as { __olindaStats?: object }).__olindaStats = {
+      triangles: renderer.info.render.triangles,
+      calls: renderer.info.render.calls,
+    };
   };
   animate();
 }

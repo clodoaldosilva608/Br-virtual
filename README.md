@@ -10,7 +10,7 @@ A primeira cidade é **Olinda (PE)**, começando pelo Sítio Histórico.
 Depois: restante de Olinda → Recife e Região Metropolitana → polos de
 Pernambuco → capitais do Nordeste → capitais do Brasil, conectadas entre si.
 
-## Estado atual (v0.1 — mapa real)
+## Estado atual (v0.2 — mapa real + arquitetura colonial)
 
 O protótipo já nasce do mapa e do relevo reais, não de desenho manual:
 
@@ -20,10 +20,15 @@ O protótipo já nasce do mapa e do relevo reais, não de desenho manual:
 - **Terreno com altitude real** — as ladeiras do Alto da Sé existem no jogo
 - Avatar nos Quatro Cantos, busca por rua/ponto, minimapa real clicável,
   modo andar/voar e rótulos dos pontos de referência
+- **Casarões coloniais**: telhado inclinado de telha, fachadas em cores
+  vivas com moldura branca, portas e janelas em arco com venezianas
+- **Igrejas**: paredes brancas com detalhes amarelos, torres sineiras com
+  sino, portas em arco, óculo e cruz
 
-> As alturas dos prédios ainda são estimadas (o OpenStreetMap raramente traz
-> `height` nesta área) e as fachadas são genéricas. Fidelidade visual de cada
-> casarão é uma fase posterior, com fotos e modelagem dos pontos-chave.
+> As alturas e as cores de cada casarão ainda são estimadas a partir do
+> padrão colonial (o OpenStreetMap raramente traz `height`/cor nesta área).
+> A cor e a fachada exatas de cada imóvel são uma fase posterior, com
+> levantamento fotográfico dos pontos-chave.
 
 ## Como rodar
 

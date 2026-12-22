@@ -6,7 +6,9 @@
 - [x] Sítio Histórico e entorno em 3D, escala 1:1, com ladeiras
 - [x] Avatar, busca, minimapa, pontos de referência
 - [ ] Conferência visual rua a rua contra o mapa real
-- [ ] Telhados inclinados e cores de fachada mais fiéis
+- [x] Telhados inclinados, fachadas coloridas com portas/janelas em arco
+- [x] Igrejas com torres sineiras, sino, óculo e cruz
+- [ ] Cor e fachada exatas por imóvel (levantamento fotográfico)
 - [ ] Marcos modelados: Alto da Sé, Quatro Cantos, Carmo, São Bento
 
 ## Fase 1 — MVP jogável e comercial (Sítio Histórico)
