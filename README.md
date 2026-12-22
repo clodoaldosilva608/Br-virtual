@@ -37,6 +37,7 @@
 - [Controles](#controles)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Roadmap](#roadmap)
+- [Fluxo de desenvolvimento](#fluxo-de-desenvolvimento)
 - [Versões e releases](#versões-e-releases)
 - [Limitações honestas](#limitações-honestas)
 - [Segurança, privacidade e regras do mundo](#segurança-privacidade-e-regras-do-mundo)
@@ -313,6 +314,27 @@ Resumo — detalhe e checkboxes em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - [ ] **Fase 4 — Social**: contas, presença, multijogador, chat, eventos
 - [ ] **Fase 5 — Cidade completa**: Olinda inteira, depois Pernambuco
 - [ ] **Fase 6 — Brasil conectado**: capitais ligadas por viagem virtual
+
+## Fluxo de desenvolvimento
+
+Este projeto **não tem fim** — ele cresce cidade a cidade, fase a fase. Por
+isso o repositório é organizado como um produto profissional, pronto para
+ser apresentado a parceiros e investidores a qualquer momento:
+
+| Branch | Papel |
+|---|---|
+| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. |
+| `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. |
+
+Regras do fluxo:
+
+1. Novidade entra na `develop` (direto ou por branch de funcionalidade).
+2. Conferência na `develop`: build verde e, para mudança visual, capturas
+   antes/depois no desktop e no celular.
+3. Aprovado, sobe para a `main` por **pull request** `develop → main`.
+4. Cada subida relevante para a `main` ganha **versão, tag, release no
+   GitHub e entrada no `CHANGELOG.md`**.
+5. Nada experimental vai direto para a `main`.
 
 ## Versões e releases
 

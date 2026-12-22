@@ -6,8 +6,11 @@ Este é um repositório privado em desenvolvimento ativo. Para contribuir:
    [OpenStreetMap](https://www.openstreetmap.org) — o mundo é regenerado a
    partir dele e todo mundo se beneficia.
 2. **Bug ou ideia**: abra uma issue usando os modelos do repositório.
-3. **Código**: branch a partir de `main`, build verde (`npm run build`) e,
-   para mudança visual, capturas antes/depois no desktop e no celular.
+3. **Código**: nunca direto na `main`. Novidade entra na `develop` (ou em
+   branch de funcionalidade a partir dela), com build verde
+   (`npm run build`) e, para mudança visual, capturas antes/depois no
+   desktop e no celular. Aprovado na `develop`, sobe para a `main` por
+   pull request `develop → main`.
 4. **Nunca** inclua imagem, marca, fachada ou dado de terceiro sem licença
    compatível ou autorização do parceiro. Nada de Google Maps/Earth/Street
    View sem licença.
