@@ -267,7 +267,18 @@ async function main(): Promise<void> {
     `${stats.buildings.toLocaleString("pt-BR")} construções · ` +
     `${stats.roads.toLocaleString("pt-BR")} trechos de via · ` +
     `${stats.namedRoads} ruas nomeadas · ${stats.pois} pontos reais`;
-  attributionEl.textContent = world.meta.attribution.join(" · ");
+  // Atribuição completa no desktop; no mobile, versão curta legível
+  // (texto completo continua no title).
+  const fullAttribution = world.meta.attribution.join(" · ");
+  attributionEl.title = fullAttribution;
+  const attributionQuery = window.matchMedia("(max-width: 760px)");
+  const applyAttribution = (): void => {
+    attributionEl.textContent = attributionQuery.matches
+      ? "© OpenStreetMap contributors (ODbL) · PE3D/APAC — LiDAR (MDT e MDE-MDT) · Terrain Tiles (SRTM/GMTED2010/ETOPO1)"
+      : fullAttribution;
+  };
+  applyAttribution();
+  attributionQuery.addEventListener("change", applyAttribution);
 
   // Rótulos dos pontos de referência.
   let showLabels = true;
@@ -297,6 +308,28 @@ async function main(): Promise<void> {
   const promptEl = document.querySelector<HTMLDivElement>("#prompt")!;
   const speedEl = document.querySelector<HTMLDivElement>("#speed")!;
   const interactButton = document.querySelector<HTMLButtonElement>("#btn-interact")!;
+
+  // HUD mobile: painel de busca/opções recolhível (desktop sempre visível via CSS).
+  const panelToggle = document.querySelector<HTMLButtonElement>("#panel-toggle")!;
+  const helpDetails = document.querySelector<HTMLDetailsElement>("#help-details")!;
+  const smallScreen = window.matchMedia("(max-width: 760px)");
+  const setPanelOpen = (open: boolean): void => {
+    document.body.classList.toggle("panel-open", open);
+    panelToggle.setAttribute("aria-expanded", String(open));
+  };
+  panelToggle.addEventListener("click", () => {
+    const open = !document.body.classList.contains("panel-open");
+    setPanelOpen(open);
+    if (open) document.querySelector<HTMLInputElement>("#search")!.focus();
+  });
+  document.querySelector<HTMLButtonElement>("#panel-close")!
+    .addEventListener("click", () => setPanelOpen(false));
+  const applyHelpDefault = (): void => { helpDetails.open = !smallScreen.matches; };
+  applyHelpDefault();
+  smallScreen.addEventListener("change", () => {
+    applyHelpDefault();
+    if (!smallScreen.matches) setPanelOpen(false);
+  });
 
   const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
     if (inside) exitInterior();
@@ -344,7 +377,10 @@ async function main(): Promise<void> {
   const search = document.querySelector<HTMLInputElement>("#search")!;
   search.addEventListener("change", () => {
     const place = searchable.get(search.value.trim().toLowerCase());
-    if (place) flyTo(place, 110, 70);
+    if (place) {
+      flyTo(place, 110, 70);
+      if (smallScreen.matches) setPanelOpen(false);
+    }
   });
 
   modeButton.addEventListener("click", () => toggleFly());

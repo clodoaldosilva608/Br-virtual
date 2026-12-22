@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Olinda Virtual — Sítio Histórico em escala 1:1</title>
     <meta
       name="description"
@@ -24,11 +24,24 @@
           <strong id="street">Sítio Histórico</strong>
           <span id="coords"></span>
         </div>
+        <button
+          id="panel-toggle"
+          type="button"
+          aria-label="Buscar e opções"
+          aria-expanded="false"
+          aria-controls="panel"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4" />
+            <line x1="15.5" y1="15.5" x2="21" y2="21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+        </button>
       </header>
 
       <nav id="landmarks" aria-label="Pontos de referência"></nav>
 
       <section id="panel">
+        <button id="panel-close" type="button" aria-label="Fechar busca e opções">×</button>
         <label>
           Buscar rua, loja ou ponto
           <input id="search" list="places" placeholder="Ex.: Quatro Cantos" autocomplete="off" />
@@ -39,13 +52,16 @@
           <button id="top" type="button">Vista de cima</button>
           <button id="labels-toggle" type="button">Rótulos: sim</button>
         </div>
-        <p class="help">
-          <b>W A S D</b> ou setas para andar · arraste para olhar · roda do mouse
-          aproxima · <b>Shift</b> corre · <b>Espaço</b> pula · <b>E</b> entra/sai
-          de prédio e do carro · <b>F</b> voa (Q/E desce/sobe).
-          No celular: joystick anda/dirige, arraste para olhar, pinça aproxima
-          e use os botões na tela.
-        </p>
+        <details id="help-details">
+          <summary>Como jogar</summary>
+          <p class="help">
+            <b>W A S D</b> ou setas para andar · arraste para olhar · roda do mouse
+            aproxima · <b>Shift</b> corre · <b>Espaço</b> pula · <b>E</b> entra/sai
+            de prédio e do carro · <b>F</b> voa (Q/E desce/sobe).
+            No celular: joystick anda/dirige, arraste para olhar, pinça aproxima
+            e use os botões na tela.
+          </p>
+        </details>
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
       </section>
 
