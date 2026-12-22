@@ -297,6 +297,7 @@ olinda-virtual/
 │   ├── ARQUITETURA.md          # decisões técnicas
 │   ├── FONTES_DE_DADOS.md      # fontes, licenças e limites
 │   ├── ROADMAP.md              # fases do projeto
+│   ├── PROCESSO.md             # fluxo main/develop e organização
 │   └── images/                 # capturas do mundo
 ├── CHANGELOG.md                # histórico de versões
 ├── LICENSE.md                  # licença do código/arte originais
@@ -379,6 +380,8 @@ GitHub** com as notas do que mudou, e entrada no
 - [`docs/FONTES_DE_DADOS.md`](docs/FONTES_DE_DADOS.md) — fontes, licenças,
   atribuições e o que não usar sem autorização.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, checkboxes e próximos passos.
+- [`docs/PROCESSO.md`](docs/PROCESSO.md) — fluxo main/develop, versões,
+  releases e organização do repositório para parceiros e investidores.
 - [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão.
 
 ---
