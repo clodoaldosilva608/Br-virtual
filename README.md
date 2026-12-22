@@ -14,10 +14,10 @@
 | **Versão atual** | `0.2.0` — mapa real + arquitetura colonial |
 | **Primeira cidade** | Olinda (PE) — Sítio Histórico e entorno |
 | **Escala** | 1:1 (1 unidade do mundo = 1 metro real) |
-| **Construções reais** | 7.222 plantas do OpenStreetMap |
+| **Construções reais** | 7.222 plantas do OpenStreetMap · 6.633 com altura medida por LiDAR (PE3D) |
 | **Vias reais** | 854 trechos · 340 ruas nomeadas |
 | **Pontos reais** | 189 (igrejas, mercados, lojas, órgãos…) |
-| **Relevo** | Elevação real (as ladeiras de Olinda de verdade) |
+| **Relevo** | Terreno real do LiDAR PE3D/MDT (as ladeiras de Olinda de verdade) |
 | **Status** | Protótipo navegável em desenvolvimento ativo |
 
 ---
@@ -200,15 +200,17 @@ refinar a fidelidade local de cada lugar.
 ```
 OpenStreetMap (Overpass) ──┐
                            ├─► tools/build_world.py ─► public/data/*.json ─► Three.js
-Elevação real (Terrain     │     projeção em metros 1:1     mundo compacto     mundo 3D
-Tiles / SRTM) ─────────────┘     relevo, plantas, ruas, POIs
+PE3D LiDAR (MDE+MDT 1 m) ──┤     projeção em metros 1:1     mundo compacto     mundo 3D
+Terrain Tiles/SRTM ────────┘     terreno, alturas, ruas, POIs  (fallback fora do PE3D)
 ```
 
 1. **`tools/fetch_osm.py`** baixa do OpenStreetMap (via Overpass API) os
    prédios, vias, áreas e pontos nomeados do recorte da cidade.
 2. **`tools/build_world.py`** projeta latitude/longitude em metros locais
-   (x = leste, z = sul, y = altitude; **1 unidade = 1 metro**), amostra a
-   elevação real, suaviza o terreno, encaixa ruas/prédios/pontos no relevo e
+   (x = leste, z = sul, y = altitude; **1 unidade = 1 metro**), monta o
+   terreno do MDT do PE3D (SRTM só fora da cobertura), deriva a altura
+   medida de cada prédio (`MDE − MDT` sobre a planta, via
+   `tools/pe3d_heights.py`), encaixa ruas/prédios/pontos no relevo e
    gera o JSON compacto do mundo.
 3. **`src/main.ts`** monta a cena Three.js: terreno, mar, áreas, ruas que
    acompanham o relevo, árvores, rótulos, minimapa, busca, avatar e HUD.
@@ -229,7 +231,8 @@ Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 | Dado | Fonte | Licença |
 |---|---|---|
 | Ruas, plantas dos prédios, áreas e pontos | © OpenStreetMap contributors | ODbL 1.0 (atribuição exibida no produto) |
-| Elevação do terreno | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
+| Terreno e altura dos prédios | PE3D — Pernambuco Tridimensional/APAC (LiDAR MDE+MDT 1 m) | Atribuição exibida; rasters não redistribuídos |
+| Elevação fora da cobertura PE3D | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
 | Código e arte originais deste repositório | Autor do projeto | Todos os direitos reservados ([`LICENSE.md`](LICENSE.md)) |
 
 Regras que o projeto segue desde o início:
@@ -353,18 +356,18 @@ GitHub** com as notas do que mudou, e entrada no
 
 ## Limitações honestas
 
-- **Altura exata de cada imóvel ainda é estimada** pelo padrão colonial
-  na maior parte do recorte. O pipeline de altura medida do LiDAR do
-  PE3D já está integrado (469 prédios da faixa leste com altura real);
-  falta baixar a folha do Sítio Histórico. A cor e a fachada reais,
-  imóvel a imóvel, pedem levantamento fotográfico — fase posterior,
-  começando pelos pontos-chave.
-- Árvores ainda são cones verdes; ruas ainda sem calçada nem paralelepípedo.
+- **Altura medida na maioria dos imóveis**: 6.633 dos 7.222 prédios
+  (91,8%) têm altura do LiDAR do PE3D; os 589 restantes seguem
+  estimados (sem retorno válido do LiDAR na planta). A **cor e a
+  fachada reais**, imóvel a imóvel, ainda são pelo padrão colonial e
+  pedem levantamento fotográfico — próximo passo, começando pelos
+  pontos-chave.
 - Sem colisão com prédios, sem interiores, sem veículos dirigíveis ainda.
 - Sem contas, multijogador, chat, parceiros ou compras reais ainda.
 - O recorte é o Sítio Histórico e entorno — não Olinda inteira.
-- A elevação tem resolução de ~30 m: basta para as ladeiras, não para
-  degraus e calçadas.
+- O terreno vem do MDT de 1 m amostrado numa grade de ~14 m: as
+  ladeiras são reais, mas degraus e meio-fio individuais não aparecem
+  na grade (as calçadas são modeladas pela Fase 1).
 - O nome `olinda-virtual` é provisório, até a marca definitiva do projeto.
 
 ## Segurança, privacidade e regras do mundo

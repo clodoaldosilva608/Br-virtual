@@ -10,7 +10,8 @@ A origem é o centro do recorte. Assim, 1 unidade do Three.js = 1 metro.
 
 Fontes:
   - Ruas, construções e pontos: © OpenStreetMap contributors (ODbL 1.0)
-  - Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM
+  - Terreno: MDT do PE3D/APAC (LiDAR 1 m) onde há cobertura;
+    Terrain Tiles/SRTM só como fallback fora do acervo.
   - Altura real de prédios (onde há cobertura): PE3D/APAC — LiDAR de
     Pernambuco (MDE-MDT), ver tools/pe3d_heights.py e
     docs/FONTES_DE_DADOS.md. Sem cobertura, altura estimada por tipo.
@@ -109,16 +110,31 @@ class Elevation:
         return r * 256 + g + b / 256 - 32768
 
 
-def build_terrain(elevation: Elevation) -> tuple[list[float], callable]:
+def build_terrain(elevation: Elevation, pe3d=None):
+    """Grade do terreno: MDT/PE3D (1 m) onde há cobertura, SRTM fora.
+
+    Devolve (alturas, height_at, stats). O MDT é bare-earth LiDAR;
+    amostramos a mediana numa janela de ~15 m (espaçamento da grade)
+    para muros/degraus de 1 m não virarem pico. Fora do acervo
+    (mar, bordas), cai para o SRTM/Terrain Tiles.
+    """
     south, west, north, east = BBOX
     heights: list[float] = []
+    from_pe3d = 0
     for row in range(GRID):
         lat = north + (south - north) * row / (GRID - 1)
         for col in range(GRID):
             lon = west + (east - west) * col / (GRID - 1)
-            heights.append(max(-2.0, elevation.sample(lat, lon)))
+            value = pe3d.terrain_height(lat, lon) if pe3d else None
+            if value is None:
+                value = elevation.sample(lat, lon)
+            else:
+                from_pe3d += 1
+            heights.append(max(-2.0, value))
+    stats = {"gridPoints": GRID * GRID, "fromPe3d": from_pe3d,
+             "fromSrtm": GRID * GRID - from_pe3d}
 
-    # Suavização leve: o SRTM enxerga telhados e copas de árvore.
+    # Suavização leve: costura MDT/SRTM e amacia degraus da grade.
     smooth = heights[:]
     for row in range(1, GRID - 1):
         for col in range(1, GRID - 1):
@@ -143,7 +159,7 @@ def build_terrain(elevation: Elevation) -> tuple[list[float], callable]:
             + smooth[i + GRID + 1] * dx * dy
         )
 
-    return [round(h, 1) for h in smooth], height_at
+    return [round(h, 1) for h in smooth], height_at, stats
 
 
 # ------------------------------------------------------------------- mundo
@@ -193,20 +209,23 @@ def main() -> None:
     data = json.loads(RAW.read_text(encoding="utf-8"))
     elements = data.get("elements", [])
 
-    elevation = Elevation()
-    terrain, height_at = build_terrain(elevation)
-
-    # Alturas reais do LiDAR PE3D, quando os rasters estão em
-    # data/raw/pe3d/ (gitignored). Ausência não quebra o build:
-    # todas as alturas voltam a ser estimadas e isso é registrado.
+    # LiDAR PE3D (mosaico em data/raw/pe3d/, gitignored): alturas
+    # reais (MDE-MDT) e terreno (MDT). Ausência não quebra o build:
+    # alturas voltam a ser estimadas, terreno volta ao SRTM, e isso
+    # é registrado no meta.
     pe3d = None
     try:
         from pe3d_heights import Pe3dHeights
 
         pe3d = Pe3dHeights()
-        print(f"PE3D: folha {pe3d.sheet} carregada (MDE-MDT, 1 m)")
+        print(f"PE3D: {len(pe3d.sheets)} folhas no acervo (MDE+MDT, 1 m)")
     except Exception as error:  # noqa: BLE001 - build segue sem PE3D
-        print(f"PE3D indisponível ({error}); alturas estimadas")
+        print(f"PE3D indisponível ({error}); alturas estimadas, terreno SRTM")
+
+    elevation = Elevation()
+    terrain, height_at, terrain_stats = build_terrain(elevation, pe3d)
+    print(f"Terreno: {terrain_stats['fromPe3d']}/{terrain_stats['gridPoints']} "
+          f"pontos do MDT/PE3D, {terrain_stats['fromSrtm']} do SRTM")
 
     buildings, roads, areas, pois = [], [], [], []
     seen_pois: set[tuple[str, int, int]] = set()
@@ -323,15 +342,16 @@ def main() -> None:
             "osmBaseTimestamp": data.get("osm3s", {}).get("timestamp_osm_base"),
             "attribution": [
                 "© OpenStreetMap contributors — ODbL 1.0 (openstreetmap.org/copyright)",
-                "Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM/GMTED2010/ETOPO1",
-                "Altura de prédios (onde marcada hSrc=pe3d): PE3D — Pernambuco Tridimensional/APAC, LiDAR (MDE-MDT)",
+                "Terreno e altura de prédios (hSrc=pe3d): PE3D — Pernambuco Tridimensional/APAC, LiDAR (MDT e MDE-MDT)",
+                "Elevação fora da cobertura PE3D: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM/GMTED2010/ETOPO1",
             ],
             "pe3d": {
-                "sheet": pe3d.sheet if pe3d else None,
+                "sheets": pe3d.sheet_codes if pe3d else [],
+                "terrain": terrain_stats,
                 "note": (
-                    "A folha baixada cobre só a faixa leste do recorte; "
-                    "o Sítio Histórico aguarda a folha vizinha a oeste. "
-                    "Terreno segue SRTM até o MDT cobrir o recorte."
+                    "Mosaico MDE+MDT do acervo local (data/raw/pe3d, "
+                    "gitignored). Altura medida onde hSrc=pe3d; "
+                    "terreno do MDT onde há cobertura, SRTM fora."
                 ) if pe3d else "rasters ausentes em data/raw/pe3d",
             },
             "stats": {

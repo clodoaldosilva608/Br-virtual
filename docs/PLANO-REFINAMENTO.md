@@ -102,11 +102,9 @@ endereço, conferir um nome) é legítimo; extrair dele a cidade, não.
 O equivalente livre e até melhor para nós é o **PE3D**: é o "IPP de
 Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
 
-> **Passo que depende do responsável:** o download dos produtos do
-> PE3D exige cadastro gratuito no portal. A conta deve ser criada pelo
-> próprio responsável (não criamos conta em nome dele). Com os arquivos
-> MDT/MDS do recorte de Olinda em mãos, a Fase 2 troca altura estimada
-> por altura medida.
+> **Cadastro feito pelo responsável em 21/12/2026** e acervo de
+> Olinda + entorno baixado (ver Fase 2). Login salvo no cofre seguro
+> para downloads futuros de outras cidades/estados.
 
 ## 5. Fases
 
@@ -136,22 +134,23 @@ Pernambuco" — LiDAR oficial do estado inteiro, gratuito.
 
 ### Fase 2 — Altura e cor reais, rua a rua
 
-> **Status em 22/12/2026 — pipeline pronto, cobertura parcial.** O
-> responsável fez o cadastro no PE3D e baixou MDE+MDT da quadrícula
-> 1091-OLINDA (folha `SC-25-V-A-III-1-NE-A-II`). Ao integrar, ficou
-> claro que essa folha cobre só a **faixa leste** do recorte
-> (Varadouro/orla): **469 de 7.222 prédios** já têm altura medida
-> (mediana 5,3 m; faixa 2,7–13,6 m), marcados `hSrc: "pe3d"`; os
-> demais seguem estimados. O Sítio Histórico (Sé, Quatro Cantos,
-> Carmo) está na folha vizinha **a oeste**, ainda não baixada — é o
-> próximo download (quadrículas cobrindo E 294.666–296.736,
-> N 9.112.593–9.114.795). Com os arquivos em `data/raw/pe3d/`, o
-> pipeline (`tools/pe3d_heights.py`) aplica sozinho. Terreno segue
-> SRTM até o MDT cobrir o recorte.
+> **Status em 22/12/2026 — altura e terreno reais concluídos.** O
+> responsável fez o cadastro no PE3D e o acervo de **Olinda inteira +
+> entorno** foi baixado (29 quadrículas/folhas MDE+MDT, LiDAR 1 m;
+> inventário em `docs/FONTES_DE_DADOS.md`). O pipeline virou mosaico
+> preguiçoso de folhas (`tools/pe3d_heights.py`): **6.633 dos 7.222
+> prédios (91,8%) com altura medida** (`hSrc: "pe3d"`; mediana 5,9 m;
+> Carmo 20,2 m, Misericórdia 18,4 m, Sé 17,3 m, São Bento 15,8 m,
+> São Francisco 13,9 m) e **terreno vindo do MDT** em 85,9% da grade
+> (SRTM só no mar/bordas). Os 589 prédios restantes seguem estimados
+> por falta de retorno válido do LiDAR na planta, não por falta de
+> download. **O que falta da Fase 2 é o levantamento de cor/fachada**
+> rua a rua (itens abaixo), que é trabalho de referência fotográfica,
+> não de dado LiDAR.
 
-- Baixar MDT/MDS do PE3D (cadastro do responsável) e derivar a
-  **altura medida de cada prédio** (`MDS − MDT` sobre a planta OSM);
-  onde o LiDAR falhar, manter a estimativa e marcar como estimada.
+- ~~Baixar MDT/MDS do PE3D e derivar a altura medida de cada prédio~~
+  **feito** (ver status acima); onde o LiDAR falhar, a estimativa é
+  mantida e marcada como estimada (ausência de `hSrc`).
 - Levantamento de fachada por rua — começando por **Quatro Cantos,
   Rua do Amparo e Prudente de Morais** — usando Mapillary, Wikimedia/
   IPHAN e fotos próprias: cor real, número de andares, portas/janelas
