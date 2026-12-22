@@ -831,6 +831,40 @@ async function main(): Promise<void> {
     return a.includes(b) || b.includes(a) ? candidate : null;
   };
 
+  // Distância segura da câmera de terceira pessoa: maior distância
+  // (até `wanted`) em que o segmento foco→câmera não atravessa
+  // prédio/telhado nem terreno. Amostragem fina (0,35 m) com margem
+  // lateral de 0,45 m, para o frustum não raspar a parede — a
+  // amostragem grossa anterior (1,5 m a partir de d=2) deixava a
+  // câmera nascer dentro do telhado no spawn/teleporte.
+  const safeCameraDist = (
+    focus: THREE.Vector3, dir: THREE.Vector3, wanted: number,
+  ): number => {
+    const step = 0.35;
+    const sideX = -dir.z, sideZ = dir.x;
+    const sideLen = Math.hypot(sideX, sideZ) || 1;
+    for (let d = step; d <= wanted; d += step) {
+      const px = focus.x + dir.x * d;
+      const py = focus.y + dir.y * d;
+      const pz = focus.z + dir.z * d;
+      if (py < surfaceY(px, pz) + 0.45) {
+        return Math.max(1.1, d - step - 0.3);
+      }
+      for (const lateral of [0, -0.45, 0.45]) {
+        const hit = collision.buildingAt(
+          px + (sideX / sideLen) * lateral,
+          pz + (sideZ / sideLen) * lateral,
+        );
+        // Margem de 0,6 m acima do topo: telhado inclinado passa
+        // da altura nominal do footprint.
+        if (hit && py < hit.base + hit.height + 0.6) {
+          return Math.max(1.1, d - step - 0.3);
+        }
+      }
+    }
+    return wanted;
+  };
+
   const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
     if (inside) exitInterior();
     if (mode === "carro") exitCar();
@@ -859,12 +893,18 @@ async function main(): Promise<void> {
     grounded = true;
     if (yawDegrees !== undefined) camYaw = THREE.MathUtils.degToRad(yawDegrees);
     player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
-    // Teleporte: câmera já nasce atrás do avatar (sem voo de convergência).
-    camera.position.set(
-      player.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-      player.position.y + 1.75 + Math.sin(camPitch) * camDist,
-      player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
+    // Teleporte: câmera já nasce atrás do avatar (sem voo de
+    // convergência) e fora de prédio/telhado: encurta a distância
+    // até o segmento foco→câmera ficar livre.
+    const focus = player.position.clone();
+    focus.y += 1.75;
+    const dir = new THREE.Vector3(
+      Math.sin(camYaw) * Math.cos(camPitch),
+      Math.sin(camPitch),
+      Math.cos(camYaw) * Math.cos(camPitch),
     );
+    camera.position.copy(focus)
+      .addScaledVector(dir, safeCameraDist(focus, dir, camDist));
     const cameraFloor = surfaceY(camera.position.x, camera.position.z) + 0.7;
     if (camera.position.y < cameraFloor) camera.position.y = cameraFloor;
     camera.lookAt(player.position.x, player.position.y + 1.75, player.position.z);
@@ -1618,13 +1658,16 @@ async function main(): Promise<void> {
 
     if (mode === "carro" && carCam === "interior") {
       car.group.updateMatrixWorld();
-      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.27, -0.20));
+      // Olho um pouco mais alto e olhar levemente mais para baixo:
+      // o quadro de instrumentos (subido em buildCockpit) aparece
+      // pela abertura superior do volante, sem esconder a rua.
+      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.31, -0.20));
       // Sinal do lookYaw: arrastar para a direita olha para a
       // direita (-x local; motorista fica em +x). Com -sin o olhar
       // ia para o lado contrário do arrasto.
       const target = car.group.localToWorld(new THREE.Vector3(
         0.38 + Math.sin(lookYaw) * 9,
-        1.28 + Math.tan(lookPitch) * 9 - 0.38,
+        1.32 + Math.tan(lookPitch) * 9 - 0.55,
         -0.20 + Math.cos(lookYaw) * 9,
       ));
       camera.position.copy(eye);
@@ -1641,13 +1684,9 @@ async function main(): Promise<void> {
         Math.cos(camYaw) * Math.cos(camPitch),
       );
       if (!inside) {
-        // Encurta a câmera se houver prédio entre ela e o avatar.
-        for (let d = 2; d <= dist; d += 1.5) {
-          const px = focus.x + dir.x * d, pz = focus.z + dir.z * d;
-          const py = focus.y + dir.y * d;
-          const hit = collision.buildingAt(px, pz);
-          if (hit && py < hit.base + hit.height) { dist = Math.max(2.2, d - 1.2); break; }
-        }
+        // Encurta a câmera se houver prédio/telhado/terreno entre
+        // ela e o avatar (mesma checagem fina do teleporte).
+        dist = safeCameraDist(focus, dir, dist);
       } else {
         dist = Math.min(dist, 6);
         // Câmera sempre dentro do footprint: encurta até caber.
@@ -1677,7 +1716,18 @@ async function main(): Promise<void> {
       } else {
         const minY = surfaceY(desired.x, desired.z) + 0.7;
         if (desired.y < minY) desired.y = minY;
-        camera.position.lerp(desired, Math.min(1, dt * 9));
+        // Se a câmera já está dentro de prédio/telhado (spawn,
+        // teleporte, giro brusco), salta direto para o ponto
+        // seguro em vez de atravessar a parede no lerp.
+        const currentHit = collision.buildingAt(
+          camera.position.x, camera.position.z,
+        );
+        if (currentHit &&
+            camera.position.y < currentHit.base + currentHit.height + 0.6) {
+          camera.position.copy(desired);
+        } else {
+          camera.position.lerp(desired, Math.min(1, dt * 9));
+        }
       }
       camera.lookAt(focus);
       controls.target.copy(focus);

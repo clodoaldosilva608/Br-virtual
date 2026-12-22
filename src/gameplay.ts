@@ -1498,21 +1498,23 @@ export function buildCockpit(): {
   }
 
   // Quadro de instrumentos com mostradores e agulhas em canvas.
-  const cluster = add(box(0.42, 0.185, 0.05, fabricDark), 0.38, 1.075, 0.50);
+  // Subido e trazido para perto do motorista: antes ficava atrás
+  // do aro/cubo do volante e só os números de baixo apareciam.
+  const cluster = add(box(0.44, 0.20, 0.05, fabricDark), 0.38, 1.13, 0.46);
   cluster.rotation.x = -0.28;
   const clusterTex = clusterTexture();
   const clusterFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.395, 0.16),
+    new THREE.PlaneGeometry(0.42, 0.175),
     new THREE.MeshStandardMaterial({
       map: clusterTex, emissive: 0xffffff, emissiveMap: clusterTex,
       emissiveIntensity: 0.5, roughness: 0.35,
     }),
   );
-  clusterFace.position.set(0.38, 1.083, 0.472);
+  clusterFace.position.set(0.38, 1.138, 0.432);
   clusterFace.rotation.y = Math.PI;
   clusterFace.rotation.x = 0.28;
   group.add(clusterFace);
-  const clusterHood = add(box(0.44, 0.03, 0.15, dashTop), 0.38, 1.17, 0.47);
+  const clusterHood = add(box(0.46, 0.03, 0.15, dashTop), 0.38, 1.225, 0.43);
   clusterHood.rotation.x = -0.28;
 
   // Volante: aro com costura, raios, botões, cubo e coluna;
@@ -1628,9 +1630,11 @@ export function buildCockpit(): {
   // Colunas A, travessa do teto, retrovisor interno e quebra-sóis
   // com espelho de cortesia.
   for (const side of [-1, 1]) {
+    // Coluna A fina e encostada no canto do para-brisa: a anterior
+    // (raio 0,024, mais para dentro) tapava a visão lateral.
     group.add(limb(
-      new THREE.Vector3(side * 0.62, 1.02, 0.62),
-      new THREE.Vector3(side * 0.52, 1.44, 0.24), 0.024, dashTop,
+      new THREE.Vector3(side * 0.65, 1.00, 0.64),
+      new THREE.Vector3(side * 0.55, 1.44, 0.27), 0.015, dashTop,
     ));
     const visor = add(box(0.36, 0.015, 0.11, fabric), side * 0.29, 1.465, 0.16);
     visor.rotation.x = 0.35;
