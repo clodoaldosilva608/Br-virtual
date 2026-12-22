@@ -362,6 +362,79 @@ class BuildingGrid {
   }
 }
 
+/** Largura de calçada desejada por classe de via (0 = sem calçada). */
+function walkDesiredFor(kind: string): number {
+  if (PEDESTRIAN.has(kind) || kind === "service") return 0;
+  return MAJOR.has(kind) ? 2.3 : 1.5;
+}
+
+/**
+ * Grade espacial dos segmentos de via: distância de um ponto ao eixo
+ * mais próximo. Serve para não plantar árvore nem poste sobre pista
+ * ou calçada de outra via.
+ */
+class RoadGrid {
+  private cells = new Map<string, number[]>();
+  private segments: {
+    ax: number; az: number; bx: number; bz: number;
+    half: number; walk: number; roadId: number;
+  }[] = [];
+  private static CELL = 24;
+
+  constructor(roads: Road[]) {
+    for (const road of roads) {
+      const half = road.width / 2;
+      const walk = walkDesiredFor(road.kind);
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        const index = this.segments.length;
+        this.segments.push({
+          ax: a[0], az: a[2], bx: b[0], bz: b[2],
+          half, walk, roadId: road.id,
+        });
+        const pad = half + walk + 1;
+        const c = RoadGrid.CELL;
+        const minX = Math.min(a[0], b[0]) - pad;
+        const maxX = Math.max(a[0], b[0]) + pad;
+        const minZ = Math.min(a[2], b[2]) - pad;
+        const maxZ = Math.max(a[2], b[2]) + pad;
+        for (let cx = Math.floor(minX / c); cx <= Math.floor(maxX / c); cx++) {
+          for (let cz = Math.floor(minZ / c); cz <= Math.floor(maxZ / c); cz++) {
+            const key = `${cx},${cz}`;
+            const list = this.cells.get(key) ?? [];
+            list.push(index);
+            this.cells.set(key, list);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * true se o ponto está sobre a pista/calçada de alguma via
+   * (distância ao eixo ≤ meia-pista + calçada + margem), ignorando
+   * opcionalmente os segmentos da própria via do poste.
+   */
+  onRoad(x: number, z: number, margin: number, ignoreRoadId?: number): boolean {
+    const c = RoadGrid.CELL;
+    const list = this.cells.get(`${Math.floor(x / c)},${Math.floor(z / c)}`) ?? [];
+    for (const index of list) {
+      const s = this.segments[index];
+      if (ignoreRoadId !== undefined && s.roadId === ignoreRoadId) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / len2));
+      const px = s.ax + dx * t;
+      const pz = s.az + dz * t;
+      const reach = s.half + s.walk + margin;
+      if ((x - px) ** 2 + (z - pz) ** 2 <= reach * reach) return true;
+    }
+    return false;
+  }
+}
+
 interface RoadVertex {
   x: number; z: number;
   nx: number; nz: number; // normal (lado +1)
@@ -369,6 +442,7 @@ interface RoadVertex {
   halfPlus: number; halfMinus: number; // meia-pista por lado
   walkPlus: number; walkMinus: number; // calçada por lado (0 = sem)
   clearPlus: number; clearMinus: number;
+  insidePlant: boolean; // eixo dentro de uma planta (OSM cruzando casa)
 }
 
 export function buildStreets(
@@ -386,9 +460,7 @@ export function buildStreets(
   for (const road of roads) {
     const pedestrian = PEDESTRIAN.has(road.kind);
     const half = road.width / 2;
-    const walkDesired = pedestrian || road.kind === "service"
-      ? 0
-      : MAJOR.has(road.kind) ? 2.3 : 1.5;
+    const walkDesired = walkDesiredFor(road.kind);
     // Prioridade de altura entre vias que se cruzam: diferença de
     // centímetros, invisível, mas acaba o z-fighting no cruzamento.
     const roadY = ROAD_Y +
@@ -436,7 +508,12 @@ export function buildStreets(
       const clearPlus = grid.clearance(v.x, v.z, nx, nz, maxClear);
       const clearMinus = grid.clearance(v.x, v.z, -nx, -nz, maxClear);
       const fit = (clear: number): [number, number] => {
-        const halfSide = Math.min(half, Math.max(0.9, clear - 0.08));
+        // Fachada a menos de 0,35 m do eixo: esse lado da fita some
+        // (antes o piso de 0,9 m punha pista dentro da planta).
+        // Fora isso, a meia-pista é o vão livre menos a folga, com
+        // piso de 0,25 m para a fita não colapsar num fio.
+        if (clear < 0.35) return [0, 0];
+        const halfSide = Math.min(half, Math.max(0.25, clear - 0.08));
         let walkSide = Math.min(walkDesired, clear - halfSide - 0.08);
         if (walkSide < 0.45) walkSide = 0; // calçada inviável: some
         return [halfSide, walkSide];
@@ -446,6 +523,7 @@ export function buildStreets(
       return {
         x: v.x, z: v.z, nx, nz, travelled: v.travelled,
         halfPlus, halfMinus, walkPlus, walkMinus, clearPlus, clearMinus,
+        insidePlant: grid.contains(v.x, v.z),
       };
     });
 
@@ -454,11 +532,14 @@ export function buildStreets(
       for (let i = 1; i < vertices.length - 1; i++) {
         const a = vertices[i - 1], b = vertices[i], c = vertices[i + 1];
         const smooth = (get: (v: RoadVertex) => number, cap: number) =>
-          Math.min(cap, get(a) * 0.25 + get(b) * 0.5 + get(c) * 0.25);
-        b.halfPlus = smooth((v) => v.halfPlus, Math.max(0.9, b.clearPlus - 0.05));
-        b.halfMinus = smooth((v) => v.halfMinus, Math.max(0.9, b.clearMinus - 0.05));
-        b.walkPlus = smooth((v) => v.walkPlus, b.clearPlus - b.halfPlus - 0.05);
-        b.walkMinus = smooth((v) => v.walkMinus, b.clearMinus - b.halfMinus - 0.05);
+          Math.min(Math.max(0, cap), get(a) * 0.25 + get(b) * 0.5 + get(c) * 0.25);
+        // Teto da suavização é o próprio vão livre (clear - 0,08):
+        // o piso antigo de 0,9 m re-invadia a fachada que o fit
+        // acabara de respeitar.
+        b.halfPlus = smooth((v) => v.halfPlus, b.clearPlus - 0.08);
+        b.halfMinus = smooth((v) => v.halfMinus, b.clearMinus - 0.08);
+        b.walkPlus = smooth((v) => v.walkPlus, b.clearPlus - b.halfPlus - 0.08);
+        b.walkMinus = smooth((v) => v.walkMinus, b.clearMinus - b.halfMinus - 0.08);
         if (b.walkPlus < 0.45) b.walkPlus = 0;
         if (b.walkMinus < 0.45) b.walkMinus = 0;
       }
@@ -477,6 +558,9 @@ export function buildStreets(
       const b = vertices[i + 1];
       const length = b.travelled - a.travelled;
       if (length < 0.05) continue;
+      // Eixo dentro de uma planta (via do OSM cruzando uma casa):
+      // sem fita de pista/calçada atravessando o prédio.
+      if (a.insidePlant || b.insidePlant) continue;
       const historic = inHistoric((a.x + b.x) / 2, (a.z + b.z) / 2);
       const tile = 3.4;
       const target = pedestrian ? path : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
@@ -529,6 +613,9 @@ export function buildStreets(
         const a = vertices[i];
         const b = vertices[i + 1];
         if (inHistoric(a.x, a.z)) continue;
+        // Sem faixa de eixo dentro de planta ou com vão < 0,35 m.
+        if (a.insidePlant || b.insidePlant) continue;
+        if (Math.min(a.clearPlus, a.clearMinus, b.clearPlus, b.clearMinus) < 0.35) continue;
         const phase = a.travelled % (dash + gap);
         if (phase > dash) continue;
         const ux = b.x - a.x;
@@ -608,8 +695,11 @@ function buildCrosswalks(
     ];
     for (const [x, z, sign] of ends) {
       const neighbour = sign > 0 ? road.points[1] : road.points[road.points.length - 2];
-      const dx = (neighbour[0] - x) * sign;
-      const dz = (neighbour[2] - z) * sign;
+      // Direção do nó para dentro do braço: vizinho menos ponta, nos
+      // dois extremos. Multiplicar pelo sinal invertia o braço do
+      // fim da via e jogava a zebra para fora do cruzamento.
+      const dx = neighbour[0] - x;
+      const dz = neighbour[2] - z;
       const len = Math.hypot(dx, dz) || 1;
       const k = key(x, z);
       if (!nodes.has(k)) nodes.set(k, { x, z, arms: [] });
@@ -663,44 +753,86 @@ function pointInPolygon(x: number, z: number, polygon: Vec2[]): boolean {
 
 interface TreeSpot { x: number; y: number; z: number; palm: boolean }
 
-function treeSpots(areas: AreaLike[], heightAt: HeightAt): TreeSpot[] {
-  const spots: TreeSpot[] = [];
+function treeSpots(
+  areas: AreaLike[], heightAt: HeightAt,
+  reject: (x: number, z: number) => boolean,
+): TreeSpot[] {
   let seed = 42;
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+  // Candidatos por área primeiro; o teto global é distribuído em
+  // round-robin para as primeiras áreas da lista não consumirem
+  // todas as árvores e deixarem o resto da cidade pelado.
+  const perArea: TreeSpot[][] = [];
   for (const area of areas) {
-    const green = ["park", "garden", "wood", "forest", "grass"].includes(area.kind);
+    const green = [
+      "park", "garden", "wood", "forest", "grass",
+      "nature_reserve", "tree_row",
+    ].includes(area.kind);
     const beach = area.kind === "beach";
     if (!green && !beach) continue;
     const xs = area.polygon.map((p) => p[0]);
     const zs = area.polygon.map((p) => p[1]);
     const minX = Math.min(...xs), maxX = Math.max(...xs);
     const minZ = Math.min(...zs), maxZ = Math.max(...zs);
-    const wanted = Math.min(90, Math.max(4, Math.floor((maxX - minX) * (maxZ - minZ) / 900)));
-    let found = 0;
-    for (let tries = 0; tries < wanted * 10 && spots.length < 1300; tries++) {
+    // Densidade pela área real do polígono (a caixa envolvente
+    // superestimava áreas diagonais/estreitas), ~1 árvore/850 m².
+    let twiceArea = 0;
+    let perimeter = 0;
+    for (let i = 0; i < area.polygon.length; i++) {
+      const p = area.polygon[i];
+      const q = area.polygon[(i + 1) % area.polygon.length];
+      twiceArea += p[0] * q[1] - q[0] * p[1];
+      perimeter += Math.hypot(q[0] - p[0], q[1] - p[1]);
+    }
+    const polygonArea = Math.abs(twiceArea) / 2;
+    let wanted = Math.min(90, Math.max(3, Math.round(polygonArea / 850)));
+    if (area.kind === "tree_row") {
+      // Fileira de árvores: manda o comprimento, não a área.
+      wanted = Math.max(wanted, Math.min(24, Math.round(perimeter / 18)));
+    }
+    const found: TreeSpot[] = [];
+    for (let tries = 0; tries < wanted * 16 && found.length < wanted; tries++) {
       const x = minX + random() * (maxX - minX);
       const z = minZ + random() * (maxZ - minZ);
       if (!pointInPolygon(x, z, area.polygon)) continue;
-      const y = heightAt(x, z);
+      // Nada de tronco sobre pista/calçada nem dentro de planta.
+      if (reject(x, z)) continue;
+      const groundY = heightAt(x, z);
       // Palmeira na orla: praia ou terreno baixo perto do mar (leste).
-      const palm = beach || (y < 3 && x > 180);
-      spots.push({ x, y, z, palm });
-      if (++found >= wanted) break;
+      const palm = beach || (groundY < 3 && x > 180);
+      // Base a +0,18 m do terreno: fica plantada na área (+0,28 m)
+      // sem flutuar nem afundar o tronco inteiro.
+      found.push({ x, y: groundY + 0.18, z, palm });
     }
+    if (found.length) perArea.push(found);
+  }
+  const spots: TreeSpot[] = [];
+  const cap = 1300;
+  for (let round = 0; spots.length < cap; round++) {
+    let added = false;
+    for (const list of perArea) {
+      if (round >= list.length) continue;
+      spots.push(list[round]);
+      added = true;
+      if (spots.length >= cap) break;
+    }
+    if (!added) break;
   }
   return spots;
 }
 
 export function buildVegetation(
   areas: AreaLike[], heightAt: HeightAt, buildings: Building[] = [],
+  roads: Road[] = [],
 ): THREE.Group {
   const group = new THREE.Group();
   const grid = new BuildingGrid(buildings);
-  const spots = treeSpots(areas, heightAt)
-    .filter((spot) => !grid.contains(spot.x, spot.z));
+  const roadGrid = new RoadGrid(roads);
+  const spots = treeSpots(areas, heightAt, (x, z) =>
+    grid.contains(x, z) || roadGrid.onRoad(x, z, 0.35));
   const broadleaf = spots.filter((s) => !s.palm);
   const palms = spots.filter((s) => s.palm);
 
@@ -755,7 +887,7 @@ export function buildVegetation(
       const s = 0.8 + seeded(i, 11) * 0.85;
       euler.set(0, seeded(i, 12) * Math.PI * 2, 0);
       quaternion.setFromEuler(euler);
-      position.set(spot.x, spot.y - 0.1, spot.z);
+      position.set(spot.x, spot.y, spot.z); // spot.y já é terreno+0,18
       scale.set(s, s * (0.9 + seeded(i, 13) * 0.35), s);
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
@@ -805,7 +937,7 @@ export function buildVegetation(
         (seeded(i, 24) - 0.5) * 0.16,
       );
       quaternion.setFromEuler(euler);
-      position.set(spot.x, spot.y - 0.1, spot.z);
+      position.set(spot.x, spot.y, spot.z); // spot.y já é terreno+0,18
       scale.set(s, s, s);
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
@@ -830,6 +962,8 @@ interface LampSpot {
   historic: boolean;
   roadId: number;
   side: number;
+  seq: number; // ordem ao longo da via (fio só entre consecutivos)
+  baseLift: number; // base sobre o terreno (calçada ou beira da pista)
 }
 
 export function buildStreetLights(
@@ -838,12 +972,16 @@ export function buildStreetLights(
   const group = new THREE.Group();
   const spots: LampSpot[] = [];
   const grid = new BuildingGrid(buildings);
+  const roadGrid = new RoadGrid(roads);
 
   for (const road of roads) {
     if (PEDESTRIAN.has(road.kind) || road.kind === "service") continue;
     const spacing = 50;
+    const half = road.width / 2;
+    const walkDesired = walkDesiredFor(road.kind);
     let travelled = seeded(road.id, 31) * spacing;
     let side = seeded(road.id, 32) > 0.5 ? 1 : -1;
+    let seq = 0;
     for (let i = 0; i < road.points.length - 1; i++) {
       const a = road.points[i];
       const b = road.points[i + 1];
@@ -858,10 +996,30 @@ export function buildStreetLights(
       let d = spacing - (travelled % spacing);
       for (; d <= length && spots.length < 2000; d += spacing) {
         side = -side;
-        const offset = road.width / 2 + 1.0;
-        const x = a[0] + ux * d + nx * side * offset;
-        const z = a[2] + uz * d + nz * side * offset;
+        const axisX = a[0] + ux * d;
+        const axisZ = a[2] + uz * d;
+        // Offset pela calçada ajustada à fachada real (mesmo fit de
+        // buildStreets, recalculado aqui com o BuildingGrid): poste
+        // perto da borda externa da calçada, não a meia-pista+1 m
+        // fixo que caía dentro de casarão em rua estreita.
+        const clear = grid.clearance(
+          axisX, axisZ, nx * side, nz * side, half + walkDesired + 0.4,
+        );
+        const halfSide = clear < 0.35
+          ? 0
+          : Math.min(half, Math.max(0.25, clear - 0.08));
+        let walkSide = Math.min(walkDesired, clear - halfSide - 0.08);
+        if (walkSide < 0.45) walkSide = 0;
+        const offset = walkSide > 0
+          ? halfSide + walkSide - 0.35
+          : Math.min(half + 0.55, clear - 0.35);
+        // Sem vão para o poste fora da pista: não planta.
+        if (offset < halfSide + 0.2) continue;
+        const x = axisX + nx * side * offset;
+        const z = axisZ + nz * side * offset;
         if (grid.contains(x, z)) continue; // poste não nasce dentro de casa
+        // Nem sobre a pista/calçada de outra via (esquina/cruzamento).
+        if (roadGrid.onRoad(x, z, 0.25, road.id)) continue;
         spots.push({
           x, y: heightAt(x, z), z,
           // Braço local +Z girado para apontar da calçada para a rua.
@@ -869,6 +1027,8 @@ export function buildStreetLights(
           historic: inHistoric(x, z),
           roadId: road.id,
           side,
+          seq: seq++,
+          baseLift: walkSide > 0 ? ROAD_Y + WALK_LIFT - 0.05 : ROAD_Y - 0.06,
         });
       }
       travelled += length;
@@ -912,7 +1072,7 @@ export function buildStreetLights(
     const s = spot.historic ? 0.78 : 1;
     euler.set(0, spot.facing, 0);
     quaternion.setFromEuler(euler);
-    position.set(spot.x, spot.y + ROAD_Y + WALK_LIFT - 0.05, spot.z);
+    position.set(spot.x, spot.y + spot.baseLift, spot.z);
     scale.set(s, s, s);
     matrix.compose(position, quaternion, scale);
     poles.setMatrixAt(i, matrix);
@@ -921,22 +1081,26 @@ export function buildStreetLights(
   poles.castShadow = true;
   group.add(poles, heads);
 
-  // Fios entre postes do mesmo lado da mesma rua, com barriga no meio.
+  // Fios só entre postes consecutivos da mesma via, com teto de
+  // 60 m e barriga no meio. Antes ligava o mesmo lado a ~100 m
+  // (postes alternados a cada 50 m) e até 130 m quando um poste
+  // era rejeitado — vão irreal para fio de rua.
   const wirePositions: number[] = [];
-  const byRoadSide = new Map<string, LampSpot[]>();
+  const byRoad = new Map<number, LampSpot[]>();
   for (const spot of spots) {
-    const k = `${spot.roadId}:${spot.side}`;
-    if (!byRoadSide.has(k)) byRoadSide.set(k, []);
-    byRoadSide.get(k)!.push(spot);
+    if (!byRoad.has(spot.roadId)) byRoad.set(spot.roadId, []);
+    byRoad.get(spot.roadId)!.push(spot);
   }
-  for (const list of byRoadSide.values()) {
+  for (const list of byRoad.values()) {
+    list.sort((p, q) => p.seq - q.seq);
     for (let i = 0; i < list.length - 1; i++) {
       const a = list[i];
       const b = list[i + 1];
+      if (b.seq !== a.seq + 1) continue;
       const dist = Math.hypot(b.x - a.x, b.z - a.z);
-      if (dist > 130) continue;
-      const topA = a.y + (a.historic ? 4.9 : 6.25);
-      const topB = b.y + (b.historic ? 4.9 : 6.25);
+      if (dist > 60) continue;
+      const topA = a.y + a.baseLift + (a.historic ? 4.9 : 6.25);
+      const topB = b.y + b.baseLift + (b.historic ? 4.9 : 6.25);
       const sag = Math.min(1.6, dist * 0.035);
       let prev: [number, number, number] = [a.x, topA, a.z];
       for (let step = 1; step <= 4; step++) {

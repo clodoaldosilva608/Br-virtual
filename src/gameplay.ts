@@ -27,6 +27,14 @@ export interface PlaceLike {
   brand?: string;
   operator?: string;
   unnamed?: boolean;
+  /** Marca opcional de landmark: tem prioridade na associação a prédio. */
+  landmark?: boolean;
+  /** Y absoluto do telhado (opcional): o pino fica acima dele. */
+  roofY?: number;
+  /** Posição opcional do pino (ex.: sobre a porta), se o chamador souber. */
+  pinX?: number;
+  pinY?: number;
+  pinZ?: number;
 }
 
 export type InteriorKind = "loja" | "restaurante" | "igreja" | "mercado" | "publico" | "generico";
@@ -37,9 +45,28 @@ export interface Enterable {
   polygon: Vec2[];
   base: number;
   height: number;
+  /** Ponto de interação, 0,7 m para fora da fachada. */
   door: THREE.Vector3;
+  /** Ponto exato da porta sobre a aresta da fachada (XZ). */
+  facade?: Vec2;
   outward: Vec2;
   kind: InteriorKind;
+}
+
+/** Retângulo orientado de um móvel (eixos u = entra, v = lateral). */
+export interface InteriorObstacleRect {
+  centerX: number;
+  centerZ: number;
+  /** Meia-extensão ao longo de u (profundidade/2). */
+  halfU: number;
+  /** Meia-extensão ao longo de v (largura/2). */
+  halfV: number;
+  ux: number;
+  uz: number;
+  vx: number;
+  vz: number;
+  minY: number;
+  maxY: number;
 }
 
 // Todos os pontos comerciais/públicos têm porta e interior; ficam de
@@ -86,18 +113,82 @@ export function pointInPolygon(x: number, z: number, polygon: Vec2[]): boolean {
 
 function closestOnSegment(
   px: number, pz: number, ax: number, az: number, bx: number, bz: number,
-): { x: number; z: number; d2: number } {
+): { x: number; z: number; d2: number; t: number } {
   const dx = bx - ax, dz = bz - az;
   const len2 = dx * dx + dz * dz || 1;
   const t = THREE.MathUtils.clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0, 1);
   const x = ax + dx * t, z = az + dz * t;
-  return { x, z, d2: (px - x) ** 2 + (pz - z) ** 2 };
+  return { x, z, d2: (px - x) ** 2 + (pz - z) ** 2, t };
 }
 
 function centroid(polygon: Vec2[]): Vec2 {
   let x = 0, z = 0;
   for (const p of polygon) { x += p[0]; z += p[1]; }
   return [x / polygon.length, z / polygon.length];
+}
+
+/** Área com sinal (×2) no plano XZ; o sinal dá o sentido do polígono. */
+function signedArea2(polygon: Vec2[]): number {
+  let area = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return area;
+}
+
+/**
+ * Normal externa unitária da aresta i (a→b), pelo sentido do polígono —
+ * nunca pela direção ao centroide (que entorta em planta irregular).
+ */
+function edgeOutward(polygon: Vec2[], i: number): Vec2 {
+  const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const len = Math.hypot(dx, dz) || 1;
+  // CCW no plano (x,z): externa = (dz,-dx); CW: o oposto.
+  const s = signedArea2(polygon) >= 0 ? 1 : -1;
+  return [(s * dz) / len, (-s * dx) / len];
+}
+
+/** Distância do ponto à borda do polígono (0 sobre a aresta). */
+function distToPolygon(x: number, z: number, polygon: Vec2[]): number {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    const c = closestOnSegment(x, z, a[0], a[1], b[0], b[1]);
+    if (c.d2 < best) best = c.d2;
+  }
+  return Math.sqrt(best);
+}
+
+/** Par de pontos mais próximos entre dois segmentos 2D (XZ). */
+function segmentSegmentClosest(
+  ax: number, az: number, bx: number, bz: number,
+  cx: number, cz: number, dx: number, dz: number,
+): { px: number; pz: number; qx: number; qz: number; d2: number } {
+  // Candidatos: projeções dos extremos de cada segmento no outro
+  // (o par ótimo de segmentos que não se cruzam é um deles).
+  const candidates: { px: number; pz: number; qx: number; qz: number; d2: number }[] = [];
+  for (const [px, pz] of [[ax, az], [bx, bz]] as const) {
+    const q = closestOnSegment(px, pz, cx, cz, dx, dz);
+    candidates.push({ px, pz, qx: q.x, qz: q.z, d2: q.d2 });
+  }
+  for (const [qx, qz] of [[cx, cz], [dx, dz]] as const) {
+    const p = closestOnSegment(qx, qz, ax, az, bx, bz);
+    candidates.push({ px: p.x, pz: p.z, qx, qz, d2: p.d2 });
+  }
+  // Cruzamento: distância zero no ponto de interseção.
+  const rX = bx - ax, rZ = bz - az, sX = dx - cx, sZ = dz - cz;
+  const denom = rX * sZ - rZ * sX;
+  if (Math.abs(denom) > 1e-9) {
+    const t = ((cx - ax) * sZ - (cz - az) * sX) / denom;
+    const u = ((cx - ax) * rZ - (cz - az) * rX) / denom;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+      const px = ax + rX * t, pz = az + rZ * t;
+      candidates.push({ px, pz, qx: px, qz: pz, d2: 0 });
+    }
+  }
+  return candidates.reduce((best, c) => (c.d2 < best.d2 ? c : best));
 }
 
 /** Colisão 2D círculo × footprints reais, com grade espacial. */
@@ -204,96 +295,226 @@ export class CollisionWorld {
     return hit;
   }
 
+  // Ponto interior mais folgado de cada planta (cache por referência):
+  // limita a margem em planta estreita e serve de pouso seguro.
+  private interiorCache = new WeakMap<Vec2[], { x: number; z: number; r: number }>();
+
+  private interiorPoint(polygon: Vec2[]): { x: number; z: number; r: number } {
+    const cached = this.interiorCache.get(polygon);
+    if (cached) return cached;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of polygon) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    const [cx, cz] = centroid(polygon);
+    let best = { x: cx, z: cz, r: pointInPolygon(cx, cz, polygon) ? distToPolygon(cx, cz, polygon) : -1 };
+    const step = Math.max(0.2, Math.max(maxX - minX, maxZ - minZ) / 48);
+    for (let x = minX + step / 2; x < maxX; x += step) {
+      for (let z = minZ + step / 2; z < maxZ; z += step) {
+        if (!pointInPolygon(x, z, polygon)) continue;
+        const r = distToPolygon(x, z, polygon);
+        if (r > best.r) best = { x, z, r };
+      }
+    }
+    if (best.r < 0) best = { x: cx, z: cz, r: 0 };
+    this.interiorCache.set(polygon, best);
+    return best;
+  }
+
   /** Mantém o avatar dentro do interior (polígono com margem). */
   resolveInside(pos: THREE.Vector3, polygon: Vec2[], margin: number): void {
+    const room = this.interiorPoint(polygon);
+    // Planta estreita (< 2×margem): margem efetiva cabe na planta real,
+    // sem empurrar o avatar para fora da parede oposta.
+    const eff = Math.min(margin, Math.max(0.05, room.r * 0.92));
+    const inside = pointInPolygon(pos.x, pos.z, polygon);
+    if (inside && distToPolygon(pos.x, pos.z, polygon) >= eff) return;
+    // Empurra ao longo da normal interna da aresta mais próxima
+    // (paralela à parede), não em direção ao centroide.
     let closest = { x: 0, z: 0, d2: Infinity };
+    let edge = 0;
     for (let i = 0; i < polygon.length; i++) {
       const a = polygon[i], b = polygon[(i + 1) % polygon.length];
       const c = closestOnSegment(pos.x, pos.z, a[0], a[1], b[0], b[1]);
-      if (c.d2 < closest.d2) closest = c;
+      if (c.d2 < closest.d2) { closest = c; edge = i; }
     }
-    const [cx, cz] = centroid(polygon);
-    const inside = pointInPolygon(pos.x, pos.z, polygon);
-    const dist = Math.sqrt(closest.d2);
-    if (!inside || dist < margin) {
-      let dx = cx - closest.x, dz = cz - closest.z;
-      const len = Math.hypot(dx, dz) || 1;
-      dx /= len; dz /= len;
-      pos.x = closest.x + dx * margin;
-      pos.z = closest.z + dz * margin;
+    const [ox, oz] = edgeOutward(polygon, edge);
+    const nx = closest.x - ox * eff;
+    const nz = closest.z - oz * eff;
+    if (pointInPolygon(nx, nz, polygon) &&
+        distToPolygon(nx, nz, polygon) >= eff * 0.75) {
+      pos.x = nx;
+      pos.z = nz;
+    } else {
+      // Planta côncava/estreita onde o empurrão cai fora: pousa no
+      // ponto interior mais folgado em vez de atravessar a parede.
+      pos.x = room.x;
+      pos.z = room.z;
     }
   }
 }
 
-/** Associa POIs/landmarks a prédios e calcula a porta voltada para a rua. */
+/**
+ * Associa POIs/landmarks a prédios e calcula a porta voltada para a rua.
+ *
+ * - Associação: contenção no footprint ou prédio a ≤ 15 m do ponto;
+ *   sem prédio, sem enterable (nada de interior flutuante genérico).
+ * - Vários POIs podem compartilhar o mesmo prédio (mercado, galeria);
+ *   landmarks marcados com `place.landmark` vêm primeiro na lista.
+ *   (A chamada atual do main passa [...pois, ...landmarks] sem a marca;
+ *   como múltiplos POIs por prédio são permitidos, a prioridade só
+ *   afeta a ordem — para marcá-la, o main pode passar
+ *   landmarks.map(p => ({ ...p, landmark: true })).
+ * - Porta: projeção sobre SEGMENTOS de rua (não vértices), na aresta
+ *   cuja normal externa aponta para a rua, com o ponto da porta
+ *   clampado a ≥ 0,85 m dos cantos da aresta; `outward` é a normal
+ *   externa exata dessa aresta e `facade` é o ponto sobre ela.
+ * - A planta é sempre a real do footprint, mesmo < 70 m² (o interior
+ *   compacto é escalado à planta em buildInterior).
+ * `heightAt` é mantido na assinatura por compatibilidade.
+ */
 export function buildEnterables(
   places: PlaceLike[],
   collision: CollisionWorld,
   roads: Road[],
   heightAt: (x: number, z: number) => number,
 ): Enterable[] {
-  const roadPoints = roads.flatMap((r) => r.points);
-  const result: Enterable[] = [];
-  const usedBuildings = new Set<number>();
-  for (const place of places) {
-    if (place.category && !ENTERABLE_CATEGORIES.has(place.category)) continue;
-    const building = collision.nearestBuilding(place.x, place.z, 42);
-    if (building && usedBuildings.has(building.id)) continue;
-    if (building) usedBuildings.add(building.id);
-
-    let polygon: Vec2[];
-    let base: number;
-    let height: number;
-    if (building) {
-      polygon = building.polygon;
-      base = building.base;
-      height = building.height;
-    } else {
-      // Sem footprint próximo: interior genérico 10×8 m no ponto real.
-      polygon = [
-        [place.x - 5, place.z - 4], [place.x + 5, place.z - 4],
-        [place.x + 5, place.z + 4], [place.x - 5, place.z + 4],
-      ];
-      base = heightAt(place.x, place.z);
-      height = 4;
-    }
-    const [cx, cz] = centroid(polygon);
-    // Ponto de rua mais próximo do centro do prédio.
-    let roadX = cx + 10, roadZ = cz, bestD2 = Infinity;
-    for (const p of roadPoints) {
-      const d2 = (p[0] - cx) ** 2 + (p[2] - cz) ** 2;
-      if (d2 < bestD2) { bestD2 = d2; roadX = p[0]; roadZ = p[2]; }
-    }
-    // Aresta do footprint mais próxima da rua: é a fachada da porta.
-    let doorX = cx, doorZ = cz, bestEdgeD2 = Infinity;
-    for (let i = 0; i < polygon.length; i++) {
-      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1.6) continue;
-      const c = closestOnSegment(roadX, roadZ, a[0], a[1], b[0], b[1]);
-      if (c.d2 < bestEdgeD2) { bestEdgeD2 = c.d2; doorX = c.x; doorZ = c.z; }
-    }
-    let ox = doorX - cx, oz = doorZ - cz;
-    const olen = Math.hypot(ox, oz) || 1;
-    ox /= olen; oz /= olen;
-    // Footprint fragmentado/pequeno (ex.: bancas de mercado no OSM):
-    // interior mínimo jogável ao redor do centro, orientado pela porta.
-    let area = 0;
-    for (let i = 0; i < polygon.length; i++) {
-      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
-      area += a[0] * b[1] - b[0] * a[1];
-    }
-    if (Math.abs(area / 2) < 70) {
-      const vx = -oz, vz = ox;
-      const rect: Vec2[] = [];
-      for (const [du, dv] of [[-6.5, -4.75], [6.5, -4.75], [6.5, 4.75], [-6.5, 4.75]] as const) {
-        rect.push([cx - ox * du + vx * dv, cz - oz * du + vz * dv]);
+  void heightAt;
+  // Grade espacial dos segmentos de rua (célula 40 m) para consultar só
+  // os trechos perto de cada prédio.
+  const CELL = 40;
+  const roadGrid = new Map<string, [number, number, number, number][]>();
+  for (const road of roads) {
+    for (let i = 0; i + 1 < road.points.length; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      const seg: [number, number, number, number] = [a[0], a[2], b[0], b[2]];
+      const minCx = Math.floor(Math.min(a[0], b[0]) / CELL);
+      const maxCx = Math.floor(Math.max(a[0], b[0]) / CELL);
+      const minCz = Math.floor(Math.min(a[2], b[2]) / CELL);
+      const maxCz = Math.floor(Math.max(a[2], b[2]) / CELL);
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        for (let cz = minCz; cz <= maxCz; cz++) {
+          const key = `${cx},${cz}`;
+          const list = roadGrid.get(key) ?? [];
+          list.push(seg);
+          roadGrid.set(key, list);
+        }
       }
-      polygon = rect;
+    }
+  }
+  const roadSegmentsNear = (
+    minX: number, maxX: number, minZ: number, maxZ: number,
+  ): [number, number, number, number][] => {
+    const seen = new Set<[number, number, number, number]>();
+    const out: [number, number, number, number][] = [];
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++) {
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        for (const seg of roadGrid.get(`${cx},${cz}`) ?? []) {
+          if (seen.has(seg)) continue;
+          seen.add(seg);
+          out.push(seg);
+        }
+      }
+    }
+    return out;
+  };
+
+  // Landmarks primeiro (ordenação estável), sem descartar os demais.
+  const ordered = [...places].sort(
+    (a, b) => Number(b.landmark ?? false) - Number(a.landmark ?? false),
+  );
+  const result: Enterable[] = [];
+  for (const place of ordered) {
+    if (place.category && !ENTERABLE_CATEGORIES.has(place.category)) continue;
+    // Contenção ou ≤ 15 m; sem prédio não há porta nem interior.
+    const building = collision.nearestBuilding(place.x, place.z, 15);
+    if (!building) continue;
+    const polygon = building.polygon;
+    const base = building.base;
+    const height = building.height;
+
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of polygon) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    const segments = roadSegmentsNear(minX - 55, maxX + 55, minZ - 55, maxZ + 55);
+
+    interface DoorCandidate {
+      x: number; z: number; ox: number; oz: number;
+      roadDist: number; facing: number; score: number;
+    }
+    let best: DoorCandidate | null = null;
+    // Limiar de "normal voltada à rua" relaxado em passadas: primeiro
+    // fachada de verdade, depois qualquer aresta com rua do lado de fora,
+    // por fim a aresta mais próxima de um segmento de rua.
+    for (const minFacing of [0.3, 0.02, -Infinity]) {
+      best = null;
+      for (let i = 0; i < polygon.length; i++) {
+        const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+        const edgeLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (edgeLen < 1.7) continue; // porta de 1,5 m + folga dos cantos
+        const [ox, oz] = edgeOutward(polygon, i);
+        // t (em metros ao longo da aresta) clampado a ≥ 0,85 m dos cantos.
+        const clampDoor = (px: number, pz: number): [number, number] => {
+          const c = closestOnSegment(px, pz, a[0], a[1], b[0], b[1]);
+          const along = THREE.MathUtils.clamp(c.t * edgeLen, 0.85, edgeLen - 0.85);
+          const t = along / edgeLen;
+          return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        };
+        for (const [rx1, rz1, rx2, rz2] of segments) {
+          // Pontos candidatos sobre a aresta: par mais próximo
+          // segmento×segmento e a projeção do próprio POI (espalha
+          // portas de POIs do mesmo prédio ao longo da fachada).
+          const pair = segmentSegmentClosest(a[0], a[1], b[0], b[1], rx1, rz1, rx2, rz2);
+          // Nenhum candidato deste trecho pode bater o melhor atual:
+          // score ≥ distância à rua ≥ distância segmento×segmento.
+          if (best && Math.sqrt(pair.d2) > best.score) continue;
+          const seeds: [number, number][] = [
+            [pair.px, pair.pz], [place.x, place.z],
+          ];
+          for (const [sx, sz] of seeds) {
+            const [doorX, doorZ] = clampDoor(sx, sz);
+            const q = closestOnSegment(doorX, doorZ, rx1, rz1, rx2, rz2);
+            const roadDist = Math.sqrt(q.d2);
+            if (roadDist > 60) continue;
+            // A rua tem de estar do lado de fora, na direção da normal.
+            const facing = roadDist > 0.01
+              ? ((q.x - doorX) * ox + (q.z - doorZ) * oz) / roadDist
+              : 1;
+            if (facing < minFacing) continue;
+            const placeDist = Math.hypot(doorX - place.x, doorZ - place.z);
+            const score = roadDist + placeDist * 0.04;
+            if (!best || score < best.score) {
+              best = { x: doorX, z: doorZ, ox, oz, roadDist, facing, score };
+            }
+          }
+        }
+      }
+      if (best) break;
+    }
+    if (!best) {
+      // Sem segmento de rua por perto: porta no meio da aresta mais
+      // longa, com a normal externa dela (nunca direção ao centroide).
+      let edge = 0, edgeLen = -1;
+      for (let i = 0; i < polygon.length; i++) {
+        const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len > edgeLen) { edgeLen = len; edge = i; }
+      }
+      const a = polygon[edge], b = polygon[(edge + 1) % polygon.length];
+      const [ox, oz] = edgeOutward(polygon, edge);
+      best = {
+        x: (a[0] + b[0]) / 2, z: (a[1] + b[1]) / 2, ox, oz,
+        roadDist: Infinity, facing: 0, score: Infinity,
+      };
     }
     result.push({
       place, building, polygon, base, height,
-      door: new THREE.Vector3(doorX + ox * 0.7, base, doorZ + oz * 0.7),
-      outward: [ox, oz],
+      door: new THREE.Vector3(best.x + best.ox * 0.7, base, best.z + best.oz * 0.7),
+      facade: [best.x, best.z],
+      outward: [best.ox, best.oz],
       kind: interiorKind(place),
     });
   }
@@ -307,20 +528,32 @@ export function buildDoorMarkers(enterables: Enterable[]): THREE.Group {
   const matrix = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
+  const placed = new Set<string>();
   for (const e of enterables) {
     if (!e.building) continue;
+    // Marcador centrado no ponto da fachada, só 0,02 m para fora dela
+    // (embutido na parede, sem flutuar nem afundar). `door` fica 0,7 m
+    // fora; sem `facade`, recua 0,68 m a partir dele.
+    const fx = e.facade ? e.facade[0] : e.door.x - e.outward[0] * 0.7;
+    const fz = e.facade ? e.facade[1] : e.door.z - e.outward[1] * 0.7;
+    // Vários POIs no mesmo prédio/porta: um marcador só (sem z-fighting).
+    const key = `${fx.toFixed(2)},${fz.toFixed(2)},${e.outward[0].toFixed(2)},${e.outward[1].toFixed(2)}`;
+    if (placed.has(key)) continue;
+    placed.add(key);
+    const cx = fx + e.outward[0] * 0.02;
+    const cz = fz + e.outward[1] * 0.02;
     const yaw = Math.atan2(e.outward[0], e.outward[1]);
     quat.setFromAxisAngle(up, yaw);
     const frame = new THREE.BoxGeometry(1.5, 2.5, 0.18);
     matrix.compose(
-      new THREE.Vector3(e.door.x - e.outward[0] * 0.55, e.base + 1.25, e.door.z - e.outward[1] * 0.55),
+      new THREE.Vector3(cx, e.base + 1.25, cz),
       quat, new THREE.Vector3(1, 1, 1),
     );
     frame.applyMatrix4(matrix);
     frames.push(frame);
     const panel = new THREE.BoxGeometry(1.15, 2.25, 0.22);
     matrix.compose(
-      new THREE.Vector3(e.door.x - e.outward[0] * 0.5, e.base + 1.13, e.door.z - e.outward[1] * 0.5),
+      new THREE.Vector3(cx, e.base + 1.13, cz),
       quat, new THREE.Vector3(1, 1, 1),
     );
     panel.applyMatrix4(matrix);
@@ -340,14 +573,71 @@ export function buildDoorMarkers(enterables: Enterable[]): THREE.Group {
   return group;
 }
 
-/** Placa com o nome real do lugar (canvas, uma por vez). */
+/**
+ * Placa com o nome real do lugar (canvas, uma por vez).
+ * Nome curto: uma linha grande. Nome longo: quebra em duas linhas
+ * equilibradas antes de encolher a fonte (mínimo 15 px, com reticências
+ * só se nem assim couber) — placa de duas linhas é mais alta.
+ */
 export function createSign(name: string): THREE.Mesh {
+  const MAX_W = 470;
+  const MIN_SIZE = 15;
+  const measure = document.createElement("canvas").getContext("2d")!;
+  const fits = (lines: string[], size: number): boolean => {
+    measure.font = `800 ${size}px system-ui, sans-serif`;
+    return lines.every((line) => measure.measureText(line).width <= MAX_W);
+  };
+  const largestSize = (lines: string[], from: number): number => {
+    let size = from;
+    while (size > MIN_SIZE && !fits(lines, size)) size -= 1;
+    return size;
+  };
+  // Quebra em duas linhas o mais equilibradas possível (por palavras;
+  // palavra única gigante é cortada no meio).
+  const wrapTwo = (text: string): string[] => {
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length < 2) {
+      const mid = Math.ceil(text.length / 2);
+      return [text.slice(0, mid), text.slice(mid)];
+    }
+    let best: string[] = [words[0], words.slice(1).join(" ")];
+    let bestDiff = Infinity;
+    measure.font = "800 32px system-ui, sans-serif";
+    for (let i = 1; i < words.length; i++) {
+      const a = words.slice(0, i).join(" ");
+      const b = words.slice(i).join(" ");
+      const diff = Math.abs(measure.measureText(a).width - measure.measureText(b).width);
+      if (diff < bestDiff) { bestDiff = diff; best = [a, b]; }
+    }
+    return best;
+  };
+  const ellipsize = (line: string, size: number): string => {
+    measure.font = `800 ${size}px system-ui, sans-serif`;
+    let out = line;
+    while (out.length > 1 && measure.measureText(`${out}…`).width > MAX_W) {
+      out = out.slice(0, -1);
+    }
+    return `${out.trimEnd()}…`;
+  };
+
+  let lines = [name];
+  let size = largestSize(lines, 44);
+  if (size < 30) {
+    // Antes de fonte miúda numa linha só, tenta duas linhas maiores.
+    const two = wrapTwo(name);
+    const twoSize = largestSize(two, 40);
+    if (twoSize >= size) { lines = two; size = twoSize; }
+  }
+  if (!fits(lines, size)) lines = lines.map((line) => ellipsize(line, size));
+
+  const twoLines = lines.length > 1;
   const canvas = document.createElement("canvas");
-  canvas.width = 512; canvas.height = 96;
+  canvas.width = 512;
+  canvas.height = twoLines ? 140 : 96;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#17365d";
   ctx.beginPath();
-  ctx.roundRect(2, 2, 508, 92, 18);
+  ctx.roundRect(2, 2, 508, canvas.height - 4, 18);
   ctx.fill();
   ctx.strokeStyle = "#f2c230";
   ctx.lineWidth = 5;
@@ -355,18 +645,19 @@ export function createSign(name: string): THREE.Mesh {
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  let size = 44;
   ctx.font = `800 ${size}px system-ui, sans-serif`;
-  while (ctx.measureText(name).width > 470 && size > 18) {
-    size -= 2;
-    ctx.font = `800 ${size}px system-ui, sans-serif`;
+  if (twoLines) {
+    const gap = size * 0.62;
+    ctx.fillText(lines[0], 256, canvas.height / 2 - gap);
+    ctx.fillText(lines[1], 256, canvas.height / 2 + gap);
+  } else {
+    ctx.fillText(lines[0], 256, canvas.height / 2 + 2);
   }
-  ctx.fillText(name, 256, 50);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 0.64),
+    new THREE.PlaneGeometry(3.4, twoLines ? 0.93 : 0.64),
     new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide }),
   );
   return mesh;
@@ -787,28 +1078,30 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
       knee.add(cuff, ankle);
     }
     // Tênis branco de cano baixo com sola grossa e faixa lateral escura.
+    // Joelho a 0,44 m do chão: a sola (centro -0,423, meia-altura 0,017)
+    // termina exatamente em y=0 do grupo — antes ficava 7 cm enterrada.
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.100, 0.068, 0.27), shoes);
-    shoe.position.set(0, -0.452, 0.048);
+    shoe.position.set(0, -0.382, 0.048);
     const toe = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), shoes);
-    toe.position.set(0, -0.458, 0.168);
+    toe.position.set(0, -0.388, 0.168);
     toe.scale.set(0.98, 0.62, 1.05);
     const heel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.085, 0.07), shoes);
-    heel.position.set(0, -0.442, -0.055);
+    heel.position.set(0, -0.372, -0.055);
     const sole = new THREE.Mesh(
       new THREE.BoxGeometry(0.098, 0.034, 0.28), mat(0xe9e6df, 0.65),
     );
-    sole.position.set(0, -0.493, 0.05);
+    sole.position.set(0, -0.423, 0.05);
     knee.add(shoe, toe, heel, sole);
     if (hero) {
       const stripe = new THREE.Mesh(
         new THREE.BoxGeometry(0.006, 0.028, 0.13), mat(0x22242a, 0.6),
       );
-      stripe.position.set(side * 0.048, -0.452, 0.03);
+      stripe.position.set(side * 0.048, -0.382, 0.03);
       stripe.rotation.x = -0.25;
       const laces = new THREE.Mesh(
         new THREE.BoxGeometry(0.055, 0.012, 0.11), mat(0xdcd8d0, 0.8),
       );
-      laces.position.set(0, -0.418, 0.085);
+      laces.position.set(0, -0.348, 0.085);
       laces.rotation.x = 0.18;
       knee.add(stripe, laces);
     }
@@ -870,6 +1163,8 @@ export interface Car {
   /** Interior (painel/volante/bancos) p/ câmera em primeira pessoa. */
   cockpit: THREE.Group;
   steeringWheel: THREE.Group;
+  /** Mãos/antebraços presos ao volante (giram junto com ele). */
+  cockpitHands?: THREE.Group;
 }
 
 /** Cilindro entre dois pontos (braços, colunas, alavancas). */
@@ -1056,7 +1351,12 @@ function seatTexture(): THREE.CanvasTexture {
  * dos braços do avatar no volante (direito tatuado).
  * Coordenadas locais do carro: frente +z, motorista à esquerda (x>0).
  */
-export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group } {
+export function buildCockpit(): {
+  group: THREE.Group;
+  steeringWheel: THREE.Group;
+  /** Mãos/antebraços filhos do volante: acompanham steeringWheel.rotation.z. */
+  hands: THREE.Group;
+} {
   const group = new THREE.Group();
   const dashMat = mat(0x24262b, 0.82);
   const dashTop = mat(0x2e3138, 0.9);
@@ -1277,7 +1577,11 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
   ));
 
   // Braços do avatar no volante: manga off-white, antebraço direito
-  // tatuado e mãos segurando o aro (seguem o giro do volante).
+  // tatuado e mãos segurando o aro. Mãos + trecho do antebraço são
+  // FILHOS do volante (grupo `hands`), então acompanham o giro
+  // (steeringWheel.rotation.z) sem o main precisar fazer nada; o
+  // trecho restante do braço fica fixo, com esfera de articulação
+  // cobrindo a emenda na posição neutra.
   const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.58 });
   const tattooSkin = new THREE.MeshStandardMaterial({
     map: tattooTexture("#8a5638"), roughness: 0.58,
@@ -1285,23 +1589,41 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
   const sleeve = new THREE.MeshStandardMaterial({ color: 0xefe9dd, roughness: 0.94 });
   const handL = new THREE.Vector3(0.55, 1.065, 0.37);
   const handR = new THREE.Vector3(0.21, 1.065, 0.37);
+  const elbowL = new THREE.Vector3(0.60, 0.99, 0.22);
+  const elbowR = new THREE.Vector3(0.16, 0.99, 0.22);
+  // Ponto de emenda do antebraço (60% do caminho cotovelo→mão).
+  const jointL = elbowL.clone().lerp(handL, 0.6);
+  const jointR = elbowR.clone().lerp(handR, 0.6);
   group.add(limb(new THREE.Vector3(0.64, 0.92, 0.02),
     new THREE.Vector3(0.60, 0.98, 0.20), 0.052, sleeve));
-  group.add(limb(new THREE.Vector3(0.60, 0.99, 0.22), handL, 0.042, skin));
+  group.add(limb(elbowL, jointL, 0.042, skin));
   group.add(limb(new THREE.Vector3(0.12, 0.92, 0.02),
     new THREE.Vector3(0.16, 0.98, 0.20), 0.052, sleeve));
-  group.add(limb(new THREE.Vector3(0.16, 0.99, 0.22), handR, 0.042, tattooSkin));
+  group.add(limb(elbowR, jointR, 0.042, tattooSkin));
+  for (const joint of [jointL, jointR]) {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), skin);
+    ball.position.copy(joint);
+    group.add(ball);
+  }
+  const hands = new THREE.Group();
+  steeringWheel.add(hands);
+  // Converte os pontos do cockpit para o espaço local do volante.
+  group.updateMatrixWorld(true);
+  const toWheel = (p: THREE.Vector3): THREE.Vector3 =>
+    steeringWheel.worldToLocal(p.clone());
+  hands.add(limb(toWheel(jointL), toWheel(handL), 0.042, skin));
+  hands.add(limb(toWheel(jointR), toWheel(handR), 0.042, tattooSkin));
   for (const hand of [handL, handR]) {
     const fist = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), skin);
-    fist.position.copy(hand);
+    fist.position.copy(toWheel(hand));
     fist.scale.set(0.85, 1.05, 1.15);
-    group.add(fist);
+    hands.add(fist);
   }
   const watch = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.015, 8, 18),
     mat(0x141518, 0.5));
-  watch.position.set(0.58, 1.035, 0.30);
+  watch.position.copy(toWheel(new THREE.Vector3(0.565, 1.045, 0.325)));
   watch.rotation.set(0.9, 0.3, 0);
-  group.add(watch);
+  hands.add(watch);
 
   // Colunas A, travessa do teto, retrovisor interno e quebra-sóis
   // com espelho de cortesia.
@@ -1420,7 +1742,7 @@ export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) { obj.castShadow = false; obj.receiveShadow = true; }
   });
-  return { group, steeringWheel };
+  return { group, steeringWheel, hands };
 }
 
 /** Placa genérica branca (sem número real) desenhada em canvas. */
@@ -1446,7 +1768,7 @@ function plateTexture(): THREE.CanvasTexture {
 /**
  * Hatch compacto alto conforme a referência aprovada em
  * docs/concepts/carro-referencia.webp (formato tipo Fox, sem marca):
- * 3,82 m de comprimento, 1,66 m de largura, 1,54 m de altura, capô
+ * 3,82 m de comprimento, 1,66 m de largura, 1,50 m de altura, capô
  * curto inclinado, teto reto, traseira vertical com aerofólio, grade
  * preta horizontal, faróis grandes angulares, farol de neblina,
  * lanternas nas laterais da traseira, rodas de liga multirraios.
@@ -1454,6 +1776,10 @@ function plateTexture(): THREE.CanvasTexture {
  */
 export function createCar(): Car {
   const group = new THREE.Group();
+  // Yaw (direção) primeiro, depois pitch/roll da ladeira: com a ordem
+  // padrão XYZ o carro torcia ao inclinar virado. O grupo é o mesmo
+  // quando o GLB substitui a carroceria, então a ordem persiste.
+  group.rotation.order = "YXZ";
   const paint = new THREE.MeshPhysicalMaterial({
     color: 0xc91820, roughness: 0.30, metalness: 0.28,
     clearcoat: 1, clearcoatRoughness: 0.14,
@@ -1492,26 +1818,30 @@ export function createCar(): Car {
     return mesh;
   };
 
+  // Medidas alinhadas ao GLB (models.ts): 3,82 m de comprimento
+  // (z ±1,91 com o bevel), lateral da carroceria em x ±0,74 (largura
+  // total 1,66 m contando os retrovisores em ±0,84), teto a 1,50 m,
+  // eixos em z=1,10 / z=-1,35 com rodas R=0,333 em x ±0,655.
   // Carroceria baixa: para-choques, capô curto inclinado, cintura alta,
   // traseira quase vertical (hatch alto).
   profile([
-    [1.88, 0.30], [1.93, 0.52], [1.90, 0.72], [1.68, 0.84],
-    [1.10, 0.95], [0.80, 1.00], [-1.70, 1.04], [-1.90, 0.98],
-    [-1.93, 0.62], [-1.90, 0.34], [-1.45, 0.24], [1.42, 0.24],
-  ], 1.58, paint);
+    [1.82, 0.30], [1.87, 0.52], [1.84, 0.72], [1.64, 0.84],
+    [1.08, 0.95], [0.80, 1.00], [-1.68, 1.04], [-1.84, 0.98],
+    [-1.87, 0.62], [-1.84, 0.34], [-1.45, 0.24], [1.42, 0.24],
+  ], 1.40, paint);
   // Cabine envidraçada alta: para-brisa inclinado, teto reto, vigia
   // traseiro inclinado até a tampa vertical.
   profile([
-    [0.86, 0.98], [0.22, 1.47], [-1.02, 1.50], [-1.68, 1.06],
+    [0.86, 0.98], [0.22, 1.44], [-1.02, 1.465], [-1.68, 1.06],
     [-1.72, 0.99], [0.82, 0.96],
-  ], 1.42, glass, 0.035);
+  ], 1.24, glass, 0.035);
   // Teto pintado reto sobre a cabine.
   profile([
-    [0.14, 1.40], [-1.16, 1.43], [-1.04, 1.50], [0.26, 1.465],
-  ], 1.46, new THREE.MeshStandardMaterial({ color: 0xc91820, roughness: 0.42, metalness: 0.2 }), 0.03);
+    [0.14, 1.375], [-1.16, 1.405], [-1.04, 1.47], [0.26, 1.44],
+  ], 1.28, new THREE.MeshStandardMaterial({ color: 0xc91820, roughness: 0.42, metalness: 0.2 }), 0.03);
   // Aerofólio pequeno sobre a vigia traseira.
-  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.04, 0.26), paint);
-  spoiler.position.set(0, 1.50, -1.18);
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.04, 0.26), paint);
+  spoiler.position.set(0, 1.47, -1.22);
   spoiler.rotation.x = 0.16;
   const brakeLight = new THREE.Mesh(
     new THREE.BoxGeometry(0.42, 0.035, 0.02),
@@ -1519,10 +1849,10 @@ export function createCar(): Car {
       color: 0x8c1610, emissive: 0xc01e14, emissiveIntensity: 0.7, roughness: 0.3,
     }),
   );
-  brakeLight.position.set(0, 1.50, -1.365);
+  brakeLight.position.set(0, 1.47, -1.345);
   brakeLight.rotation.x = 0.16;
   const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.010, 0.11, 8), trim);
-  antenna.position.set(0, 1.565, -0.92);
+  antenna.position.set(0, 1.53, -0.92);
   antenna.rotation.x = 0.35;
   group.add(spoiler, brakeLight, antenna);
 
@@ -1530,59 +1860,64 @@ export function createCar(): Car {
   // vincos das portas e caixas de roda.
   for (const side of [-1, 1]) {
     const pillarB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.52, 0.075), trim);
-    pillarB.position.set(side * 0.745, 1.25, -0.28);
-    const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 2.05), trim);
-    windowTrim.position.set(side * 0.79, 1.015, -0.42);
-    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, 2.55), paint);
-    crease.position.set(side * 0.835, 0.60, -0.18);
-    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 1.95), trim);
-    rocker.position.set(side * 0.80, 0.27, -0.02);
+    pillarB.position.set(side * 0.66, 1.25, -0.28);
+    const windowTrim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 1.75), trim);
+    windowTrim.position.set(side * 0.688, 1.015, -0.25);
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, 1.75), paint);
+    crease.position.set(side * 0.745, 0.64, -0.12);
+    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 1.55), trim);
+    rocker.position.set(side * 0.735, 0.27, -0.12);
     group.add(pillarB, windowTrim, crease, rocker);
-    for (const z of [0.62, -0.58, -1.30]) {
+    for (const z of [0.58, -0.28, -1.06]) {
       const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.68, 0.016), trim);
-      seam.position.set(side * 0.828, 0.68, z);
+      seam.position.set(side * 0.742, 0.68, z);
       group.add(seam);
     }
-    for (const z of [0.34, -0.86]) {
+    for (const z of [-0.14, -0.92]) {
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.19), paint);
-      handle.position.set(side * 0.845, 0.92, z);
+      handle.position.set(side * 0.75, 0.886, z);
       group.add(handle);
     }
     const mirrorBase = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.10), trim);
-    mirrorBase.position.set(side * 0.80, 1.06, 0.68);
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.15, 0.23), paint);
-    mirror.position.set(side * 0.90, 1.09, 0.68);
-    const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.125, 0.19), chrome);
-    mirrorGlass.position.set(side * 0.90, 1.09, 0.558);
+    mirrorBase.position.set(side * 0.72, 1.04, 0.58);
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.20), paint);
+    mirror.position.set(side * 0.80, 1.07, 0.58);
+    const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.115, 0.17), chrome);
+    mirrorGlass.position.set(side * 0.80, 1.07, 0.472);
     group.add(mirrorBase, mirror, mirrorGlass);
-    // Caixa de roda escura atrás da roda.
-    for (const z of [1.23, -1.23]) {
-      const arch = new THREE.Mesh(new THREE.CircleGeometry(0.39, 24), trim);
-      arch.position.set(side * 0.815, 0.335, z);
+    // Caixa de roda escura + arco do para-lama nos eixos do GLB.
+    for (const z of [1.10, -1.35]) {
+      const arch = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24), trim);
+      arch.position.set(side * 0.675, 0.342, z);
       arch.rotation.y = side * Math.PI / 2;
-      group.add(arch);
+      const archLip = new THREE.Mesh(
+        new THREE.TorusGeometry(0.37, 0.022, 8, 24, Math.PI), paint,
+      );
+      archLip.position.set(side * 0.722, 0.342, z);
+      archLip.rotation.y = Math.PI / 2;
+      group.add(arch, archLip);
     }
   }
 
   // Frente: grade preta horizontal entre faróis grandes angulares,
   // entrada de ar inferior larga e faróis de neblina nos cantos.
   const grille = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.10, 0.05), trim);
-  grille.position.set(0, 0.745, 1.925);
+  grille.position.set(0, 0.745, 1.865);
   grille.rotation.x = -0.10;
   group.add(grille);
   for (let i = 0; i < 3; i++) {
     const slat = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.014, 0.012), mat(0x33383f, 0.5));
-    slat.position.set(0, 0.715 + i * 0.032, 1.952);
+    slat.position.set(0, 0.715 + i * 0.032, 1.892);
     slat.rotation.x = -0.10;
     group.add(slat);
   }
   const intake = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.17, 0.05), trim);
-  intake.position.set(0, 0.40, 1.915);
+  intake.position.set(0, 0.40, 1.855);
   intake.rotation.x = 0.06;
   group.add(intake);
   for (let i = 0; i < 3; i++) {
     const slat = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.016, 0.012), mat(0x33383f, 0.5));
-    slat.position.set(0, 0.355 + i * 0.045, 1.942);
+    slat.position.set(0, 0.355 + i * 0.045, 1.882);
     group.add(slat);
   }
   const headHousing = mat(0x22262c, 0.35);
@@ -1596,7 +1931,7 @@ export function createCar(): Car {
   for (const side of [-1, 1]) {
     // Farol angular que abraça o canto (frente + lateral).
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.135, 0.09), headLens);
-    head.position.set(side * 0.565, 0.76, 1.885);
+    head.position.set(side * 0.50, 0.76, 1.78);
     head.rotation.y = -side * 0.30;
     head.rotation.x = -0.08;
     group.add(head);
@@ -1604,7 +1939,7 @@ export function createCar(): Car {
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.03, 18), headLens);
       lamp.rotation.x = Math.PI / 2;
       lamp.rotation.y = -side * 0.30;
-      lamp.position.set(side * 0.565 + dx, 0.765, 1.932 - Math.abs(dx) * 0.28);
+      lamp.position.set(side * 0.50 + dx, 0.765, 1.825 - Math.abs(dx) * 0.28);
       group.add(lamp);
     }
     const indicator = new THREE.Mesh(
@@ -1613,25 +1948,25 @@ export function createCar(): Car {
         color: 0xd98a2b, emissive: 0xb96a14, emissiveIntensity: 0.4, roughness: 0.3,
       }),
     );
-    indicator.position.set(side * 0.70, 0.705, 1.895);
+    indicator.position.set(side * 0.60, 0.705, 1.80);
     indicator.rotation.y = -side * 0.30;
     group.add(indicator);
     // Neblina redondo em moldura preta no para-choque.
     const fogHousing = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.17, 0.05), trim);
-    fogHousing.position.set(side * 0.63, 0.405, 1.90);
+    fogHousing.position.set(side * 0.55, 0.405, 1.845);
     fogHousing.rotation.y = -side * 0.18;
     const fog = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.035, 16), headLens);
     fog.rotation.x = Math.PI / 2;
-    fog.position.set(side * 0.63, 0.405, 1.928);
+    fog.position.set(side * 0.55, 0.405, 1.87);
     group.add(fogHousing, fog);
     // Lanterna traseira nas laterais, abraçando o canto.
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.20, 0.07), tailMat);
-    tail.position.set(side * 0.60, 0.93, -1.915);
+    tail.position.set(side * 0.52, 0.93, -1.815);
     tail.rotation.y = side * 0.22;
     const tailSide = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.17, 0.28), tailMat);
-    tailSide.position.set(side * 0.805, 0.93, -1.80);
+    tailSide.position.set(side * 0.735, 0.93, -1.76);
     const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.045, 0.03), tailMat);
-    reflector.position.set(side * 0.58, 0.42, -1.925);
+    reflector.position.set(side * 0.50, 0.42, -1.87);
     group.add(tail, tailSide, reflector);
   }
   // Limpadores do para-brisa e da vigia traseira.
@@ -1648,33 +1983,35 @@ export function createCar(): Car {
 
   const plateMat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.45 });
   const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);
-  plateF.position.set(0, 0.565, 1.96);
+  plateF.position.set(0, 0.565, 1.90);
   const plateR = plateF.clone();
-  plateR.position.set(0, 0.60, -1.96);
+  plateR.position.set(0, 0.60, -1.90);
   plateR.rotation.y = Math.PI;
   const rearValance = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.14, 0.05), trim);
-  rearValance.position.set(0, 0.335, -1.915);
+  rearValance.position.set(0, 0.335, -1.86);
   const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.14, 12), chrome);
   exhaust.rotation.x = Math.PI / 2;
-  exhaust.position.set(0.52, 0.26, -1.93);
+  exhaust.position.set(0.52, 0.26, -1.84);
   group.add(plateF, plateR, rearValance, exhaust);
 
-  // Rodas de liga prateadas multirraios (10 raios) com pneu.
-  const tireGeo = new THREE.TorusGeometry(0.24, 0.095, 14, 30);
+  // Rodas de liga prateadas multirraios (10 raios) com pneu, nas
+  // medidas do GLB: R = 0,252 + 0,081 = 0,333 m, eixos z=1,10/-1,35,
+  // bitola x ±0,655 (face externa do pneu em ±0,736, rente à lateral).
+  const tireGeo = new THREE.TorusGeometry(0.252, 0.081, 14, 30);
   tireGeo.rotateY(Math.PI / 2);
-  const rimLipGeo = new THREE.TorusGeometry(0.195, 0.022, 10, 28);
+  const rimLipGeo = new THREE.TorusGeometry(0.205, 0.020, 10, 28);
   rimLipGeo.rotateY(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.06, 16);
+  const hubGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.07, 16);
   hubGeo.rotateZ(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.045, 0.185, 0.042);
-  spokeGeo.translate(0, 0.105, 0);
+  const spokeGeo = new THREE.BoxGeometry(0.042, 0.205, 0.034);
+  spokeGeo.translate(0, 0.112, 0);
   const wheels: THREE.Mesh[] = [];
   const frontPivots: THREE.Group[] = [];
-  for (const [x, z, front] of [[-0.77, 1.23, true], [0.77, 1.23, true], [-0.77, -1.23, false], [0.77, -1.23, false]] as const) {
+  for (const [x, z, front] of [[-0.655, 1.10, true], [0.655, 1.10, true], [-0.655, -1.35, false], [0.655, -1.35, false]] as const) {
     const pivot = new THREE.Group();
-    pivot.position.set(x, 0.335, z);
+    pivot.position.set(x, 0.333, z);
     const wheel = new THREE.Mesh(tireGeo, mat(0x151618, 0.94));
-    const outboard = Math.sign(x) * 0.055;
+    const outboard = Math.sign(x) * 0.062;
     const lip = new THREE.Mesh(rimLipGeo, chrome);
     lip.position.x = outboard;
     const hub = new THREE.Mesh(hubGeo, chrome);
@@ -1699,10 +2036,27 @@ export function createCar(): Car {
   group.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.castShadow = true; });
   const cockpit = buildCockpit();
   group.add(cockpit.group);
-  return { group, wheels, frontPivots, cockpit: cockpit.group, steeringWheel: cockpit.steeringWheel };
+  return {
+    group, wheels, frontPivots,
+    cockpit: cockpit.group, steeringWheel: cockpit.steeringWheel,
+    cockpitHands: cockpit.hands,
+  };
 }
 
-/** Interior simples gerado sob demanda dentro do footprint real. */
+/**
+ * Interior simples gerado sob demanda dentro do footprint real.
+ *
+ * A planta nunca é expandida: em prédio pequeno (< 70 m²) o layout é
+ * escalado compacto para caber na planta real (posições e tamanhos dos
+ * móveis encolhem com os eixos u/v da planta). Cada móvel só entra se
+ * os 4 cantos estiverem dentro do polígono com margem real da borda.
+ *
+ * Colisão dos móveis para o main: `group.userData.obstacles` (e o alias
+ * `furnitureAABBs`) é um THREE.Box3[] em coordenadas do mundo, e
+ * `group.userData.obstacleRects` traz os retângulos orientados
+ * (InteriorObstacleRect) para colisão precisa círculo×OBB no plano XZ.
+ * Só móveis de chão entram (nada de mercadoria sobre o balcão).
+ */
 export function buildInterior(e: Enterable): THREE.Group {
   const group = new THREE.Group();
   const [cx, cz] = centroid(e.polygon);
@@ -1725,11 +2079,16 @@ export function buildInterior(e: Enterable): THREE.Group {
   );
   floor.position.y = floorY;
   floor.receiveShadow = true;
+  // Teto com a MESMA rotação do piso: rotateX(+PI/2) espelhava a planta
+  // em Z. Com -PI/2 a normal aponta para cima, então o material é
+  // BackSide para ser visto de dentro (e invisível de cima/fora).
   const ceilGeo = new THREE.ShapeGeometry(shape);
-  ceilGeo.rotateX(Math.PI / 2);
+  ceilGeo.rotateX(-Math.PI / 2);
   const ceil = new THREE.Mesh(
     ceilGeo,
-    new THREE.MeshStandardMaterial({ color: 0xf7f1e3, roughness: 1 }),
+    new THREE.MeshStandardMaterial({
+      color: 0xf7f1e3, roughness: 1, side: THREE.BackSide,
+    }),
   );
   ceil.position.y = floorY + wallH;
   group.add(floor, ceil);
@@ -1743,12 +2102,13 @@ export function buildInterior(e: Enterable): THREE.Group {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len < 0.4) continue;
     const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
-    let ix = cx - mx, iz = cz - mz;
-    const il = Math.hypot(ix, iz) || 1;
-    ix /= il; iz /= il;
+    // Parede paralela à fachada: recuo ao longo da normal externa da
+    // aresta e orientação pela normal interna — sem lookAt(centroide),
+    // que entortava a parede em planta irregular/côncava.
+    const [ox, oz] = edgeOutward(e.polygon, i);
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(len, wallH), wallMat);
-    wall.position.set(mx + ix * 0.28, floorY + wallH / 2, mz + iz * 0.28);
-    wall.lookAt(cx, floorY + wallH / 2, cz);
+    wall.position.set(mx - ox * 0.28, floorY + wallH / 2, mz - oz * 0.28);
+    wall.rotation.y = Math.atan2(-ox, -oz);
     wall.receiveShadow = true;
     group.add(wall);
   }
@@ -1756,27 +2116,119 @@ export function buildInterior(e: Enterable): THREE.Group {
   // Eixos locais: u entra pela porta, v é lateral.
   const ux = -e.outward[0], uz = -e.outward[1];
   const vx = -uz, vz = ux;
-  const at = (du: number, dv: number): [number, number] =>
-    [cx + ux * du + vx * dv, cz + uz * du + vz * dv];
-  const inside = (du: number, dv: number, margin = 1.1): boolean => {
-    const [x, z] = at(du, dv);
-    return pointInPolygon(x, z, e.polygon) &&
-      Math.hypot(x - cx, z - cz) > 0; // margem fina tratada pelo chamador
-    void margin;
+  // Extensão real da planta nesses eixos (relativa ao centroide).
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  for (const [x, z] of e.polygon) {
+    const du = (x - cx) * ux + (z - cz) * uz;
+    const dv = (x - cx) * vx + (z - cz) * vz;
+    uMin = Math.min(uMin, du); uMax = Math.max(uMax, du);
+    vMin = Math.min(vMin, dv); vMax = Math.max(vMax, dv);
+  }
+  // Âncora do layout: ponto interior mais folgado da planta (não o
+  // centroide nem o centro da bbox, que caem fora em planta côncava —
+  // ex.: complexo de igreja). Amostragem em grade nos eixos u/v.
+  let centerU = (uMin + uMax) / 2, centerV = (vMin + vMax) / 2;
+  {
+    let bestScore = -Infinity;
+    const stepU = Math.max(0.4, (uMax - uMin) / 40);
+    const stepV = Math.max(0.4, (vMax - vMin) / 40);
+    for (let mu = uMin + stepU / 2; mu < uMax; mu += stepU) {
+      for (let mv = vMin + stepV / 2; mv < vMax; mv += stepV) {
+        const x = cx + ux * mu + vx * mv;
+        const z = cz + uz * mu + vz * mv;
+        if (!pointInPolygon(x, z, e.polygon)) continue;
+        const score = distToPolygon(x, z, e.polygon) -
+          0.02 * Math.hypot(mu - centerU, mv - centerV);
+        if (score > bestScore) { bestScore = score; centerU = mu; centerV = mv; }
+      }
+    }
+  }
+  // Layout desenhado para ±5,9 m em u e ±3,9 m em v; em planta menor,
+  // posições escalam para caber (com 0,35 m de respiro de cada lado) e
+  // os móveis encolhem junto (mínimo 50% para continuar reconhecível).
+  // A escala usa o vão útil ao redor da âncora, não a bbox inteira.
+  const spanU = 2 * Math.min(centerU - uMin, uMax - centerU);
+  const spanV = 2 * Math.min(centerV - vMin, vMax - centerV);
+  const sU = THREE.MathUtils.clamp((spanU - 0.7) / 11.8, 0.28, 1);
+  const sV = THREE.MathUtils.clamp((spanV - 0.7) / 7.8, 0.28, 1);
+  const sizeU = THREE.MathUtils.clamp(sU, 0.5, 1);
+  const sizeV = THREE.MathUtils.clamp(sV, 0.5, 1);
+  const mapU = (du: number): number => centerU + du * sU;
+  const mapV = (dv: number): number => centerV + dv * sV;
+  const at = (du: number, dv: number): [number, number] => {
+    const mu = mapU(du), mv = mapV(dv);
+    return [cx + ux * mu + vx * mv, cz + uz * mu + vz * mv];
+  };
+  const worldAt = (mu: number, mv: number): [number, number] =>
+    [cx + ux * mu + vx * mv, cz + uz * mu + vz * mv];
+  /**
+   * Os 4 cantos (meias-extensões reais em metros, nos eixos u/v) dentro
+   * da planta e a pelo menos `margin` da borda real do polígono.
+   */
+  const inside = (
+    du: number, dv: number, halfU = 0, halfV = 0, margin = 0.30,
+  ): boolean => {
+    const mu = mapU(du), mv = mapV(dv);
+    for (const su of [-1, 1]) {
+      for (const sv of [-1, 1]) {
+        const [x, z] = worldAt(mu + su * halfU, mv + sv * halfV);
+        if (!pointInPolygon(x, z, e.polygon)) return false;
+        if (distToPolygon(x, z, e.polygon) < margin) return false;
+      }
+    }
+    return true;
   };
   const yaw = Math.atan2(ux, uz);
+
+  // Obstáculos de colisão (AABB do mundo + retângulo orientado).
+  const obstacles: THREE.Box3[] = [];
+  const obstacleRects: InteriorObstacleRect[] = [];
+  const placedRects: { mu: number; mv: number; halfU: number; halfV: number }[] = [];
+  const addObstacle = (
+    du: number, dv: number, halfU: number, halfV: number,
+    minY: number, maxY: number,
+  ): void => {
+    const mu = mapU(du), mv = mapV(dv);
+    const [centerX, centerZ] = worldAt(mu, mv);
+    const box3 = new THREE.Box3(
+      new THREE.Vector3(Infinity, minY, Infinity),
+      new THREE.Vector3(-Infinity, maxY, -Infinity),
+    );
+    for (const su of [-1, 1]) {
+      for (const sv of [-1, 1]) {
+        const [x, z] = worldAt(mu + su * halfU, mv + sv * halfV);
+        box3.min.x = Math.min(box3.min.x, x);
+        box3.max.x = Math.max(box3.max.x, x);
+        box3.min.z = Math.min(box3.min.z, z);
+        box3.max.z = Math.max(box3.max.z, z);
+      }
+    }
+    obstacles.push(box3);
+    obstacleRects.push({
+      centerX, centerZ, halfU, halfV, ux, uz, vx, vz, minY, maxY,
+    });
+    placedRects.push({ mu, mv, halfU, halfV });
+  };
+
   const box = (
     du: number, dv: number, w: number, h: number, d: number,
-    color: number, yBase = floorY,
-  ): void => {
-    if (!inside(du, dv)) return;
+    color: number, yBase = floorY, margin = 0.30,
+  ): boolean => {
+    const w2 = w * sizeV, d2 = d * sizeU;
+    if (!inside(du, dv, d2 / 2, w2 / 2, margin)) return false;
     const [x, z] = at(du, dv);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, 0.85));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w2, h, d2), mat(color, 0.85));
     mesh.position.set(x, yBase + h / 2, z);
     mesh.rotation.y = yaw;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
+    // Só móvel de chão e com corpo vira obstáculo (mercadoria sobre o
+    // balcão, tampo e encosto fino de cadeira ficam de fora).
+    if (yBase <= floorY + 0.01 && h >= 0.45 && w >= 0.2 && d >= 0.2) {
+      addObstacle(du, dv, d2 / 2, w2 / 2, floorY, yBase + h);
+    }
+    return true;
   };
 
   if (e.kind === "igreja") {
@@ -1789,24 +2241,29 @@ export function buildInterior(e: Enterable): THREE.Group {
     }
   } else if (e.kind === "mercado") {
     for (const du of [-3, 0, 3]) {
-      box(du, -2.6, 2.4, 1.0, 1.1, 0x3e7cb1);
-      box(du, 2.6, 2.4, 1.0, 1.1, 0xe8a13a);
-      box(du, -2.6, 2.2, 0.35, 0.9, 0x4e9a51, floorY + 1.0); // mercadoria
-      box(du, 2.6, 2.2, 0.35, 0.9, 0xd64541, floorY + 1.0);
+      // Gôndolas longas ao longo de u (corredor no meio), não atravessadas.
+      box(du, -2.6, 1.1, 1.0, 2.4, 0x3e7cb1);
+      box(du, 2.6, 1.1, 1.0, 2.4, 0xe8a13a);
+      box(du, -2.6, 0.9, 0.35, 2.2, 0x4e9a51, floorY + 1.0); // mercadoria
+      box(du, 2.6, 0.9, 0.35, 2.2, 0xd64541, floorY + 1.0);
     }
-    box(-5, 0, 3.4, 1.05, 0.9, 0x8a5a33); // caixa
+    box(-5, 0, 3.4, 1.05, 0.9, 0x8a5a33); // caixa (perto da porta)
   } else if (e.kind === "restaurante") {
-    box(4.2, 0, 4.2, 1.1, 0.9, 0x6b4226); // balcão
-    box(5.2, 0, 4.2, 1.9, 0.45, 0x8a5a33); // prateleira de fundo
+    // Balcão e prateleira afastados para caber o atendente entre eles
+    // com folga dos dois lados (≈0,45 m de cada um no layout cheio).
+    box(3.9, 0, 4.2, 1.1, 0.9, 0x6b4226); // balcão
+    box(5.5, 0, 4.2, 1.9, 0.45, 0x8a5a33); // prateleira de fundo
     for (const [du, dv] of [[-3, -2.2], [-3, 2.2], [-0.4, -2.2], [-0.4, 2.2], [2, -2.4], [2, 2.4]] as const) {
-      if (!inside(du, dv)) continue;
+      const r = 0.55 * Math.min(sizeU, sizeV);
+      if (!inside(du, dv, r, r)) continue;
       const [x, z] = at(du, dv);
-      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.07, 18), mat(0xf7f1e3, 0.6));
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.07, 18), mat(0xf7f1e3, 0.6));
       top.position.set(x, floorY + 0.76, z);
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.74, 8), mat(0x444444, 0.6));
       leg.position.set(x, floorY + 0.37, z);
       top.castShadow = true;
       group.add(top, leg);
+      addObstacle(du, dv, r, r, floorY, floorY + 0.8);
       box(du - 0.85, dv, 0.42, 0.5, 0.42, 0x3e7cb1);
       box(du + 0.85, dv, 0.42, 0.5, 0.42, 0xe4572e);
     }
@@ -1814,8 +2271,9 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(3.6, 0, 3.2, 1.05, 0.9, 0x24507e); // balcão/caixa
     for (const dv of [-3.2, 3.2]) {
       for (const du of [-3.4, -0.6, 2.2]) {
-        box(du, dv, 2.2, 1.9, 0.5, 0x8a5a33); // estante
-        box(du, dv * 0.92, 2.0, 0.4, 0.42, 0xf2c230, floorY + 1.15);
+        // Estante longa ao longo da parede lateral (u), fina em v.
+        box(du, dv, 0.5, 1.9, 2.2, 0x8a5a33); // estante
+        box(du, dv * 0.94, 0.42, 0.4, 2.0, 0xf2c230, floorY + 1.15);
       }
     }
     box(-1.5, 0, 1.6, 0.9, 1.0, 0xe58bb1); // expositor central
@@ -1829,7 +2287,7 @@ export function buildInterior(e: Enterable): THREE.Group {
     for (const [du, dv] of [[-2.8, -2.1], [-2.8, -1.2], [-2.8, 1.2], [-2.8, 2.1],
                             [-0.6, -2.3], [-0.6, 2.3], [1.4, -2.5], [1.4, 2.5]] as const) {
       box(du, dv, 0.52, 0.52, 0.52, 0x39a7a5); // cadeiras de espera
-      box(du - 0.28, dv, 0.08, 0.95, 0.52, 0x2b7f7d);
+      box(du - 0.28, dv, 0.52, 0.95, 0.08, 0x2b7f7d); // encosto
     }
   } else {
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
@@ -1839,6 +2297,18 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
   }
+  if (obstacles.length === 0) {
+    // Planta tão estreita/irregular que nada do layout coube: pelo
+    // menos um balcão compacto no centro útil, com margem reduzida.
+    for (const [w, d] of [[2.4, 0.7], [1.8, 0.6], [1.2, 0.5], [0.8, 0.45]] as const) {
+      if (box(0, 0, w, 1.0, d, 0x5b6a80, floorY, 0.12)) break;
+    }
+  }
+  group.userData.obstacles = obstacles;
+  group.userData.furnitureAABBs = obstacles;
+  group.userData.obstacleRects = obstacleRects;
+  group.userData.floorY = floorY;
+  group.userData.wallHeight = wallH;
 
   // Atendente virtual atrás do balcão (futuro agente de IA ou humano
   // em home office — ver docs/PARCEIROS.md). Uniforme por tipo de ponto.
@@ -1850,12 +2320,30 @@ export function buildInterior(e: Enterable): THREE.Group {
     igreja: { shirt: 0xf7f3e8, pants: 0x4a4238, skin: 0xa06a42 },
     generico: { shirt: 0x5b6a80, pants: 0x2c3138, skin: 0x8d5524 },
   };
-  const attendantSpots: [number, number][] =
-    e.kind === "mercado" ? [[4.6, 0], [4.6, 1.6], [-3.9, 0]]
-    : e.kind === "igreja" ? [[3.4, 2.6], [3.4, -2.6], [1.8, 2.8]]
-    : [[4.85, 0], [4.7, 1.1], [4.7, -1.1], [4.2, 0]];
-  for (const [du, dv] of attendantSpots) {
-    if (!inside(du, dv)) continue;
+  // Ordem importa: mercado fica perto do caixa (du=-5, junto à porta),
+  // restaurante entre balcão e prateleira com folga; os últimos pontos
+  // são o corredor central, para planta pequena não ficar sem atendente.
+  const attendantSpots: [number, number][] = [
+    ...(e.kind === "mercado"
+      ? [[-3.85, 0], [-3.85, 1.4], [-3.85, -1.4], [-3.2, 0]] as [number, number][]
+      : e.kind === "igreja"
+        ? [[3.4, 2.6], [3.4, -2.6], [1.8, 2.8]] as [number, number][]
+        : e.kind === "restaurante"
+          ? [[4.82, 0], [4.82, 1.2], [4.82, -1.2], [4.82, 2.6]] as [number, number][]
+          : [[4.85, 0], [4.7, 1.1], [4.7, -1.1], [4.2, 0]] as [number, number][]),
+    [0, 0], [-2, 0], [2, 0],
+  ];
+  const clearOfFurniture = (du: number, dv: number): boolean => {
+    const mu = mapU(du), mv = mapV(dv);
+    return placedRects.every((r) => {
+      const duOut = Math.max(0, Math.abs(mu - r.mu) - r.halfU);
+      const dvOut = Math.max(0, Math.abs(mv - r.mv) - r.halfV);
+      return Math.hypot(duOut, dvOut) >= 0.34;
+    });
+  };
+  const placeAttendant = (du: number, dv: number): boolean => {
+    if (!inside(du, dv, 0.2, 0.2, 0.15)) return false;
+    if (!clearOfFurniture(du, dv)) return false;
     const attendant = createAvatar(attendantStyles[e.kind]);
     const [ax2, az2] = at(du, dv);
     attendant.group.position.set(ax2, floorY, az2);
@@ -1863,25 +2351,82 @@ export function buildInterior(e: Enterable): THREE.Group {
     attendant.group.rotation.y = Math.atan2(-ux, -uz);
     group.add(attendant.group);
     group.userData.attendant = attendant;
-    break;
+    return true;
+  };
+  let attendantPlaced = attendantSpots.some(([du, dv]) => placeAttendant(du, dv));
+  if (!attendantPlaced) {
+    // Busca em grade perto do ponto preferido (planta pequena/irregular
+    // onde os pontos fixos caem em cima de móvel ou fora da planta).
+    const [prefU, prefV] = attendantSpots[0];
+    const candidates: [number, number][] = [];
+    for (let du = -5; du <= 5; du += 0.8) {
+      for (let dv = -3.2; dv <= 3.2; dv += 0.8) candidates.push([du, dv]);
+    }
+    candidates.sort((a, b) =>
+      Math.hypot(a[0] - prefU, a[1] - prefV) - Math.hypot(b[0] - prefU, b[1] - prefV));
+    attendantPlaced = candidates.some(([du, dv]) => placeAttendant(du, dv));
   }
+  void attendantPlaced;
 
+  // Placa clampada dentro da planta: encolhe com a largura e recua
+  // do fundo até os cantos caberem com margem; nunca fora da parede.
   const sign = createSign(e.place.name);
-  const [sx, sz] = at(4.8, 0);
-  sign.position.set(sx, floorY + Math.min(wallH - 0.7, 3.1), sz);
+  const baseSignScale = THREE.MathUtils.clamp(sV, 0.5, 1);
+  let signPlaced = false;
+  for (const scale of [baseSignScale, baseSignScale * 0.8, 0.4]) {
+    for (let du = 4.8; du >= -4.8 && !signPlaced; du -= 0.4) {
+      if (!inside(du, 0, 0.03, 1.7 * scale, 0.30)) continue;
+      const [sx, sz] = at(du, 0);
+      sign.position.set(sx, 0, sz);
+      sign.scale.setScalar(scale);
+      signPlaced = true;
+    }
+    if (signPlaced) break;
+  }
+  if (!signPlaced) {
+    // Último recurso: grade em du/dv com placa menor e margem fina,
+    // para a placa nunca ficar fora da planta (côncava/estreita).
+    outer: for (const scale of [0.4, 0.3]) {
+      for (let du = 4.8; du >= -4.8; du -= 0.8) {
+        for (const dv of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
+          if (!inside(du, dv, 0.03, 1.7 * scale, 0.05)) continue;
+          const [sx, sz] = at(du, dv);
+          sign.position.set(sx, 0, sz);
+          sign.scale.setScalar(scale);
+          signPlaced = true;
+          break outer;
+        }
+      }
+    }
+  }
+  if (!signPlaced) {
+    const [sx, sz] = at(0, 0);
+    sign.position.set(sx, 0, sz);
+    sign.scale.setScalar(0.3);
+  }
+  sign.position.y = floorY + Math.max(
+    1.6,
+    Math.min(wallH - 0.55, 3.1, wallH - 0.45 * sign.scale.x - 0.05),
+  );
   sign.rotation.y = Math.atan2(-ux, -uz);
   group.add(sign);
 
+  const [ccx, ccz] = at(0, 0);
+  const lightX = pointInPolygon(ccx, ccz, e.polygon) ? ccx : cx;
+  const lightZ = pointInPolygon(ccx, ccz, e.polygon) ? ccz : cz;
   const light = new THREE.PointLight(0xffe6b8, 55, 34, 1.7);
-  light.position.set(cx, floorY + wallH - 0.5, cz);
+  light.position.set(lightX, floorY + wallH - 0.5, lightZ);
   group.add(light);
   const ambient = new THREE.PointLight(0xffffff, 14, 22, 1.8);
   const [ax, az] = at(-3, 0);
-  ambient.position.set(ax, floorY + wallH - 0.6, az);
+  ambient.position.set(
+    pointInPolygon(ax, az, e.polygon) ? ax : lightX,
+    floorY + wallH - 0.6,
+    pointInPolygon(ax, az, e.polygon) ? az : lightZ,
+  );
   group.add(ambient);
   return group;
 }
-
 
 /** Cor do pino por grupo de ponto (legenda no HUD). */
 export const GROUP_COLORS: Record<string, number> = {
@@ -1914,12 +2459,32 @@ export interface Pins {
   update: (focus: THREE.Vector3, camera: THREE.Camera) => number;
 }
 
+export interface PinsOptions {
+  /**
+   * Enterables já associados: o pino do POI vai para sobre a porta
+   * dele, com a ponta acima do teto (base + altura do prédio).
+   * É o que o main deve passar: buildPins(world.pois, { enterables }).
+   */
+  enterables?: Enterable[];
+  /**
+   * Alternativa: Y absoluto do teto de cada ponto (undefined = sem
+   * prédio conhecido). A ponta do pino fica acima desse Y.
+   */
+  heightFor?: (place: PlaceLike, index: number) => number | undefined;
+}
+
 /**
  * Pinos de todos os pontos comerciais/públicos, instanciados (1 draw
  * call para os 239). Sem poluir: só aparecem num raio do jogador,
  * encolhem de perto e somem dentro de interior (controle no main).
+ *
+ * Altura: com `options.enterables` (recomendado) ou `heightFor`, a
+ * ponta do pino fica acima do teto do prédio — antes era place.y+5,4,
+ * dentro do telhado de igreja/prédio alto. Sem opções, usa os campos
+ * opcionais place.pinX/pinY/pinZ/roofY se existirem, senão o padrão
+ * antigo. A chamada atual buildPins(world.pois) continua válida.
  */
-export function buildPins(places: PlaceLike[]): Pins {
+export function buildPins(places: PlaceLike[], options: PinsOptions = {}): Pins {
   const head = new THREE.SphereGeometry(0.42, 14, 10);
   head.translate(0, 1.05, 0);
   const tip = new THREE.ConeGeometry(0.30, 1.05, 14);
@@ -1939,6 +2504,35 @@ export function buildPins(places: PlaceLike[]): Pins {
   });
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
+  // Âncora de cada pino: XZ (porta, se houver enterable) e Y da ponta
+  // (acima do teto). Casamento enterable×place por identidade, id ou
+  // nome+posição.
+  const byPlace = new Map<PlaceLike, Enterable>();
+  const byKey = new Map<string, Enterable>();
+  for (const e of options.enterables ?? []) {
+    byPlace.set(e.place, e);
+    const key = e.place.id ?? `${e.place.name}@${e.place.x.toFixed(1)},${e.place.z.toFixed(1)}`;
+    if (!byKey.has(key)) byKey.set(key, e);
+  }
+  const anchors = places.map((place, i): { x: number; y: number; z: number } => {
+    const key = place.id ?? `${place.name}@${place.x.toFixed(1)},${place.z.toFixed(1)}`;
+    const enterable = byPlace.get(place) ?? byKey.get(key);
+    if (enterable) {
+      return {
+        x: enterable.door.x,
+        // Ponta 0,9 m acima do teto do prédio da porta.
+        y: enterable.base + enterable.height + 0.9,
+        z: enterable.door.z,
+      };
+    }
+    const roofY = options.heightFor?.(place, i) ?? place.roofY;
+    return {
+      x: place.pinX ?? place.x,
+      y: place.pinY ?? (roofY !== undefined ? roofY + 0.9 : place.y + 5.4),
+      z: place.pinZ ?? place.z,
+    };
+  });
+
   const matrix = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
   const pos = new THREE.Vector3();
@@ -1949,8 +2543,8 @@ export function buildPins(places: PlaceLike[]): Pins {
     const camDist = camera.position.distanceTo(focus);
     // Vista de cima/longe: raio maior; andando: só o entorno.
     const radius = THREE.MathUtils.clamp(camDist * 2.6, 260, 2400);
-    places.forEach((place, i) => {
-      const d = Math.hypot(place.x - focus.x, place.z - focus.z);
+    anchors.forEach((anchor, i) => {
+      const d = Math.hypot(anchor.x - focus.x, anchor.z - focus.z);
       if (d > radius) {
         mesh.setMatrixAt(i, hidden);
         return;
@@ -1958,7 +2552,14 @@ export function buildPins(places: PlaceLike[]): Pins {
       visible++;
       const s = THREE.MathUtils.clamp(camDist / 55, 0.38, 9) *
         THREE.MathUtils.clamp(d / 300, 0.7, 1.6);
-      pos.set(place.x, place.y + 5.4 + Math.sin(performance.now() / 700 + i) * 0.18, place.z);
+      // A ponta da geometria fica ~0,11·s abaixo da origem: compensa
+      // para a ponta (com o balanço) nunca mergulhar no teto.
+      pos.set(
+        anchor.x,
+        anchor.y + 0.11 * s + 0.18 +
+          Math.sin(performance.now() / 700 + i) * 0.18,
+        anchor.z,
+      );
       scale.setScalar(s);
       matrix.compose(pos, quat, scale);
       mesh.setMatrixAt(i, matrix);

@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import "./style.css";
 import { buildBuildings, type Building, type Road } from "./buildings";
@@ -104,21 +103,6 @@ sun.shadow.normalBias = 0.45;
 scene.add(sun);
 scene.add(sun.target);
 
-function paintGeometry(
-  geometry: THREE.BufferGeometry,
-  wall: THREE.Color,
-  roof: THREE.Color,
-): THREE.BufferGeometry {
-  const normal = geometry.attributes.normal;
-  const colors = new Float32Array(normal.count * 3);
-  for (let i = 0; i < normal.count; i++) {
-    const color = normal.getY(i) > 0.65 ? roof : wall;
-    colors.set([color.r, color.g, color.b], i * 3);
-  }
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
 function buildTerrain(world: World): THREE.Mesh {
   const t = world.terrain;
   const width = t.maxX - t.minX;
@@ -199,46 +183,176 @@ function groundGrainTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTex
   return { map, bump };
 }
 
+/**
+ * Áreas (parques, mata, praia, quadras...) subdivididas em grade de
+ * 6 m recortada pelo polígono real, seguindo o terreno a +0,28 m.
+ * Antes era uma ShapeGeometry só com altura nos vértices do OSM:
+ * numa ladeira a placa cortava o morro e afundava/flutuava metros.
+ * Cada tipo tem um deslocamento de milímetros (0,26–0,30 m) para
+ * áreas sobrepostas (quadra dentro do parque, piscina no jardim)
+ * não brigarem em z-fighting; água é plano na base da área.
+ */
 function buildAreas(
   world: World,
   heightAt: (x: number, z: number) => number,
 ): THREE.Group {
   const group = new THREE.Group();
-  const geometries: THREE.BufferGeometry[] = [];
   const palette: Record<string, THREE.Color> = {
     park: new THREE.Color(0x5f8a4c), garden: new THREE.Color(0x6c9857),
     wood: new THREE.Color(0x496f42), forest: new THREE.Color(0x496f42),
     grass: new THREE.Color(0x7fa35f), beach: new THREE.Color(0xe2d0a2),
     water: new THREE.Color(0x4d8fae), pitch: new THREE.Color(0x5d9455),
     cemetery: new THREE.Color(0x7d9470), swimming_pool: new THREE.Color(0x4f9dbd),
+    nature_reserve: new THREE.Color(0x4a7a45),
+    tree_row: new THREE.Color(0x5d8a4e),
   };
+  // Ordem de empilhamento: o mais específico fica por cima.
+  const stackRank: Record<string, number> = {
+    wood: 0, forest: 0, nature_reserve: 1, grass: 2, park: 3,
+    cemetery: 4, beach: 5, garden: 6, tree_row: 7, pitch: 8,
+    swimming_pool: 9,
+  };
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
   for (const area of world.areas) {
     const color = palette[area.kind];
-    if (!color) continue;
-    const shape = new THREE.Shape();
-    area.polygon.forEach(([x, z], index) => {
-      if (index === 0) shape.moveTo(x, -z);
-      else shape.lineTo(x, -z);
-    });
-    shape.closePath();
-    try {
-      const geometry = new THREE.ShapeGeometry(shape);
-      geometry.rotateX(-Math.PI / 2);
-      // A área acompanha a ladeira em vez de virar uma placa plana.
-      const position = geometry.attributes.position;
-      for (let i = 0; i < position.count; i++) {
-        position.setY(i, heightAt(position.getX(i), position.getZ(i)) + 0.28);
+    if (!color || area.polygon.length < 3) continue;
+    const lift = 0.26 + (stackRank[area.kind] ?? 3) * 0.004;
+    // Vértices compartilhados dentro da área (normais suaves).
+    const cache = new Map<string, number>();
+    const vertexAt = (x: number, z: number, y: number): number => {
+      const key = `${x.toFixed(3)},${z.toFixed(3)}`;
+      let index = cache.get(key);
+      if (index === undefined) {
+        index = positions.length / 3;
+        cache.set(key, index);
+        positions.push(x, y, z);
+        colors.push(color.r, color.g, color.b);
+        uvs.push(x, z);
       }
-      geometry.computeVertexNormals();
-      geometries.push(paintGeometry(geometry, color, color));
-    } catch { /* ignora polígono inválido */ }
+      return index;
+    };
+    // Leque de triângulos com normal para cima (+y): no plano xz
+    // isso pede área assinada negativa; inverte se vier ao contrário.
+    const addFan = (points: Vec2[], yAt: (x: number, z: number) => number): void => {
+      if (points.length < 3) return;
+      let twiceArea = 0;
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const q = points[(i + 1) % points.length];
+        twiceArea += p[0] * q[1] - q[0] * p[1];
+      }
+      const ordered = twiceArea > 0 ? [...points].reverse() : points;
+      const ids = ordered.map(([x, z]) => vertexAt(x, z, yAt(x, z)));
+      for (let i = 1; i < ids.length - 1; i++) {
+        indices.push(ids[0], ids[i], ids[i + 1]);
+      }
+    };
+
+    if (area.kind === "water") {
+      // Água é plano na base da área, não acompanha a ladeira.
+      const contour = area.polygon.map(([x, z]) => new THREE.Vector2(x, z));
+      const faces = THREE.ShapeUtils.triangulateShape(contour, []);
+      let twiceArea = 0;
+      for (let i = 0; i < area.polygon.length; i++) {
+        const p = area.polygon[i];
+        const q = area.polygon[(i + 1) % area.polygon.length];
+        twiceArea += p[0] * q[1] - q[0] * p[1];
+      }
+      for (const face of faces) {
+        const ids = face.map((i) => {
+          const [x, z] = area.polygon[i];
+          return vertexAt(x, z, area.base + 0.02);
+        });
+        if (twiceArea > 0) indices.push(ids[0], ids[2], ids[1]);
+        else indices.push(ids[0], ids[1], ids[2]);
+      }
+      continue;
+    }
+
+    const cell = 6;
+    const xs = area.polygon.map((p) => p[0]);
+    const zs = area.polygon.map((p) => p[1]);
+    const minX = Math.floor(Math.min(...xs) / cell) * cell;
+    const maxX = Math.max(...xs);
+    const minZ = Math.floor(Math.min(...zs) / cell) * cell;
+    const maxZ = Math.max(...zs);
+    const edges: [Vec2, Vec2][] = area.polygon.map((p, i) => [
+      p, area.polygon[(i + 1) % area.polygon.length],
+    ]);
+    const yAt = (x: number, z: number): number => heightAt(x, z) + lift;
+    // Recorte de Sutherland–Hodgman do polígono contra a célula.
+    const clipToCell = (x0: number, z0: number): Vec2[] => {
+      let poly = area.polygon;
+      const clips: [(p: Vec2) => boolean, (a: Vec2, b: Vec2) => Vec2][] = [
+        [(p) => p[0] >= x0, (a, b) => {
+          const t = (x0 - a[0]) / (b[0] - a[0] || 1);
+          return [x0, a[1] + (b[1] - a[1]) * t];
+        }],
+        [(p) => p[0] <= x0 + cell, (a, b) => {
+          const t = (x0 + cell - a[0]) / (b[0] - a[0] || 1);
+          return [x0 + cell, a[1] + (b[1] - a[1]) * t];
+        }],
+        [(p) => p[1] >= z0, (a, b) => {
+          const t = (z0 - a[1]) / (b[1] - a[1] || 1);
+          return [a[0] + (b[0] - a[0]) * t, z0];
+        }],
+        [(p) => p[1] <= z0 + cell, (a, b) => {
+          const t = (z0 + cell - a[1]) / (b[1] - a[1] || 1);
+          return [a[0] + (b[0] - a[0]) * t, z0 + cell];
+        }],
+      ];
+      for (const [inside, intersect] of clips) {
+        const next: Vec2[] = [];
+        for (let i = 0; i < poly.length; i++) {
+          const current = poly[i];
+          const previous = poly[(i + poly.length - 1) % poly.length];
+          const currentIn = inside(current);
+          const previousIn = inside(previous);
+          if (currentIn && !previousIn) next.push(intersect(previous, current));
+          if (currentIn) next.push(current);
+          else if (previousIn) next.push(intersect(previous, current));
+        }
+        poly = next;
+        if (!poly.length) break;
+      }
+      return poly;
+    };
+
+    for (let z0 = minZ; z0 < maxZ; z0 += cell) {
+      // Arestas que podem cruzar esta faixa de células.
+      const rowEdges = edges.filter(([a, b]) =>
+        Math.min(a[1], b[1]) <= z0 + cell && Math.max(a[1], b[1]) >= z0);
+      for (let x0 = minX; x0 < maxX; x0 += cell) {
+        const boundary = rowEdges.some(([a, b]) =>
+          Math.min(a[0], b[0]) <= x0 + cell && Math.max(a[0], b[0]) >= x0);
+        if (boundary) {
+          addFan(clipToCell(x0, z0), yAt);
+        } else if (pointInPolygon(x0 + cell / 2, z0 + cell / 2, area.polygon)) {
+          addFan(
+            [[x0, z0], [x0 + cell, z0], [x0 + cell, z0 + cell], [x0, z0 + cell]],
+            yAt,
+          );
+        }
+      }
+    }
   }
-  if (geometries.length) {
+
+  if (indices.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
     const grain = groundGrainTexture();
     grain.map.repeat.set(0.14, 0.14);
     grain.bump.repeat.set(0.14, 0.14);
     const mesh = new THREE.Mesh(
-      mergeGeometries(geometries, false)!,
+      geometry,
       new THREE.MeshStandardMaterial({
         vertexColors: true, roughness: 1,
         map: grain.map, bumpMap: grain.bump, bumpScale: 0.25,
@@ -281,50 +395,261 @@ async function main(): Promise<void> {
     );
   };
 
+  // Superfície pisável: o terreno cru fica 0,34 m abaixo da pista,
+  // 0,48 m abaixo da calçada e 0,28 m abaixo das áreas — sem isso
+  // pés e rodas afundam nessas alturas. A classificação aproxima a
+  // fita real de streets.ts pela distância ao eixo da via (meia-pista
+  // e calçada nominais por classe) e pelo polígono das áreas; vale a
+  // superfície mais alta desenhada no ponto (calçada > pista > área).
+  const PEDESTRIAN_KINDS = new Set(["footway", "path", "steps", "pedestrian", "cycleway"]);
+  const MAJOR_KINDS = new Set([
+    "primary", "primary_link", "secondary", "secondary_link",
+    "tertiary", "trunk", "trunk_link", "busway",
+  ]);
+  interface SurfaceSegment {
+    ax: number; az: number; bx: number; bz: number;
+    half: number; walk: number; name: string | null; pedestrian: boolean;
+  }
+  const surfaceSegments: SurfaceSegment[] = [];
+  const surfaceGrid = new Map<string, number[]>();
+  const SURFACE_CELL = 24;
+  for (const road of world.roads) {
+    const half = road.width / 2;
+    const walk = PEDESTRIAN_KINDS.has(road.kind) || road.kind === "service"
+      ? 0
+      : MAJOR_KINDS.has(road.kind) ? 2.3 : 1.5;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i];
+      const b = road.points[i + 1];
+      const index = surfaceSegments.length;
+      surfaceSegments.push({
+        ax: a[0], az: a[2], bx: b[0], bz: b[2], half, walk,
+        name: road.name, pedestrian: PEDESTRIAN_KINDS.has(road.kind),
+      });
+      const pad = half + walk + 0.5;
+      for (let cx = Math.floor((Math.min(a[0], b[0]) - pad) / SURFACE_CELL);
+           cx <= Math.floor((Math.max(a[0], b[0]) + pad) / SURFACE_CELL); cx++) {
+        for (let cz = Math.floor((Math.min(a[2], b[2]) - pad) / SURFACE_CELL);
+             cz <= Math.floor((Math.max(a[2], b[2]) + pad) / SURFACE_CELL); cz++) {
+          const key = `${cx},${cz}`;
+          const list = surfaceGrid.get(key) ?? [];
+          list.push(index);
+          surfaceGrid.set(key, list);
+        }
+      }
+    }
+  }
+  const AREA_KINDS = new Set([
+    "park", "garden", "wood", "forest", "grass", "beach", "water",
+    "pitch", "cemetery", "swimming_pool", "nature_reserve", "tree_row",
+  ]);
+  const surfaceAreas = world.areas
+    .filter((area) => AREA_KINDS.has(area.kind))
+    .map((area) => ({
+      area,
+      minX: Math.min(...area.polygon.map((p) => p[0])),
+      maxX: Math.max(...area.polygon.map((p) => p[0])),
+      minZ: Math.min(...area.polygon.map((p) => p[1])),
+      maxZ: Math.max(...area.polygon.map((p) => p[1])),
+    }));
+  const segmentDistance2 = (
+    x: number, z: number, s: SurfaceSegment,
+  ): number => {
+    const dx = s.bx - s.ax;
+    const dz = s.bz - s.az;
+    const len2 = dx * dx + dz * dz || 1;
+    const tt = THREE.MathUtils.clamp(((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
+    return (x - (s.ax + dx * tt)) ** 2 + (z - (s.az + dz * tt)) ** 2;
+  };
+  const surfaceY = (x: number, z: number): number => {
+    const ground = heightAt(x, z);
+    let lift = 0;
+    const key = `${Math.floor(x / SURFACE_CELL)},${Math.floor(z / SURFACE_CELL)}`;
+    for (const index of surfaceGrid.get(key) ?? []) {
+      const s = surfaceSegments[index];
+      const reach = s.half + s.walk;
+      const d2 = segmentDistance2(x, z, s);
+      if (d2 <= s.half * s.half) lift = Math.max(lift, 0.34);
+      else if (s.walk > 0 && d2 <= reach * reach) lift = Math.max(lift, 0.48);
+      if (lift >= 0.48) return ground + lift;
+    }
+    if (lift > 0) return ground + lift;
+    for (const { area, minX, maxX, minZ, maxZ } of surfaceAreas) {
+      if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+      if (!pointInPolygon(x, z, area.polygon)) continue;
+      if (area.kind === "water") return area.base + 0.02;
+      lift = Math.max(lift, 0.28);
+    }
+    return ground + lift;
+  };
+
   scene.add(buildTerrain(world));
   scene.add(buildAreas(world, heightAt));
   scene.add(buildStreets(world.roads, heightAt, world.buildings));
   scene.add(buildBuildings(world.buildings, world.roads, heightAt));
-  scene.add(buildVegetation(world.areas, heightAt, world.buildings));
+  scene.add(buildVegetation(world.areas, heightAt, world.buildings, world.roads));
   scene.add(buildStreetLights(world.roads, heightAt, world.buildings));
 
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
   const collision = new CollisionWorld(world.buildings);
   const enterables = buildEnterables(
-    [...world.pois, ...world.landmarks], collision, world.roads, heightAt,
+    [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
   scene.add(buildDoorMarkers(enterables));
 
   // Fase 4: pinos de todos os pontos comerciais/públicos por grupo.
-  const pins = buildPins(world.pois);
+  const pins = buildPins(world.pois, { enterables });
   scene.add(pins.mesh);
   let showPins = true;
   let pinsVisible = 0;
 
   const avatar = createAvatar({ hero: true });
   const player = avatar.group;
-  player.position.set(start.x, heightAt(start.x, start.z), start.z);
-  collision.resolve(player.position, 0.45);
-  player.position.y = heightAt(player.position.x, player.position.z);
   scene.add(player);
 
   const car = createCar();
-  // Carro estacionado perto dos Quatro Cantos, sobre a rua mais próxima.
-  {
-    let bx = start.x + 14, bz = start.z + 10, best = Infinity;
-    for (const road of world.roads) {
-      for (const p of road.points) {
-        const d = (p[0] - (start.x + 16)) ** 2 + (p[2] - (start.z + 12)) ** 2;
-        if (d < best) { best = d; bx = p[0]; bz = p[2]; }
+  // Yaw primeiro, depois pitch/roll da ladeira: sem YXZ a inclinação
+  // gira junto com a direção e o carro entorta nas curvas em morro.
+  car.group.rotation.order = "YXZ";
+
+  // Colisão do carro como OBB aproximada por dois círculos r=0,85 m
+  // em z=±0,95 m locais. O círculo único r=1,65 de antes deixava a
+  // frente penetrar 0,24 m na parede e criava parede invisível de
+  // 0,84 m nas laterais.
+  const carCircle = new THREE.Vector3();
+  const resolveCarCollision = (): boolean => {
+    const yaw = car.group.rotation.y;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    let hit = false;
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      for (const localZ of [0.95, -0.95]) {
+        carCircle.set(
+          car.group.position.x + fx * localZ,
+          car.group.position.y,
+          car.group.position.z + fz * localZ,
+        );
+        const beforeX = carCircle.x;
+        const beforeZ = carCircle.z;
+        if (collision.resolve(carCircle, 0.85)) {
+          car.group.position.x += carCircle.x - beforeX;
+          car.group.position.z += carCircle.z - beforeZ;
+          hit = moved = true;
+        }
       }
+      if (!moved) break;
     }
-    car.group.position.set(bx, heightAt(bx, bz), bz);
-    collision.resolve(car.group.position, 1.7);
-    car.group.position.y = heightAt(car.group.position.x, car.group.position.z);
-    car.group.rotation.y = Math.atan2(start.x - bx, start.z - bz) + Math.PI / 2;
+    return hit;
+  };
+
+  // Assenta o carro nas quatro rodas: altura, pitch e roll plenos a
+  // partir da superfície nos contatos (eixos do modelo: frente
+  // z=+1,10, traseira z=-1,35, bitola 1,31 m). Sem os fatores de
+  // atenuação antigos (0,85/0,7), que deixavam roda flutuando.
+  const settleCarOnWheels = (snap: boolean, dt = 0): void => {
+    const yaw = car.group.rotation.y;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = fz, rz = -fx; // eixo local +x (esquerda) no mundo
+    const contact = (localX: number, localZ: number): number => surfaceY(
+      car.group.position.x + rx * localX + fx * localZ,
+      car.group.position.z + rz * localX + fz * localZ,
+    );
+    const frontLeft = contact(0.655, 1.10);
+    const frontRight = contact(-0.655, 1.10);
+    const rearLeft = contact(0.655, -1.35);
+    const rearRight = contact(-0.655, -1.35);
+    const front = (frontLeft + frontRight) / 2;
+    const rear = (rearLeft + rearRight) / 2;
+    const left = (frontLeft + rearLeft) / 2;
+    const right = (frontRight + rearRight) / 2;
+    const targetY = rear + (front - rear) * (1.35 / 2.45);
+    const targetPitch = -Math.atan2(front - rear, 2.45);
+    const targetRoll = Math.atan2(left - right, 1.31);
+    if (snap) {
+      car.group.position.y = targetY;
+      car.group.rotation.x = targetPitch;
+      car.group.rotation.z = targetRoll;
+    } else {
+      const k = Math.min(1, dt * 10);
+      car.group.position.y += (targetY - car.group.position.y) * k;
+      car.group.rotation.x += (targetPitch - car.group.rotation.x) * k;
+      car.group.rotation.z += (targetRoll - car.group.rotation.z) * k;
+    }
+  };
+
+  // Avatar andando também colide com o carro estacionado (mesmos
+  // dois círculos + raio do avatar), em vez de atravessar a lataria.
+  const resolvePlayerVsCar = (): void => {
+    const yaw = car.group.rotation.y;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    for (const localZ of [0.95, -0.95]) {
+      const cx = car.group.position.x + fx * localZ;
+      const cz = car.group.position.z + fz * localZ;
+      let dx = player.position.x - cx;
+      let dz = player.position.z - cz;
+      const dist = Math.hypot(dx, dz);
+      const minDist = 0.85 + 0.45;
+      if (dist >= minDist) continue;
+      if (dist < 0.001) { dx = fz; dz = -fx; }
+      else { dx /= dist; dz /= dist; }
+      player.position.x = cx + dx * minDist;
+      player.position.z = cz + dz * minDist;
+    }
+  };
+
+  // Carro estacionado perto dos Quatro Cantos: segmento de via de
+  // veículos mais próximo do ponto-alvo, yaw alinhado à rua e
+  // deslocado para a faixa da direita do sentido de marcha.
+  {
+    const targetX = start.x + 16;
+    const targetZ = start.z + 12;
+    let best: SurfaceSegment | null = null;
+    let bestD2 = Infinity;
+    let projX = targetX, projZ = targetZ;
+    for (const s of surfaceSegments) {
+      if (s.pedestrian) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      if (dx * dx + dz * dz < 64) continue; // segmento curto demais p/ alinhar
+      const d2 = segmentDistance2(targetX, targetZ, s);
+      if (d2 >= bestD2) continue;
+      const len2 = dx * dx + dz * dz || 1;
+      const tt = THREE.MathUtils.clamp(
+        ((targetX - s.ax) * dx + (targetZ - s.az) * dz) / len2, 0, 1,
+      );
+      best = s;
+      bestD2 = d2;
+      projX = s.ax + dx * tt;
+      projZ = s.az + dz * tt;
+    }
+    if (best) {
+      let dirX = best.bx - best.ax;
+      let dirZ = best.bz - best.az;
+      const len = Math.hypot(dirX, dirZ) || 1;
+      dirX /= len; dirZ /= len;
+      // Frente voltada para o lado dos Quatro Cantos ao longo da rua.
+      if (dirX * (start.x - projX) + dirZ * (start.z - projZ) < 0) {
+        dirX = -dirX; dirZ = -dirZ;
+      }
+      const lane = Math.min(best.half * 0.45, 1.7, Math.max(0, best.half - 0.95));
+      // Direita do sentido de marcha (frente +z local, direita = -x).
+      const rightX = -dirZ;
+      const rightZ = dirX;
+      car.group.position.set(projX + rightX * lane, 0, projZ + rightZ * lane);
+      car.group.rotation.y = Math.atan2(dirX, dirZ);
+    } else {
+      car.group.position.set(start.x + 14, 0, start.z + 10);
+    }
+    resolveCarCollision();
+    settleCarOnWheels(true);
   }
   scene.add(car.group);
+
+  player.position.set(start.x, surfaceY(start.x, start.z), start.z);
+  collision.resolve(player.position, 0.45);
+  resolvePlayerVsCar();
+  player.position.y = surfaceY(player.position.x, player.position.z);
   // Modelos 3D reais (GLB CC0 customizados); procedural é o fallback.
   loadHeroModel(avatar).catch(() => undefined);
   loadCarModel(car).catch(() => undefined);
@@ -351,14 +676,21 @@ async function main(): Promise<void> {
   applyAttribution();
   attributionQuery.addEventListener("change", applyAttribution);
 
-  // Rótulos dos pontos de referência.
+  // Rótulos dos pontos de referência, logo acima do telhado
+  // aproximado do prédio do ponto (antes era place.y+18 fixo: alto
+  // demais nos mercados, dentro da torre nas igrejas).
   let showLabels = true;
   const labelItems = world.landmarks.map((place) => {
     const el = document.createElement("div");
     el.className = "label";
     el.textContent = place.name;
     labelsEl.appendChild(el);
-    return { place, el };
+    const building = collision.buildingAt(place.x, place.z) ??
+      collision.nearestBuilding(place.x, place.z, 18);
+    const roofY = building
+      ? Math.max(place.y, building.base + building.height)
+      : place.y + 9;
+    return { place, el, labelY: roofY + 2.5 };
   });
 
   // Estado de jogo (Fase 3).
@@ -396,15 +728,59 @@ async function main(): Promise<void> {
       modeButton.textContent = `Modo: carro · ${carCam}`;
     }
   };
+  // Braços do cockpit (no volante) só fazem sentido na câmera
+  // interior: de fora viram braços flutuando num carro vazio. São
+  // localizados por userData/nome quando o modelo os expõe; o cache
+  // é refeito quando o GLB substitui o cockpit procedural.
+  let cockpitArmCache: { root: THREE.Object3D; arms: THREE.Object3D[] } | null = null;
+  const updateCockpitArms = (): void => {
+    if (!cockpitArmCache || cockpitArmCache.root !== car.cockpit) {
+      const arms: THREE.Object3D[] = [];
+      const hands = (car as { cockpitHands?: THREE.Object3D }).cockpitHands;
+      // Só aceita se ainda estiver na árvore do carro (o GLB troca o
+      // cockpit e a referência antiga fica órfã).
+      if (hands) {
+        let node: THREE.Object3D | null = hands;
+        while (node && node !== car.group) node = node.parent;
+        if (node === car.group) arms.push(hands);
+      }
+      // Grupo das mãos é filho do volante em buildCockpit.
+      for (const child of car.steeringWheel.children) {
+        if (child instanceof THREE.Group && !arms.includes(child)) {
+          arms.push(child);
+        }
+      }
+      const declared = (car.cockpit.userData as { arms?: unknown }).arms;
+      if (Array.isArray(declared)) {
+        for (const item of declared) {
+          if (item instanceof THREE.Object3D) arms.push(item);
+        }
+      }
+      car.cockpit.traverse((obj) => {
+        const data = obj.userData as Record<string, unknown>;
+        if (
+          (data.cockpitArm || data.arm || data.isArm || data.driverArm ||
+            /(cockpit.*arm|driver.*arm|bra[cç]o|\barm\b|hand|m[aã]o)/i.test(obj.name)) &&
+          !arms.includes(obj)
+        ) {
+          arms.push(obj);
+        }
+      });
+      cockpitArmCache = { root: car.cockpit, arms };
+    }
+    const visible = mode === "carro" && carCam === "interior";
+    for (const arm of cockpitArmCache.arms) arm.visible = visible;
+  };
   const toggleCarCam = (): void => {
     if (mode !== "carro") return;
     carCam = carCam === "interior" ? "externa" : "interior";
     // Painel/volante ficam a menos de 0,5 m do olho do motorista.
-    camera.near = carCam === "interior" ? 0.05 : 0.5;
+    camera.near = carCam === "interior" ? 0.08 : 0.5;
     camera.updateProjectionMatrix();
     lookYaw = 0;
     lookPitch = 0;
     updateCameraButtons();
+    updateCockpitArms();
   };
   cameraButton.addEventListener("click", () => toggleCarCam());
   cameraPanelButton.addEventListener("click", () => toggleCarCam());
@@ -431,17 +807,56 @@ async function main(): Promise<void> {
     if (!smallScreen.matches) setPanelOpen(false);
   });
 
+  // Enterable correspondente a um ponto (por id, ou mesmo nome/
+  // coordenada): o teleporte pousa na porta, não dentro do prédio.
+  const enterableForPlace = (place: Place): Enterable | null => {
+    const normalize = (name: string): string =>
+      name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const candidate = (place.id
+      ? enterables.find((e) => e.place.id === place.id)
+      : undefined) ?? enterables.find((e) =>
+      Math.hypot(e.place.x - place.x, e.place.z - place.z) < 1.5 &&
+      (e.place.name === place.name || place.name.startsWith(e.place.name)),
+    );
+    if (!candidate) return null;
+    // POI com categoria é um ponto atendido: pousa na porta.
+    // Landmark sem categoria só pousa na porta se o prédio associado
+    // for ele mesmo (Igreja do Carmo, mercados...); praça/mirante
+    // (Quatro Cantos, Alto da Sé) pousa no próprio ponto.
+    if (place.category) return candidate;
+    const buildingName = candidate.building?.name;
+    if (!buildingName) return null;
+    const a = normalize(place.name);
+    const b = normalize(buildingName);
+    return a.includes(b) || b.includes(a) ? candidate : null;
+  };
+
   const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
     if (inside) exitInterior();
     if (mode === "carro") exitCar();
     mode = "andar";
     modeButton.textContent = "Modo: andar";
     controls.enabled = false;
-    player.position.set(place.x, heightAt(place.x, place.z), place.z);
+    const enterable = enterableForPlace(place);
+    if (enterable) {
+      // Na calçada, de frente para a porta; câmera atrás, para fora.
+      player.position.set(
+        enterable.door.x + enterable.outward[0] * 2.2, 0,
+        enterable.door.z + enterable.outward[1] * 2.2,
+      );
+      if (yawDegrees === undefined) {
+        camYaw = Math.atan2(enterable.outward[0], enterable.outward[1]);
+      }
+      camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 5, 60);
+    } else {
+      player.position.set(place.x, 0, place.z);
+      camDist = THREE.MathUtils.clamp(distance, 5, 60);
+    }
     collision.resolve(player.position, 0.45);
-    player.position.y = heightAt(player.position.x, player.position.z);
+    resolvePlayerVsCar();
+    player.position.y = surfaceY(player.position.x, player.position.z);
     velY = 0;
-    camDist = THREE.MathUtils.clamp(distance, 5, 60);
+    grounded = true;
     if (yawDegrees !== undefined) camYaw = THREE.MathUtils.degToRad(yawDegrees);
     player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
     // Teleporte: câmera já nasce atrás do avatar (sem voo de convergência).
@@ -450,6 +865,8 @@ async function main(): Promise<void> {
       player.position.y + 1.75 + Math.sin(camPitch) * camDist,
       player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
     );
+    const cameraFloor = surfaceY(camera.position.x, camera.position.z) + 0.7;
+    if (camera.position.y < cameraFloor) camera.position.y = cameraFloor;
     camera.lookAt(player.position.x, player.position.y + 1.75, player.position.z);
     streetEl.textContent = place.name;
   };
@@ -579,18 +996,168 @@ async function main(): Promise<void> {
   };
 
   // --- Interações: entrar/sair de prédios e do carro ---
+  // Linha de vista até a porta/carro: sem ela o prompt de entrar
+  // aparecia através da parede, do outro lado do prédio. Usa método
+  // do CollisionWorld se ele existir; senão amostra buildingAt ao
+  // longo do segmento (ignorando as pontas junto ao avatar/porta).
+  const hasLineOfSight = (
+    x1: number, z1: number, x2: number, z2: number,
+  ): boolean => {
+    const api = collision as unknown as Record<string, unknown>;
+    for (const name of ["hasLineOfSight", "lineOfSight", "isVisible", "canSee"]) {
+      const fn = api[name];
+      if (typeof fn !== "function") continue;
+      try {
+        const result = (fn as (...args: number[]) => unknown)
+          .call(collision, x1, z1, x2, z2);
+        if (typeof result === "boolean") return result;
+      } catch { /* cai para a amostragem */ }
+    }
+    for (const name of ["segmentBlocked", "isBlocked", "raycastBlocked"]) {
+      const fn = api[name];
+      if (typeof fn !== "function") continue;
+      try {
+        const result = (fn as (...args: number[]) => unknown)
+          .call(collision, x1, z1, x2, z2);
+        if (typeof result === "boolean") return !result;
+      } catch { /* cai para a amostragem */ }
+    }
+    const dist = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.ceil(dist / 0.6));
+    for (let i = 1; i < steps; i++) {
+      const tt = i / steps;
+      if (dist * tt < 0.5 || dist * (1 - tt) < 0.8) continue;
+      if (collision.buildingAt(x1 + (x2 - x1) * tt, z1 + (z2 - z1) * tt)) {
+        return false;
+      }
+    }
+    return true;
+  };
   const nearestEnterable = (): Enterable | null => {
     let best: Enterable | null = null;
     let bestD = 4.2;
     for (const e of enterables) {
       const d = Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z);
-      if (d < bestD) { bestD = d; best = e; }
+      if (d >= bestD) continue;
+      if (!hasLineOfSight(player.position.x, player.position.z, e.door.x, e.door.z)) {
+        continue;
+      }
+      bestD = d;
+      best = e;
     }
     return best;
   };
   const nearCar = (): boolean =>
     Math.hypot(car.group.position.x - player.position.x,
-      car.group.position.z - player.position.z) < 4.5;
+      car.group.position.z - player.position.z) < 4.5 &&
+    hasLineOfSight(
+      player.position.x, player.position.z,
+      car.group.position.x, car.group.position.z,
+    );
+
+  // Colisão com os móveis do interior, se o grupo expuser os
+  // obstáculos (userData.obstacleRects orientados, ou AABBs em
+  // userData.aabbs/obstacles/furnitureAABBs). Círculo do avatar
+  // r=0,45 m empurrado para fora de cada retângulo.
+  const resolveInteriorFurniture = (): void => {
+    if (!interiorGroup) return;
+    const data = interiorGroup.userData as Record<string, unknown>;
+    const radius = 0.45;
+    const rects = data.obstacleRects;
+    if (Array.isArray(rects) && rects.length) {
+      for (const item of rects) {
+        const r = item as {
+          centerX: number; centerZ: number; halfU: number; halfV: number;
+          ux: number; uz: number; vx: number; vz: number;
+          minY?: number; maxY?: number;
+        };
+        if (r.maxY !== undefined && player.position.y > r.maxY - 0.05) continue;
+        if (r.minY !== undefined && r.minY > player.position.y + 1.7) continue;
+        const relX = player.position.x - r.centerX;
+        const relZ = player.position.z - r.centerZ;
+        const du = relX * r.ux + relZ * r.uz;
+        const dv = relX * r.vx + relZ * r.vz;
+        const cu = THREE.MathUtils.clamp(du, -r.halfU, r.halfU);
+        const cv = THREE.MathUtils.clamp(dv, -r.halfV, r.halfV);
+        if (cu === du && cv === dv) {
+          // Centro dentro do móvel: sai pelo lado mais próximo.
+          const penU = r.halfU - Math.abs(du);
+          const penV = r.halfV - Math.abs(dv);
+          if (penU < penV) {
+            const push = (penU + radius) * (du >= 0 ? 1 : -1);
+            player.position.x += r.ux * push;
+            player.position.z += r.uz * push;
+          } else {
+            const push = (penV + radius) * (dv >= 0 ? 1 : -1);
+            player.position.x += r.vx * push;
+            player.position.z += r.vz * push;
+          }
+          continue;
+        }
+        const closestX = r.centerX + r.ux * cu + r.vx * cv;
+        const closestZ = r.centerZ + r.uz * cu + r.vz * cv;
+        let dx = player.position.x - closestX;
+        let dz = player.position.z - closestZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= radius || dist < 0.0001) continue;
+        dx /= dist; dz /= dist;
+        player.position.x = closestX + dx * radius;
+        player.position.z = closestZ + dz * radius;
+      }
+      return;
+    }
+    const aabbs = data.aabbs ?? data.obstacles ?? data.furnitureAABBs;
+    if (!Array.isArray(aabbs)) return;
+    for (const item of aabbs) {
+      let minX = NaN, maxX = NaN, minZ = NaN, maxZ = NaN;
+      let minY: number | undefined;
+      let maxY: number | undefined;
+      if (Array.isArray(item) && item.length >= 4) {
+        [minX, minZ, maxX, maxZ] = item as number[];
+      } else if (item && typeof item === "object") {
+        const box = item as {
+          min?: { x: number; y?: number; z: number };
+          max?: { x: number; y?: number; z: number };
+          minX?: number; maxX?: number; minZ?: number; maxZ?: number;
+          minY?: number; maxY?: number;
+        };
+        if (box.min && box.max) {
+          minX = box.min.x; maxX = box.max.x;
+          minZ = box.min.z; maxZ = box.max.z;
+          minY = box.min.y; maxY = box.max.y;
+        } else {
+          minX = box.minX ?? NaN; maxX = box.maxX ?? NaN;
+          minZ = box.minZ ?? NaN; maxZ = box.maxZ ?? NaN;
+          minY = box.minY; maxY = box.maxY;
+        }
+      }
+      if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) continue;
+      if (maxY !== undefined && player.position.y > maxY - 0.05) continue;
+      if (minY !== undefined && minY > player.position.y + 1.7) continue;
+      const closestX = THREE.MathUtils.clamp(player.position.x, minX, maxX);
+      const closestZ = THREE.MathUtils.clamp(player.position.z, minZ, maxZ);
+      let dx = player.position.x - closestX;
+      let dz = player.position.z - closestZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist >= radius) continue;
+      if (dist < 0.0001) {
+        // Dentro da caixa: sai pelo lado de menor penetração.
+        const pens: [number, number, number][] = [
+          [player.position.x - minX, -1, 0],
+          [maxX - player.position.x, 1, 0],
+          [player.position.z - minZ, 0, -1],
+          [maxZ - player.position.z, 0, 1],
+        ];
+        pens.sort((a, b) => a[0] - b[0]);
+        player.position.x += pens[0][1] * (pens[0][0] + radius);
+        player.position.z += pens[0][2] * (pens[0][0] + radius);
+        continue;
+      }
+      dx /= dist; dz /= dist;
+      player.position.x = closestX + dx * radius;
+      player.position.z = closestZ + dz * radius;
+    }
+  };
 
   function enterInterior(e: Enterable): void {
     inside = e;
@@ -606,6 +1173,9 @@ async function main(): Promise<void> {
     player.rotation.y = Math.atan2(-ox, -oz);
     camYaw = Math.atan2(ox, oz);
     camDist = 6; camPitch = 0.22;
+    // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
+    camera.near = 0.08;
+    camera.updateProjectionMatrix();
     velY = 0;
     streetEl.textContent = e.place.name;
   }
@@ -620,8 +1190,15 @@ async function main(): Promise<void> {
       e.door.x + e.outward[0] * 1.6, 0, e.door.z + e.outward[1] * 1.6,
     );
     collision.resolve(player.position, 0.45, e.building?.id);
-    player.position.y = heightAt(player.position.x, player.position.z);
-    camYaw = Math.atan2(-e.outward[0], -e.outward[1]);
+    resolvePlayerVsCar();
+    player.position.y = surfaceY(player.position.x, player.position.z);
+    // Câmera para fora do prédio (offset no sentido da porta), em
+    // vez de nascer dentro da parede atrás do avatar.
+    camYaw = Math.atan2(e.outward[0], e.outward[1]);
+    camDist = Math.max(camDist, 7);
+    player.rotation.y = Math.atan2(e.outward[0], e.outward[1]);
+    camera.near = 0.5;
+    camera.updateProjectionMatrix();
   }
   function enterCar(): void {
     mode = "carro";
@@ -630,6 +1207,7 @@ async function main(): Promise<void> {
     camDist = Math.max(camDist, 13);
     speedEl.style.display = "block";
     updateCameraButtons();
+    updateCockpitArms();
   }
   function exitCar(): void {
     mode = "andar";
@@ -637,7 +1215,8 @@ async function main(): Promise<void> {
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), car.group.rotation.y);
     player.position.copy(car.group.position).addScaledVector(side, 2.2);
     collision.resolve(player.position, 0.45);
-    player.position.y = heightAt(player.position.x, player.position.z);
+    resolvePlayerVsCar();
+    player.position.y = surfaceY(player.position.x, player.position.z);
     player.visible = true;
     carSpeed = 0;
     carCam = "externa";
@@ -646,6 +1225,7 @@ async function main(): Promise<void> {
     modeButton.textContent = "Modo: andar";
     speedEl.style.display = "none";
     updateCameraButtons();
+    updateCockpitArms();
   }
   function toggleFly(): void {
     if (mode === "voar") {
@@ -743,9 +1323,18 @@ async function main(): Promise<void> {
   drawMinimap(world, player, car.group, showPins);
   const minimap = document.querySelector<HTMLCanvasElement>("#minimap")!;
   minimap.addEventListener("click", (event) => {
+    // Inverso exato do desenho (escala uniforme + letterbox),
+    // convertendo o clique CSS para pixels do canvas.
     const rect = minimap.getBoundingClientRect();
-    const x = t.minX + ((event.clientX - rect.left) / rect.width) * (t.maxX - t.minX);
-    const z = t.minZ + ((event.clientY - rect.top) / rect.height) * (t.maxZ - t.minZ);
+    const px = (event.clientX - rect.left) * (minimap.width / rect.width);
+    const py = (event.clientY - rect.top) * (minimap.height / rect.height);
+    const { scale, offsetX, offsetY } = minimapTransform(world, minimap);
+    const x = THREE.MathUtils.clamp(
+      t.minX + (px - offsetX) / scale, t.minX + 6, t.maxX - 6,
+    );
+    const z = THREE.MathUtils.clamp(
+      t.minZ + (py - offsetY) / scale, t.minZ + 6, t.maxZ - 6,
+    );
     flyTo({ name: "Ponto no mapa", x, y: heightAt(x, z), z, lat: 0, lon: 0 }, 220, 150);
   });
 
@@ -795,21 +1384,26 @@ async function main(): Promise<void> {
   joystickEl.addEventListener("pointerup", endJoystick);
   joystickEl.addEventListener("pointercancel", endJoystick);
 
-  // Rua nomeada mais próxima do avatar.
-  const namedPoints = world.roads
-    .filter((road) => road.name)
-    .flatMap((road) => road.points.map((p) => ({ name: road.name!, x: p[0], z: p[2] })));
+  // Rua nomeada mais próxima do avatar, por distância ao segmento
+  // (não ao vértice: no meio de um trecho longo o vértice mais
+  // próximo pode ser de outra rua). Limiar de 35 m: além disso o
+  // rótulo volta ao nome do sítio em vez de inventar uma rua.
+  const namedSegments = surfaceSegments.filter((s) => s.name);
   let lastStreetCheck = 0;
   const updateStreet = (now: number): void => {
     if (now - lastStreetCheck < 350) return;
     lastStreetCheck = now;
     let best = "";
-    let bestDistance = Infinity;
-    for (const point of namedPoints) {
-      const d = (point.x - player.position.x) ** 2 + (point.z - player.position.z) ** 2;
-      if (d < bestDistance) { bestDistance = d; best = point.name; }
+    let bestDistance2 = Infinity;
+    for (const segment of namedSegments) {
+      const d2 = segmentDistance2(player.position.x, player.position.z, segment);
+      if (d2 < bestDistance2) { bestDistance2 = d2; best = segment.name!; }
     }
-    if (!inside && best && bestDistance < 90 ** 2) streetEl.textContent = best;
+    if (!inside) {
+      streetEl.textContent = best && bestDistance2 <= 35 ** 2
+        ? best
+        : "Sítio Histórico";
+    }
     const lat = world.meta.origin.lat - player.position.z / 110574;
     const lon = world.meta.origin.lon +
       player.position.x / (111320 * Math.cos(world.meta.origin.lat * Math.PI / 180));
@@ -849,9 +1443,10 @@ async function main(): Promise<void> {
     enterCar();
     if (params.get("cam") === "interior") {
       carCam = "interior";
-      camera.near = 0.05;
+      camera.near = 0.08;
       camera.updateProjectionMatrix();
       updateCameraButtons();
+      updateCockpitArms();
     }
     carSpeed = Number(params.get("speed")) || 0;
   } else if (wantedMode === "inside") {
@@ -906,39 +1501,50 @@ async function main(): Promise<void> {
       }
       controls.update();
     } else if (mode === "carro") {
-      // Dirigir: acelerar/frear/ré + direção proporcional à velocidade.
+      // Dirigir: modelo bicicleta com entre-eixos real de 2,45 m.
+      // Arrasto coerente com o teto: aceleração/arrasto = velocidade
+      // terminal (7,5/0,35 ≈ 21 m/s normal; 10,5/0,35 = 30 m/s com
+      // Shift). Antes o arrasto travava em ~20 m/s e o teto de
+      // 30 m/s do Shift era inalcançável.
       const throttle = inputY;
-      const accel = throttle > 0 ? 11 : throttle < 0 ? (carSpeed > 0.5 ? -22 : -7) : 0;
+      const accel = throttle > 0
+        ? (running ? 10.5 : 7.5) * throttle
+        : throttle < 0 ? (carSpeed > 0.5 ? -22 : -7) : 0;
       carSpeed += accel * dt;
-      carSpeed -= carSpeed * 0.55 * dt; // arrasto
+      carSpeed -= carSpeed * 0.35 * dt; // arrasto
       if (!throttle && Math.abs(carSpeed) < 0.4) carSpeed = 0;
       carSpeed = THREE.MathUtils.clamp(carSpeed, -9, running ? 30 : 21);
-      const steerTarget = -inputX * 0.55;
+      // Esterço máximo ~0,42 rad em baixa, caindo com a velocidade
+      // (sem o degrau antigo de 0,62 acima de 14 m/s).
+      const steerMax = 0.42 / (1 + (Math.abs(carSpeed) / 14) ** 2);
+      const steerTarget = -inputX * steerMax;
       carSteer += (steerTarget - carSteer) * Math.min(1, dt * 8);
       if (Math.abs(carSpeed) > 0.05) {
-        car.group.rotation.y +=
-          (carSpeed / 2.75) * Math.tan(carSteer) * dt *
-          (Math.abs(carSpeed) > 14 ? 0.62 : 1);
+        car.group.rotation.y += (carSpeed / 2.45) * Math.tan(carSteer) * dt;
       }
       const heading = car.group.rotation.y;
       car.group.position.x += Math.sin(heading) * carSpeed * dt;
       car.group.position.z += Math.cos(heading) * carSpeed * dt;
       car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
       car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
-      if (collision.resolve(car.group.position, 1.65)) carSpeed *= 0.35;
-      const groundY = heightAt(car.group.position.x, car.group.position.z);
-      car.group.position.y += (groundY - car.group.position.y) * Math.min(1, dt * 10);
-      // Inclinação seguindo a ladeira.
-      const fx = Math.sin(heading), fz = Math.cos(heading);
-      const hFront = heightAt(car.group.position.x + fx * 2, car.group.position.z + fz * 2);
-      const hBack = heightAt(car.group.position.x - fx * 2, car.group.position.z - fz * 2);
-      const hLeft = heightAt(car.group.position.x - fz * 1.2, car.group.position.z + fx * 1.2);
-      const hRight = heightAt(car.group.position.x + fz * 1.2, car.group.position.z - fx * 1.2);
-      car.group.rotation.x = -Math.atan2(hFront - hBack, 4) * 0.85;
-      car.group.rotation.z = Math.atan2(hRight - hLeft, 2.4) * 0.7;
-      for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.34) * dt;
-      for (const pivot of car.frontPivots) pivot.rotation.y = carSteer;
-      car.steeringWheel.rotation.z = -carSteer * 2.4;
+      if (resolveCarCollision()) carSpeed *= 0.35;
+      settleCarOnWheels(false, dt);
+      for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.333) * dt;
+      // Ackermann: a roda interna esterça mais que a externa.
+      const track = car.frontPivots.length >= 2
+        ? Math.abs(car.frontPivots[0].position.x - car.frontPivots[1].position.x) || 1.31
+        : 1.31;
+      for (const pivot of car.frontPivots) {
+        if (Math.abs(carSteer) < 0.001) {
+          pivot.rotation.y = carSteer;
+          continue;
+        }
+        const turnRadius = 2.45 / Math.tan(Math.abs(carSteer));
+        const inner = Math.sign(pivot.position.x) === Math.sign(carSteer);
+        const radius = Math.max(0.6, turnRadius + (inner ? -track / 2 : track / 2));
+        pivot.rotation.y = Math.sign(carSteer) * Math.atan2(2.45, radius);
+      }
+      car.steeringWheel.rotation.z = -carSteer * 2.8;
       player.position.copy(car.group.position);
       speedEl.innerHTML =
         `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b><span>km/h</span>`;
@@ -972,12 +1578,15 @@ async function main(): Promise<void> {
       player.position.z = THREE.MathUtils.clamp(player.position.z, t.minZ + 4, t.maxZ - 4);
       if (inside) {
         collision.resolveInside(player.position, inside.polygon, 0.85);
+        resolveInteriorFurniture();
+        collision.resolveInside(player.position, inside.polygon, 0.85);
       } else {
         collision.resolve(player.position, 0.45);
+        resolvePlayerVsCar();
       }
       const floorY = inside
         ? inside.base + 0.16
-        : heightAt(player.position.x, player.position.z);
+        : surfaceY(player.position.x, player.position.z);
       if (jumpQueued && grounded) {
         velY = 5.6;
         grounded = false;
@@ -1002,11 +1611,19 @@ async function main(): Promise<void> {
 
     // Câmera interior: primeira pessoa no banco do motorista, com
     // painel/volante/capô no quadro e olhar arrastando.
+    // GLB pode ter substituído o cockpit: re-localiza os braços.
+    if (!cockpitArmCache || cockpitArmCache.root !== car.cockpit) {
+      updateCockpitArms();
+    }
+
     if (mode === "carro" && carCam === "interior") {
       car.group.updateMatrixWorld();
-      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.28, -0.20));
+      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.27, -0.20));
+      // Sinal do lookYaw: arrastar para a direita olha para a
+      // direita (-x local; motorista fica em +x). Com -sin o olhar
+      // ia para o lado contrário do arrasto.
       const target = car.group.localToWorld(new THREE.Vector3(
-        0.38 - Math.sin(lookYaw) * 9,
+        0.38 + Math.sin(lookYaw) * 9,
         1.28 + Math.tan(lookPitch) * 9 - 0.38,
         -0.20 + Math.cos(lookYaw) * 9,
       ));
@@ -1040,9 +1657,28 @@ async function main(): Promise<void> {
         }
       }
       const desired = focus.clone().addScaledVector(dir, dist);
-      const minY = heightAt(desired.x, desired.z) + 0.7;
-      if (!inside && desired.y < minY) desired.y = minY;
-      camera.position.lerp(desired, Math.min(1, dt * 9));
+      if (inside) {
+        // Câmera do interior nunca atravessa o teto: teto a
+        // wallH-0,3 m do piso (altura exposta pelo grupo do
+        // interior, ou a mesma fórmula de buildInterior).
+        const data = interiorGroup?.userData as
+          { wallHeight?: number; wallH?: number; floorY?: number } | undefined;
+        const wallH = data?.wallHeight ?? data?.wallH ?? (inside.kind === "igreja"
+          ? Math.min(Math.max(inside.height - 1, 5), 11)
+          : Math.min(Math.max(inside.height - 0.6, 3), 4.6));
+        const floorY = data?.floorY ?? inside.base + 0.16;
+        desired.y = THREE.MathUtils.clamp(
+          desired.y, floorY + 0.5, floorY + wallH - 0.3,
+        );
+        camera.position.lerp(desired, Math.min(1, dt * 9));
+        camera.position.y = THREE.MathUtils.clamp(
+          camera.position.y, floorY + 0.4, floorY + wallH - 0.3,
+        );
+      } else {
+        const minY = surfaceY(desired.x, desired.z) + 0.7;
+        if (desired.y < minY) desired.y = minY;
+        camera.position.lerp(desired, Math.min(1, dt * 9));
+      }
       camera.lookAt(focus);
       controls.target.copy(focus);
     }
@@ -1084,11 +1720,18 @@ async function main(): Promise<void> {
       .addScaledVector(SUN_DIRECTION, 900);
 
     if (showLabels) {
-      for (const { place, el } of labelItems) {
-        const vector = new THREE.Vector3(place.x, place.y + 18, place.z).project(camera);
-        const visible = vector.z < 1 && Math.abs(vector.x) < 1.05 && Math.abs(vector.y) < 1.05;
+      for (const { place, el, labelY } of labelItems) {
+        const vector = new THREE.Vector3(place.x, labelY, place.z).project(camera);
+        // Fade por distância: cheio até 260 m, some aos 950 m.
+        const dist = camera.position.distanceTo(
+          new THREE.Vector3(place.x, labelY, place.z),
+        );
+        const opacity = THREE.MathUtils.clamp((950 - dist) / (950 - 260), 0, 1);
+        const visible = opacity > 0.02 && vector.z < 1 &&
+          Math.abs(vector.x) < 1.05 && Math.abs(vector.y) < 1.05;
         el.style.display = visible ? "block" : "none";
         if (visible) {
+          el.style.opacity = opacity.toFixed(2);
           el.style.left = `${(vector.x * 0.5 + 0.5) * window.innerWidth}px`;
           el.style.top = `${(-vector.y * 0.5 + 0.5) * window.innerHeight}px`;
         }
@@ -1124,6 +1767,27 @@ async function main(): Promise<void> {
   animate();
 }
 
+/**
+ * Transformação mundo→minimapa com escala uniforme (mesmos px/m em
+ * x e z) e letterbox: o terreno é retangular e o canvas quadrado,
+ * então esticar cada eixo distorcia a cidade. Desenho e clique usam
+ * esta mesma transformação (clique é o inverso exato).
+ */
+function minimapTransform(
+  world: World, canvasEl: HTMLCanvasElement,
+): { scale: number; offsetX: number; offsetY: number } {
+  const t = world.terrain;
+  const scale = Math.min(
+    canvasEl.width / (t.maxX - t.minX),
+    canvasEl.height / (t.maxZ - t.minZ),
+  );
+  return {
+    scale,
+    offsetX: (canvasEl.width - (t.maxX - t.minX) * scale) / 2,
+    offsetY: (canvasEl.height - (t.maxZ - t.minZ) * scale) / 2,
+  };
+}
+
 function drawMinimap(
   world: World, player: THREE.Group, carGroup?: THREE.Group, showPins = true,
 ): void {
@@ -1131,21 +1795,42 @@ function drawMinimap(
   if (!canvasEl) return;
   const ctx = canvasEl.getContext("2d")!;
   const t = world.terrain;
-  const sx = (x: number) => ((x - t.minX) / (t.maxX - t.minX)) * canvasEl.width;
-  const sz = (z: number) => ((z - t.minZ) / (t.maxZ - t.minZ)) * canvasEl.height;
-  ctx.fillStyle = "#dcead7";
+  const { scale, offsetX, offsetY } = minimapTransform(world, canvasEl);
+  const sx = (x: number) => offsetX + (x - t.minX) * scale;
+  const sz = (z: number) => offsetY + (z - t.minZ) * scale;
+  // Fundo do letterbox + retângulo do terreno.
+  ctx.fillStyle = "#c8d8c2";
   ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
+  ctx.fillStyle = "#dcead7";
+  ctx.fillRect(
+    offsetX, offsetY, (t.maxX - t.minX) * scale, (t.maxZ - t.minZ) * scale,
+  );
   // Mar desenhado da própria grade de elevação (altitude <= 0,5 m).
+  // Cada ponto da grade cai em minX+col*dx (dx = largura/(grid-1)):
+  // usar canvas/grid deslocava o mar para oeste conforme a coluna.
   ctx.fillStyle = "#9fd0e8";
-  const cellW = canvasEl.width / t.grid;
-  const cellH = canvasEl.height / t.grid;
+  const dxWorld = (t.maxX - t.minX) / (t.grid - 1);
+  const dzWorld = (t.maxZ - t.minZ) / (t.grid - 1);
+  const cellW = dxWorld * scale;
+  const cellH = dzWorld * scale;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(
+    offsetX, offsetY, (t.maxX - t.minX) * scale, (t.maxZ - t.minZ) * scale,
+  );
+  ctx.clip();
   for (let row = 0; row < t.grid; row++) {
     for (let col = 0; col < t.grid; col++) {
       if (t.heights[row * t.grid + col] <= 0.5) {
-        ctx.fillRect(col * cellW, row * cellH, cellW + 1, cellH + 1);
+        ctx.fillRect(
+          sx(t.minX + col * dxWorld) - cellW / 2,
+          sz(t.minZ + row * dzWorld) - cellH / 2,
+          cellW + 1, cellH + 1,
+        );
       }
     }
   }
+  ctx.restore();
   ctx.strokeStyle = "rgba(90,90,90,.55)";
   ctx.lineWidth = 1;
   for (const road of world.roads) {

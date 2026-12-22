@@ -217,38 +217,99 @@ function buildRig(geometry: THREE.BufferGeometry, material: THREE.Material): Rig
   const pos = geometry.getAttribute("position");
   const skinIndex = new Uint16Array(pos.count * 4);
   const skinWeight = new Float32Array(pos.count * 4);
+  // Pesos contínuos por máscaras aditivas suaves (sem ramos
+  // exclusivos por x/y, que rasgavam a lateral da perna/pé: a
+  // coxa externa |x|≈0,185 e o pé |x|≈0,20 caíam no ramo do
+  // braço). Cada máscara satura em 1 sobre a superfície do
+  // membro (distância à linha central do osso) e só transiciona
+  // nas articulações/tronco; a partição cabeça -> braços ->
+  // pernas -> tronco soma 1 em todo vértice. Simulação sobre a
+  // malha real (script em /tmp, réplica destas fórmulas):
+  // stretch máximo de aresta na marcha 74,8x -> 3,6x.
+  const armLine: [number, number, number][] = [
+    [0.20, 1.44, -0.07], [0.225, 1.30, -0.07], [0.245, 1.17, -0.075],
+    [0.26, 1.05, -0.065], [0.285, 0.94, -0.04], [0.28, 0.80, -0.03],
+    [0.27, 0.725, -0.028],
+  ];
+  const legLine: [number, number, number][] = [
+    [0.10, 0.94, -0.015], [0.105, 0.49, -0.025], [0.11, 0.10, -0.03],
+    [0.11, 0.03, -0.10], [0.125, 0.035, 0.16],
+  ];
+  const lineDistance = (
+    x: number, y: number, z: number,
+    line: [number, number, number][], side: number,
+  ): number => {
+    let best = Infinity;
+    for (let s = 0; s < line.length - 1; s++) {
+      const [ax, ay, az] = line[s];
+      const [bx, by, bz] = line[s + 1];
+      const abx = side * (bx - ax), aby = by - ay, abz = bz - az;
+      const t = THREE.MathUtils.clamp(
+        ((x - side * ax) * abx + (y - ay) * aby + (z - az) * abz)
+          / (abx * abx + aby * aby + abz * abz),
+        0, 1,
+      );
+      const dx = x - (side * ax + abx * t);
+      const dy = y - (ay + aby * t);
+      const dz = z - (az + abz * t);
+      best = Math.min(best, Math.hypot(dx, dy, dz));
+    }
+    return best;
+  };
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i);
-    const side = x >= 0 ? "L" : "R";
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const weights = new Map<string, number>();
     const add = (name: string, w: number) => {
       if (w > 0.001) weights.set(name, (weights.get(name) ?? 0) + w);
     };
-    if (y > 1.44) {
-      // Cabeça/pescoço.
-      const w = smooth(1.44, 1.54, y);
-      add("head", w);
-      add("spine", 1 - w);
-    } else if (Math.abs(x) > 0.175 && y < 1.50) {
-      // Braços: ombro -> cotovelo -> mão.
-      const elbow = smooth(1.24, 1.10, y); // 0 acima, 1 abaixo do cotovelo
-      const shoulderBlend = smooth(0.175, 0.235, Math.abs(x))
-        * smooth(1.52, 1.42, y);
-      add(`upperArm${side}`, shoulderBlend * (1 - elbow));
-      add(`forearm${side}`, shoulderBlend * elbow);
-      add("spine", 1 - shoulderBlend);
-    } else if (y < 1.00) {
-      // Pernas e quadril.
-      const leg = smooth(1.00, 0.90, y);
-      const knee = smooth(0.58, 0.44, y);
-      add(`thigh${side}`, leg * (1 - knee));
-      add(`shin${side}`, leg * knee);
-      add("hips", 1 - leg);
-    } else {
-      const w = smooth(1.00, 1.18, y);
-      add("spine", w);
-      add("hips", 1 - w);
-    }
+    // Cabeça: blend smooth(1,40, 1,50) — o queixo (y≈1,50) fica
+    // 100% no osso head, então a barba presa nele não escorrega
+    // sobre a malha; a elipse horizontal exclui ombros/trapézio.
+    const ellipse = Math.hypot(x / 0.105, (z + 0.005) / 0.135);
+    const head = smooth(1.40, 1.50, y) * (1 - smooth(1.0, 1.75, ellipse));
+    add("head", head);
+    let rest = 1 - head;
+    // Braços: distância à linha ombro->dedos + portão lateral.
+    // Abaixo de y=0,85 o portão exige |x|>0,20 (a mão vive em
+    // |x|≥0,24; a coxa externa, em |x|≤0,20, fica fora) e o
+    // peso é exatamente zero abaixo de y=0,68 (pontas dos dedos
+    // em y≈0,724 já saturam).
+    const armMask = [1, -1].map((side) => {
+      const low = 1 - smooth(0.85, 1.05, y);
+      const handGate = (1 - low) + low * smooth(0.20, 0.24, side * x);
+      return (1 - smooth(0.075, 0.12, lineDistance(x, y, z, armLine, side)))
+        * smooth(0.12, 0.24, side * x)
+        * smooth(0.68, 0.72, y)
+        * handGate;
+    });
+    const armTotal = Math.min(1, armMask[0] + armMask[1]);
+    const elbow = smooth(1.26, 1.08, y); // 0 acima, 1 abaixo do cotovelo
+    ["L", "R"].forEach((side, s) => {
+      const share = armMask[s] / Math.max(armMask[0] + armMask[1], 1e-9);
+      add(`upperArm${side}`, rest * armTotal * share * (1 - elbow));
+      add(`forearm${side}`, rest * armTotal * share * elbow);
+    });
+    rest *= 1 - armTotal;
+    // Pernas: distância à linha quadril->joelho->tornozelo->
+    // calcanhar->dedos (pé inteiro 100% shin); o portão de lado
+    // largo (±0,06) mistura L/R no cavalo sem degrau em x=0.
+    const legMask = [1, -1].map((side) => (
+      (1 - smooth(0.095, 0.16, lineDistance(x, y, z, legLine, side)))
+      * (1 - smooth(0.98, 1.06, y))
+      * smooth(-0.06, 0.06, side * x)
+    ));
+    const legTotal = Math.min(1, legMask[0] + legMask[1]);
+    const knee = smooth(0.60, 0.42, y); // 0 acima, 1 abaixo do joelho
+    ["L", "R"].forEach((side, s) => {
+      const share = legMask[s] / Math.max(legMask[0] + legMask[1], 1e-9);
+      add(`thigh${side}`, rest * legTotal * share * (1 - knee));
+      add(`shin${side}`, rest * legTotal * share * knee);
+    });
+    rest *= 1 - legTotal;
+    // Tronco restante: quadril embaixo, coluna em cima.
+    const spine = smooth(0.98, 1.20, y);
+    add("spine", rest * spine);
+    add("hips", rest * (1 - spine));
     const sorted = [...weights.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const total = sorted.reduce((s, [, w]) => s + w, 0) || 1;
     sorted.forEach(([name, w], k) => {
@@ -274,7 +335,10 @@ function buildRig(geometry: THREE.BufferGeometry, material: THREE.Material): Rig
  * Medidas da malha: peito z≈0,09 em y=1,32 e z≈0,05 em y=1,42,
  * pescoço x±0,07 em y≈1,48; pulsos centrados em (±0,285; 0,94;
  * -0,04) com raio ≈0,035. Osso spine em y=1,16, forearm em
- * (±0,27; 1,17).
+ * (±0,27; 1,17). Conferido contra os pesos novos: peito na
+ * altura do cordão/cruz é 100% spine e mão/pulso é 100%
+ * forearm, então os acessórios acompanham a malha sem
+ * escorregar (cabelo/barba/orelhas idem no head, queixo 100%).
  */
 function addAccessories(rig: Rig): void {
   const silver = new THREE.MeshStandardMaterial({
@@ -334,21 +398,66 @@ function addAccessories(rig: Rig): void {
   }
 }
 
-function animateRig(rig: Rig, phase: number, amp: number, grounded: boolean): void {
+/**
+ * Altura da sola mais baixa (calcanhar/meio/dedos) de uma perna
+ * com ângulos de coxa/canela dados, em forma fechada. O offset
+ * do mesh é o negativo do mínimo das duas pernas: o pé de apoio
+ * planta no solo (antes o bob |cos| só levantava o corpo e a
+ * perna de balanço arrastava, pois o joelho dobrava na fase de
+ * apoio). Simulação na malha real: sola de apoio entre -0,8 e
+ * +0,9 cm ao longo do ciclo, com folga de balanço de ~4 cm
+ * andando e ~15 cm correndo.
+ */
+function solePlantY(
+  thighL: number, shinL: number, thighR: number, shinR: number,
+): number {
+  const leg = (thigh: number, shin: number): number => {
+    const kneeY = 0.94 - 0.45 * Math.cos(thigh);
+    const total = thigh + shin;
+    let lowest = Infinity;
+    for (const [py, pz] of [[0, -0.11], [0, 0.02], [0.005, 0.16]] as const) {
+      lowest = Math.min(
+        lowest, kneeY + (py - 0.49) * Math.cos(total) - pz * Math.sin(total),
+      );
+    }
+    return lowest;
+  };
+  return THREE.MathUtils.clamp(
+    -Math.min(leg(thighL, shinL), leg(thighR, shinR)), -0.14, 0.02,
+  );
+}
+
+/**
+ * Pose procedural: marcha com joelho dobrando no balanço (pico
+ * no meio do balanço, perna de apoio esticada), quadril com
+ * giro/balanço e coluna em contrarrotação, sola plantada via
+ * solePlantY. `air` (0..1) mistura para a pose aérea simétrica
+ * (joelhos dobrados, braços à frente) sem assimetria L/R.
+ */
+function animateRig(rig: Rig, phase: number, amp: number, air: number): void {
   const b = rig.bones;
   const swing = Math.sin(phase) * amp;
-  b.thighL.rotation.x = swing;
-  b.thighR.rotation.x = -swing;
-  b.shinL.rotation.x = Math.max(0, -Math.sin(phase - 0.6)) * amp * 1.15 + (grounded ? 0 : 0.5);
-  b.shinR.rotation.x = Math.max(0, Math.sin(phase - 0.6)) * amp * 1.15 + (grounded ? 0 : 0.25);
-  b.upperArmL.rotation.x = -swing * 0.82;
-  b.upperArmR.rotation.x = swing * 0.82;
-  b.forearmL.rotation.x = -0.18 - Math.max(0, swing) * 0.55;
-  b.forearmR.rotation.x = -0.18 - Math.max(0, -swing) * 0.55;
-  b.spine.rotation.x = amp * 0.16;
-  b.spine.rotation.y = Math.sin(phase) * amp * 0.14;
-  b.head.rotation.x = -amp * 0.10;
-  rig.mesh.position.y = Math.abs(Math.cos(phase)) * amp * 0.045;
+  const bendL = Math.pow(Math.max(0, Math.sin(phase - 1.1)), 1.2) * amp * 1.25;
+  const bendR = Math.pow(Math.max(0, -Math.sin(phase - 1.1)), 1.2) * amp * 1.25;
+  const mix = (gait: number, airPose: number) =>
+    THREE.MathUtils.lerp(gait, airPose, air);
+  b.hips.rotation.set(
+    0, mix(Math.sin(phase) * amp * 0.16, 0), mix(Math.cos(phase) * amp * 0.07, 0),
+  );
+  b.thighL.rotation.x = mix(swing, -0.18);
+  b.thighR.rotation.x = mix(-swing, -0.18);
+  b.shinL.rotation.x = mix(bendL, 0.65);
+  b.shinR.rotation.x = mix(bendR, 0.65);
+  b.upperArmL.rotation.x = mix(-swing * 0.72, -0.85);
+  b.upperArmR.rotation.x = mix(swing * 0.72, -0.85);
+  b.forearmL.rotation.x = mix(-0.22 - Math.max(0, swing) * 0.5, -0.35);
+  b.forearmR.rotation.x = mix(-0.22 - Math.max(0, -swing) * 0.5, -0.35);
+  b.spine.rotation.set(
+    mix(amp * 0.14, 0.16), mix(-Math.sin(phase) * amp * 0.12, 0), 0,
+  );
+  b.head.rotation.set(mix(-amp * 0.09, -0.08), 0, 0);
+  // Planta a sola no chão; no ar o offset some (o grupo sobe).
+  rig.mesh.position.y = solePlantY(swing, bendL, -swing, bendR) * (1 - air);
 }
 
 async function loadFirstMesh(url: string): Promise<THREE.Mesh> {
@@ -390,26 +499,59 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   addHairAndBeard(rig);
 
   avatar.group.clear();
-  avatar.group.add(blobShadow(0.78, 0.78, 0.40));
+  const blob = blobShadow(0.78, 0.78, 0.40);
+  const blobMat = blob.material as THREE.MeshBasicMaterial;
+  avatar.group.add(blob);
   avatar.group.add(rig.mesh);
   let phase = 0;
   let idle = 0;
+  let ampCur = 0;
+  let airCur = 0;
+  let groundWorldY: number | null = null;
+  const worldPos = new THREE.Vector3();
   avatar.update = (dt, speed, grounded) => {
+    const step = Math.min(dt, 0.05);
     const moving = speed > 0.15;
-    phase += dt * (2.2 + speed * 1.55);
-    const amp = moving ? Math.min(0.42 + speed * 0.075, 0.92) : 0;
-    animateRig(rig, phase, amp, grounded);
-    if (!moving) {
-      idle += dt;
-      rig.bones.spine.rotation.x = Math.sin(idle * 1.6) * 0.012;
-      rig.bones.head.rotation.y = Math.sin(idle * 0.45) * 0.22;
-    } else {
-      rig.bones.head.rotation.y = 0;
-    }
+    // Cadência amarrada ao passo: comprimento do passo cresce
+    // com a velocidade e a fase avança π·v/passo (um ciclo =
+    // dois passos); a amplitude é a que esse passo pede para
+    // uma perna de 0,94 m, limitada a 0,62 rad (antes 0,74
+    // andando rápido e 0,92 correndo, com cadência solta).
+    // Parado ou no ar a fase congela; amplitude e pose aérea
+    // são suavizadas com lerp exponencial (sem tranco ao
+    // arrancar/parar/pular/pousar).
+    const stride = THREE.MathUtils.clamp(0.45 + speed * 0.21, 0.55, 2.25);
+    if (grounded && moving) phase += step * Math.PI * speed / stride;
+    const ampTarget = grounded
+      ? (moving
+        ? Math.min(0.62, Math.asin(THREE.MathUtils.clamp(stride / 1.88, 0, 0.85)))
+          * smooth(0.1, 0.7, speed)
+        : 0)
+      : ampCur;
+    ampCur += (ampTarget - ampCur) * (1 - Math.exp(-step * 7));
+    airCur += ((grounded ? 0 : 1) - airCur) * (1 - Math.exp(-step * 10));
+    animateRig(rig, phase, ampCur, airCur);
+    idle += step;
+    const idleBlend = (1 - Math.min(1, ampCur / 0.25)) * (1 - airCur);
+    rig.bones.spine.rotation.x += Math.sin(idle * 1.6) * 0.012 * idleBlend;
+    rig.bones.head.rotation.y = Math.sin(idle * 0.45) * 0.22 * idleBlend;
+    // Sombra blob presa ao solo: o grupo sobe no pulo, então o
+    // blob compensa em y local, espalha e clareia com a altura.
+    avatar.group.updateWorldMatrix(true, false);
+    avatar.group.getWorldPosition(worldPos);
+    if (grounded || groundWorldY === null) groundWorldY = worldPos.y;
+    const height = grounded ? 0 : Math.max(0, worldPos.y - groundWorldY);
+    blob.position.y = 0.02 - height;
+    const spread = 1 + height * 0.22;
+    blob.scale.set(spread, spread, 1);
+    blobMat.opacity = 0.40 / (1 + height * 0.9);
   };
   avatar.updateIdle = (dt) => {
     idle += dt;
-    animateRig(rig, 0, 0, true);
+    animateRig(rig, 0, 0, 0);
+    blob.position.y = 0.02;
+    blob.scale.set(1, 1, 1);
+    blobMat.opacity = 0.40;
     rig.bones.spine.rotation.x = Math.sin(idle * 1.6) * 0.014;
     rig.bones.head.rotation.y = Math.sin(idle * 0.45) * 0.28;
     rig.bones.upperArmL.rotation.x = -0.35;
@@ -446,8 +588,15 @@ function treadTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** Rodas de liga multirraios que giram/viram sobre o modelo do carro. */
-function buildWheel(): THREE.Mesh {
+/**
+ * Rodas de liga multirraios que giram/viram sobre o modelo do
+ * carro. Retorna a roda girante (pneu/aro/disco/porcas) e o
+ * grupo fixo das pinças de freio: a pinça é presa ao pivot da
+ * direção, não à roda — ela vira com a direção mas não gira
+ * junto com a roda.
+ */
+function buildWheel(): { wheel: THREE.Mesh; fixed: THREE.Group } {
+  const fixed = new THREE.Group();
   const tireGeo = new THREE.TorusGeometry(0.252, 0.081, 16, 40);
   tireGeo.rotateY(Math.PI / 2);
   const tread = treadTexture();
@@ -482,7 +631,8 @@ function buildWheel(): THREE.Mesh {
     lip.position.x = side * 0.062;
     const hub = new THREE.Mesh(hubGeo, chrome);
     hub.position.x = side * 0.062;
-    wheel.add(disc, caliper, lip, hub);
+    wheel.add(disc, lip, hub);
+    fixed.add(caliper);
     for (let i = 0; i < 10; i++) {
       const spoke = new THREE.Mesh(spokeGeo, chrome);
       spoke.position.x = side * 0.062;
@@ -500,7 +650,10 @@ function buildWheel(): THREE.Mesh {
     }
   }
   wheel.castShadow = true;
-  return wheel;
+  fixed.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.castShadow = true;
+  });
+  return { wheel, fixed };
 }
 
 /** Placa genérica desenhada em canvas (sem número real). */
@@ -917,10 +1070,22 @@ export async function loadCarModel(car: Car): Promise<void> {
   car.group.add(blobShadow(2.05, 4.25, 0.44));
   car.group.add(body);
   const details = buildCarDetails();
-  details.scale.y = 1.50 / 1.54; // acompanha a altura nova da carroceria
+  // Detalhes foram medidos contra a malha de 1,54 m e a
+  // carroceria é escalada para 1,50 m: mantém o scaleY aqui
+  // (2,6% de achatamento) porque os vidros laterais têm y
+  // absoluto na geometria e o arco da caixa de roda precisa
+  // continuar centrado no pivot da roda (0,342 -> 0,333).
+  details.scale.y = 1.50 / 1.54;
   car.group.add(details);
   const cockpit = buildCockpit();
-  cockpit.group.scale.y = 1.50 / 1.54;
+  // Cockpit sem scaleY (não achata volante/bancos): desce
+  // 0,038 m para o header (y=1,48) ficar em 1,442, como ficava
+  // escalado, sob o teto de 1,50 m. Com isso o centro do
+  // volante fica em y=0,992 e o topo do painel em y≈1,013.
+  // OLHO P/ MAIN: usar (0.38, 1.27, -0.20) no lugar de
+  // (0.38, 1.28, -0.20), mantendo a mesma relação olho/
+  // volante/painel de antes.
+  cockpit.group.position.y = -0.038;
   car.group.add(cockpit.group);
   car.cockpit = cockpit.group;
   car.steeringWheel = cockpit.steeringWheel;
@@ -934,8 +1099,9 @@ export async function loadCarModel(car: Car): Promise<void> {
   ] as const) {
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.333, z);
-    const wheel = buildWheel();
-    pivot.add(wheel);
+    const { wheel, fixed } = buildWheel();
+    // Pinça no pivot (vira com a direção, não gira com a roda).
+    pivot.add(wheel, fixed);
     car.group.add(pivot);
     car.wheels.push(wheel);
     if (front) car.frontPivots.push(pivot);

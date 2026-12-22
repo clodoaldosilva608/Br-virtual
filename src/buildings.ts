@@ -447,18 +447,26 @@ export function buildBuildings(
     shape.closePath();
     // Fundação: a parede desce até abaixo do terreno mais baixo da
     // planta. Antes descia só 1 m a partir da base (centro) e 225
-    // prédios em ladeira flutuavam >0,5 m na borda de baixo.
-    let terrainMin = base;
+    // prédios em ladeira flutuavam >0,5 m na borda de baixo. O
+    // perímetro é amostrado a cada ≤2 m (vértice + ponto médio
+    // perdia a queda no meio de paredes longas) e o teto antigo de
+    // base-7 virou base-12: em ladeira forte ele ainda deixava a
+    // fundação suspensa sobre o terreno de baixo.
+    let terrainMin = Math.min(base, heightAt(centroid[0], centroid[1]));
     for (let i = 0; i < polygon.length; i++) {
       const p = polygon[i];
       const q = polygon[(i + 1) % polygon.length];
-      terrainMin = Math.min(
-        terrainMin, heightAt(p[0], p[1]),
-        heightAt((p[0] + q[0]) / 2, (p[1] + q[1]) / 2),
-      );
+      const edgeLength = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const steps = Math.max(1, Math.ceil(edgeLength / 2));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        terrainMin = Math.min(
+          terrainMin,
+          heightAt(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t),
+        );
+      }
     }
-    terrainMin = Math.min(terrainMin, heightAt(centroid[0], centroid[1]));
-    const bottom = Math.max(base - 7, Math.min(base - 1, terrainMin - 0.45));
+    const bottom = Math.max(base - 12, Math.min(base - 1, terrainMin - 0.45));
     try {
       const geometry = new THREE.ExtrudeGeometry(shape, {
         depth: wallTop - bottom, bevelEnabled: false,
@@ -717,8 +725,14 @@ function buildChurchDetails(
     ? [mid - towerHalf, mid + towerHalf]
     : [2.1];
   for (const along of towerPositions) {
-    const cx = front.a[0] + front.tangent[0] * along - front.normal[0] * 0.6;
-    const cz = front.a[1] + front.tangent[1] * along - front.normal[1] * 0.6;
+    // Centro a 1,95 m para dentro: a torre tem 3,9 m de profundidade,
+    // então a face da frente fica rente ao plano da fachada (antes o
+    // centro a -0,6 m deixava a torre 1,35 m saliente da parede, como
+    // uma caixa colada na frente da igreja). As faixas amarelas
+    // (4,08 m) e a abertura do sino (+2,0 m) continuam levemente
+    // salientes, como moldura.
+    const cx = front.a[0] + front.tangent[0] * along - front.normal[0] * 1.95;
+    const cz = front.a[1] + front.tangent[1] * along - front.normal[1] * 1.95;
     const center: Vec3 = [cx, 0, cz];
     details.box(center, front.tangent, front.normal, 3.9, 3.9, base - 0.5, towerTop, CHURCH_WHITE);
     // Faixas amarelas da torre.

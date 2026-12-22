@@ -6,6 +6,18 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Corrigido (v16 — auditoria completa de alinhamento)
+- Relatório completo em `docs/ALINHAMENTO.md` (30 achados medidos).
+  Destaques: teto de interior espelhado em Z (mediana 712 m fora),
+  porta no canto em 133/189, interior expandido vazando da planta,
+  pés/rodas afundando 34–48 cm, colisão do carro penetrando parede
+  e com parede invisível lateral, áreas sem seguir o terreno,
+  zebra fora da rua, pinos abaixo do teto, árvores na pista,
+  rótulo de rua errado em 25%, minimapa distorcido, rig rasgando
+  a lateral da perna, marcha flutuando, pinça de freio orbitando,
+  mãos fora do volante e direção sem Ackermann — todos corrigidos
+  e remedidos. Capturas `docs/images/*v16*.jpg`.
+
 ### Alterado (v15 — alinhamento de traços avatar/carro)
 - Face medida contra a referência (queixo 0,858, boca 0,892, nariz
   0,904, olhos 0,928, sobrancelhas 0,937, cabelo 0,968; olhos a
