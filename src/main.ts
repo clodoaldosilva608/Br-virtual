@@ -429,6 +429,40 @@ async function main(): Promise<void> {
   });
   window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 
+  // Joystick de toque para andar no celular.
+  const joystick = { x: 0, y: 0 };
+  const joystickEl = document.querySelector<HTMLElement>("#joystick")!;
+  const knobEl = document.querySelector<HTMLElement>("#joystick-knob")!;
+  let joystickPointer: number | null = null;
+  const setKnob = (dx: number, dy: number): void => {
+    knobEl.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  };
+  joystickEl.addEventListener("pointerdown", (event) => {
+    joystickPointer = event.pointerId;
+    joystickEl.setPointerCapture(event.pointerId);
+  });
+  joystickEl.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== joystickPointer) return;
+    const rect = joystickEl.getBoundingClientRect();
+    let dx = event.clientX - (rect.left + rect.width / 2);
+    let dy = event.clientY - (rect.top + rect.height / 2);
+    const max = rect.width / 2 - 8;
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
+    joystick.x = dx / max;
+    joystick.y = dy / max;
+    setKnob(dx, dy);
+  });
+  const endJoystick = (event: PointerEvent): void => {
+    if (event.pointerId !== joystickPointer) return;
+    joystickPointer = null;
+    joystick.x = 0;
+    joystick.y = 0;
+    setKnob(0, 0);
+  };
+  joystickEl.addEventListener("pointerup", endJoystick);
+  joystickEl.addEventListener("pointercancel", endJoystick);
+
   // Rua nomeada mais próxima do avatar.
   const namedPoints = world.roads
     .filter((road) => road.name)
@@ -487,6 +521,10 @@ async function main(): Promise<void> {
     if (keys.has("s") || keys.has("arrowdown")) movement.sub(forward);
     if (keys.has("a") || keys.has("arrowleft")) movement.sub(right);
     if (keys.has("d") || keys.has("arrowright")) movement.add(right);
+    if (joystick.x || joystick.y) {
+      movement.addScaledVector(forward, -joystick.y);
+      movement.addScaledVector(right, joystick.x);
+    }
 
     if (movement.lengthSq() > 0) {
       movement.normalize().multiplyScalar(speed);

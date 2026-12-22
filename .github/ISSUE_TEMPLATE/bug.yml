@@ -1,0 +1,22 @@
+name: Problema no mundo
+description: Algo errado no mapa, num prédio, numa rua ou na navegação
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: o-que
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e onde no mundo ele aparece (rua, ponto de referência).
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Como deveria ser na vida real?
+      description: Se for divergência da cidade real, conte como é de verdade. Correções de fato também podem ir para o OpenStreetMap.
+  - type: input
+    id: aparelho
+    attributes:
+      label: Aparelho e navegador
+      placeholder: "Ex.: Android, Chrome"

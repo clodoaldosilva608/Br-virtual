@@ -1,0 +1,37 @@
+# Changelog — Olinda Virtual
+
+Todas as mudanças relevantes do projeto, por versão. O formato segue
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
+[versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## [0.2.0] — 2026-12-21
+
+### Adicionado
+- **Casarões coloniais** sobre as plantas reais do OpenStreetMap: telhado
+  inclinado de telha cerâmica com beiral, fachadas nas cores vivas de Olinda
+  com moldura branca, cornija, portas e janelas em arco com venezianas e
+  peitoril; porta principal na parede voltada para a rua.
+- **Igrejas** brancas com detalhes amarelos: duas torres sineiras com sino,
+  cobertura piramidal, cruz, óculo redondo, portas em arco e janelas nas
+  laterais. Direção real da fachada registrada para Carmo, Sé, São Bento,
+  São Francisco e Misericórdia.
+- **Joystick de toque** para andar no celular.
+- Deep-links de conferência visual (`?place=...&dist=...&height=...&yaw=...`).
+- Galeria de capturas em `docs/images/` e README detalhado do projeto.
+
+### Alterado
+- Fora do núcleo histórico, paleta mais sóbria, parte dos telhados plana e
+  detalhe de fachada concentrado na parede da rua (performance no celular).
+
+## [0.1.0] — 2026-12-21
+
+### Adicionado
+- Pipeline repetível de dados reais: OpenStreetMap via Overpass (ruas,
+  plantas dos prédios, áreas e pontos) + elevação real (Terrain Tiles/SRTM),
+  projetados em metros locais na escala 1:1.
+- Mundo do Sítio Histórico de Olinda e entorno: 7.222 construções, 854
+  trechos de via, 340 ruas nomeadas, 189 pontos reais, relevo real.
+- Protótipo Three.js navegável: avatar nos Quatro Cantos, busca por rua ou
+  ponto, minimapa real clicável, rótulos de referência, modos andar/voar,
+  HUD com rua mais próxima, coordenadas e altitude.
+- Documentação inicial: arquitetura, fontes de dados/licenças e roadmap.

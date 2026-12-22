@@ -1,68 +1,365 @@
-# Olinda Virtual
+# Olinda Virtual — Cidades Reais do Brasil em Escala 1:1
 
-Mundo virtual de **cidades reais do Brasil**, em escala 1:1, onde o usuário
-passeia com um avatar e executa tarefas da vida real: comprar no mercado e no
-shopping, ir ao bar, assistir a shows e peças, pagar contas, usar serviços
-bancários e públicos — com comerciantes, empresas, órgãos públicos e
-entidades privadas oferecendo seus serviços dentro do mundo.
+> **Um mundo virtual jogável de cidades reais brasileiras, onde também é
+> possível fazer as tarefas da vida real**: comprar no mercado e no shopping,
+> dirigir pelas ruas de verdade, pagar conta na lotérica, tomar uma cerveja
+> no bar, ir a show e teatro, depositar e sacar no banco — resumindo, fazer
+> no virtual tudo que também é possível na vida real, com empresas, comércios
+> e órgãos de verdade oferecendo seus serviços dentro do mundo.
 
-A primeira cidade é **Olinda (PE)**, começando pelo Sítio Histórico.
-Depois: restante de Olinda → Recife e Região Metropolitana → polos de
-Pernambuco → capitais do Nordeste → capitais do Brasil, conectadas entre si.
+![Quatro Cantos e o Sítio Histórico de Olinda em 3D](docs/images/quatro-cantos.jpg)
 
-## Estado atual (v0.2 — mapa real + arquitetura colonial)
+| | |
+|---|---|
+| **Versão atual** | `0.2.0` — mapa real + arquitetura colonial |
+| **Primeira cidade** | Olinda (PE) — Sítio Histórico e entorno |
+| **Escala** | 1:1 (1 unidade do mundo = 1 metro real) |
+| **Construções reais** | 7.222 plantas do OpenStreetMap |
+| **Vias reais** | 854 trechos · 340 ruas nomeadas |
+| **Pontos reais** | 189 (igrejas, mercados, lojas, órgãos…) |
+| **Relevo** | Elevação real (as ladeiras de Olinda de verdade) |
+| **Status** | Protótipo navegável em desenvolvimento ativo |
 
-O protótipo já nasce do mapa e do relevo reais, não de desenho manual:
+---
 
-- **7.222 construções** com a planta real de cada imóvel
-- **854 trechos de via** e **340 ruas nomeadas** no traçado real
-- **189 pontos reais** (igrejas, mercados, bares, museus, lojas…)
-- **Terreno com altitude real** — as ladeiras do Alto da Sé existem no jogo
-- Avatar nos Quatro Cantos, busca por rua/ponto, minimapa real clicável,
-  modo andar/voar e rótulos dos pontos de referência
-- **Casarões coloniais**: telhado inclinado de telha, fachadas em cores
-  vivas com moldura branca, portas e janelas em arco com venezianas
-- **Igrejas**: paredes brancas com detalhes amarelos, torres sineiras com
-  sino, portas em arco, óculo e cruz
+## Índice
 
-> As alturas e as cores de cada casarão ainda são estimadas a partir do
-> padrão colonial (o OpenStreetMap raramente traz `height`/cor nesta área).
-> A cor e a fachada exatas de cada imóvel são uma fase posterior, com
-> levantamento fotográfico dos pontos-chave.
+- [A visão](#a-visão)
+- [O que se quer alcançar](#o-que-se-quer-alcançar)
+- [Como o mundo se conecta com a vida real](#como-o-mundo-se-conecta-com-a-vida-real)
+- [Parceiros: quem oferece serviço dentro do mundo](#parceiros-quem-oferece-serviço-dentro-do-mundo)
+- [Plano de expansão](#plano-de-expansão)
+- [Estado atual — o que já existe](#estado-atual--o-que-já-existe)
+- [Galeria](#galeria)
+- [Como funciona por dentro](#como-funciona-por-dentro)
+- [Fontes de dados e licenças](#fontes-de-dados-e-licenças)
+- [Como rodar](#como-rodar)
+- [Controles](#controles)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Roadmap](#roadmap)
+- [Versões e releases](#versões-e-releases)
+- [Limitações honestas](#limitações-honestas)
+- [Segurança, privacidade e regras do mundo](#segurança-privacidade-e-regras-do-mundo)
+- [Documentação complementar](#documentação-complementar)
+
+---
+
+## A visão
+
+Jogos de mundo aberto recriam cidades fictícias. Projetos recentes começaram a
+recriar cidades reais em escala 1:1 para roleplay. **Este projeto vai um passo
+além: a cidade real, jogável, conectada à economia e aos serviços reais.**
+
+A pessoa entra com seu avatar, anda ou dirige pelas ruas reais da cidade,
+entra numa loja de verdade, compra um produto de verdade, paga via Pix e
+recebe em casa ou retira no local. Depois pode encontrar amigos numa praça,
+assistir a um show, ir ao teatro, resolver um serviço público, passar no
+banco — tudo dentro do mesmo mundo, na geografia real da cidade.
+
+Olinda é o ponto de partida: cidade histórica, patrimônio da humanidade,
+ladeiras, casarões coloridos, igrejas seculares e o Carnaval mais famoso do
+Brasil. Se funciona em Olinda, funciona em qualquer cidade do país — porque o
+mundo **não é desenhado à mão**: ele é gerado a partir de dados geográficos
+reais e licenciados, cidade após cidade, com o mesmo processo repetível.
+
+## O que se quer alcançar
+
+1. **A cidade real como plataforma** — cada rua, casarão, igreja, mercado e
+   praça no lugar certo, em escala 1:1, com o relevo real. Quem conhece a
+   cidade se reconhece nela; quem não conhece, aprende a cidade de verdade.
+2. **Comércio real dentro do mundo** — lojas, mercados, restaurantes, bares e
+   shoppings parceiros com catálogo, preço e estoque reais, compra via Pix,
+   retirada ou entrega. O comerciante ganha uma vitrine 3D na rua real dele,
+   sem precisar saber nada de 3D.
+3. **Serviços reais dentro do mundo** — ingressos para shows, teatro e
+   eventos; agendamento e informação de órgãos públicos; serviços financeiros
+   somente através de instituições parceiras oficiais (nunca pedindo senha de
+   banco dentro do jogo).
+4. **Vida social e cultural** — presença de outros jogadores, encontros,
+   eventos ao vivo, festas populares recriadas no lugar real: o Carnaval de
+   Olinda nas ladeiras de Olinda, com bonecos gigantes e frevo.
+5. **Turismo virtual com pé no real** — visitar a cidade antes de ir, conhecer
+   a história de cada ponto, e converter a visita virtual em visita real,
+   compra real e serviço real para a economia local.
+6. **Expansão nacional** — de Olinda para Pernambuco, de Pernambuco para as
+   capitais, das capitais para o Brasil inteiro conectado.
+
+## Como o mundo se conecta com a vida real
+
+O projeto tem **duas camadas** que evoluem juntas:
+
+### 1. O mundo 3D
+A cidade gerada de dados reais (ruas, plantas dos prédios, relevo, pontos de
+interesse), com arquitetura fiel ao lugar — em Olinda, casarões coloniais de
+telha cerâmica e fachadas coloridas, igrejas brancas com torres sineiras.
+Avatar, veículos, outros jogadores, eventos e clima social acontecem aqui.
+
+### 2. A plataforma do parceiro
+Um painel simples onde o comerciante, a empresa ou o órgão público cadastra
+produtos, preços, estoque, horários, ingressos e serviços — e isso aparece
+automaticamente dentro da loja dele no mundo 3D. Quem vende não precisa
+entender de jogo; quem joga compra de verdade.
+
+**Ordem de entrada dos serviços** (do mais simples ao mais regulado):
+
+| Etapa | Serviços |
+|---|---|
+| 1 | Comércio local, restaurantes, bares, delivery e retirada |
+| 2 | Turismo, cultura, shows, teatro e ingressos |
+| 3 | Shopping, imobiliárias, cursos e serviços agendáveis |
+| 4 | Órgãos públicos: informação, agendamento e acompanhamento |
+| 5 | Banco e lotérica: **somente** via instituição parceira oficial |
+
+## Parceiros: quem oferece serviço dentro do mundo
+
+- **Comerciantes e lojistas** — especialmente os que hoje não têm site nem
+  vitrine digital: ganham presença no mapa real da própria rua.
+- **Empresas e marcas** — lojas-âncora, shoppings, redes e franquias.
+- **Cultura e eventos** — teatros, casas de show, museus, festas populares.
+- **Órgãos públicos** — prefeitura, secretarias e serviços ao cidadão.
+- **Instituições financeiras** — apenas integrações oficiais e reguladas.
+
+**Modelos de receita previstos:** assinatura do parceiro, comissão sobre
+vendas e ingressos, pontos comerciais premium no mundo, publicidade em
+outdoors e fachadas virtuais, patrocínio de eventos, itens cosméticos de
+avatar/veículo/casa e planos premium para empresas e órgãos.
+
+**Entrada gratuita para o usuário**, pagamento real via Pix desde o MVP;
+moeda virtual somente para itens do jogo. Sem criptomoeda antes de existir
+público.
+
+## Plano de expansão
+
+A ideia original do projeto, em ordem:
+
+1. **Olinda (PE) completa**, como na vida real — começando pelo Sítio
+   Histórico, o coração da cidade.
+2. **Pernambuco** — expandir para as demais cidades do estado.
+3. **Capitais do Brasil** — construir cada capital e conectar todas.
+
+As cidades se conectam inicialmente por pontos de viagem (aeroporto,
+rodoviária, portal de viagem), não por milhares de quilômetros contínuos de
+estrada. Como cada cidade é gerada pelo mesmo processo a partir de dados
+reais, expandir é repetir o processo com um novo recorte geográfico — e
+refinar a fidelidade local de cada lugar.
+
+## Estado atual — o que já existe
+
+### v0.2.0 — arquitetura colonial (atual)
+- **Casarões coloniais** sobre as plantas reais: telhado inclinado de telha
+  cerâmica com beiral, fachadas nas cores vivas de Olinda (amarelo, azul,
+  verde, rosa, laranja, vermelho) com moldura branca, cornija, portas e
+  janelas em arco com venezianas e peitoril. A porta principal fica na
+  parede voltada para a rua.
+- **Igrejas** brancas com detalhes amarelos, duas torres sineiras com sino,
+  cobertura piramidal, cruz, óculo redondo, portas em arco e janelas nas
+  laterais — com a direção real da fachada registrada para as principais:
+  Carmo, Sé, São Bento, São Francisco e Misericórdia.
+- Fora do núcleo histórico, paleta mais sóbria e parte dos telhados plana,
+  como nos bairros do entorno — e detalhe concentrado onde é casarão de
+  verdade, para o celular continuar leve.
+- **Joystick de toque** para andar no celular (arrastar para olhar, pinça
+  para aproximar).
+
+### v0.1.0 — mapa real
+- Pipeline repetível de dados reais: OpenStreetMap (ruas, plantas, pontos)
+  + elevação real, projetados em metros locais na escala 1:1.
+- Protótipo Three.js navegável: avatar nos Quatro Cantos, busca por rua ou
+  ponto, minimapa real clicável, rótulos dos pontos de referência, modos
+  andar e voar, HUD com rua mais próxima, coordenadas e altitude reais.
+
+![Antes e depois — dos blocos genéricos aos casarões e igrejas](docs/images/comparativo-antes-depois.jpg)
+
+## Galeria
+
+**Casarões do Sítio Histórico, de perto** — telha, cor viva, arco e veneziana:
+
+![Casarões coloridos do Sítio Histórico](docs/images/casaroes.jpg)
+
+**Igreja do Carmo** — duas torres sineiras, sino, óculo, cruz e porta em arco:
+
+![Igreja do Carmo com as duas torres](docs/images/igreja-do-carmo.jpg)
+
+**Alto da Sé** — a catedral sobre a ladeira, com a cidade em volta:
+
+![Alto da Sé](docs/images/alto-da-se.jpg)
+
+**Vista de cima do recorte atual** — Sítio Histórico e entorno:
+
+![Vista de cima do Sítio Histórico](docs/images/vista-de-cima.jpg)
+
+**No celular:**
+
+<img src="docs/images/celular.jpg" alt="Olinda Virtual no celular" width="320" />
+
+## Como funciona por dentro
+
+**Não desenhamos a cidade à mão. Geramos a cidade de dados reais.**
+
+```
+OpenStreetMap (Overpass) ──┐
+                           ├─► tools/build_world.py ─► public/data/*.json ─► Three.js
+Elevação real (Terrain     │     projeção em metros 1:1     mundo compacto     mundo 3D
+Tiles / SRTM) ─────────────┘     relevo, plantas, ruas, POIs
+```
+
+1. **`tools/fetch_osm.py`** baixa do OpenStreetMap (via Overpass API) os
+   prédios, vias, áreas e pontos nomeados do recorte da cidade.
+2. **`tools/build_world.py`** projeta latitude/longitude em metros locais
+   (x = leste, z = sul, y = altitude; **1 unidade = 1 metro**), amostra a
+   elevação real, suaviza o terreno, encaixa ruas/prédios/pontos no relevo e
+   gera o JSON compacto do mundo.
+3. **`src/main.ts`** monta a cena Three.js: terreno, mar, áreas, ruas que
+   acompanham o relevo, árvores, rótulos, minimapa, busca, avatar e HUD.
+4. **`src/buildings.ts`** veste as plantas reais com a arquitetura do lugar:
+   paredes extrudadas da planta, telhados inclinados, fachadas, portas,
+   janelas e igrejas — tudo mesclado em poucas malhas para rodar leve.
+
+Recorte atual: Sítio Histórico e entorno imediato (Alto da Sé, Quatro Cantos,
+Carmo, Varadouro e orla próxima), caixa geográfica
+`(-8.0240, -34.8630) → (-8.0040, -34.8420)`, origem em
+`lat -8.0140, lon -34.8525`. Ainda **não** é Olinda inteira — é o primeiro
+pedaço, completo e navegável, sobre o qual o resto cresce.
+
+Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+
+## Fontes de dados e licenças
+
+| Dado | Fonte | Licença |
+|---|---|---|
+| Ruas, plantas dos prédios, áreas e pontos | © OpenStreetMap contributors | ODbL 1.0 (atribuição exibida no produto) |
+| Elevação do terreno | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
+| Código e arte originais deste repositório | Autor do projeto | Todos os direitos reservados ([`LICENSE.md`](LICENSE.md)) |
+
+Regras que o projeto segue desde o início:
+
+- **Nada de Google Maps/Earth/Street View** sem licença.
+- **Nada de fachada, logo ou marca real** de empresa sem autorização do
+  parceiro.
+- **Nada de foto de terceiro** sem licença compatível.
+- Correções de fato da cidade (rua, nome, ponto) devem ser feitas no próprio
+  OpenStreetMap, beneficiando todo mundo — e o mundo é regenerado.
+
+Detalhes em [`docs/FONTES_DE_DADOS.md`](docs/FONTES_DE_DADOS.md).
 
 ## Como rodar
 
+Pré-requisitos: Node.js 18+ e Python 3.10+ (só para regenerar os dados).
+
 ```bash
 npm install
-npm run dev
+npm run dev        # desenvolvimento, com recarregamento automático
+npm run build      # build de produção em dist/
+npm run preview    # serve o build de produção localmente
 ```
 
-## Como o mapa real é gerado
+Regenerar o mundo a partir dos dados reais (nova cidade = novo recorte):
 
 ```bash
 pip install -r requirements-tools.txt
-npm run data        # baixa o OpenStreetMap e gera o arquivo do mundo
+npm run data       # baixa o OSM e reconstrói public/data/*.json
 ```
 
-1. `tools/fetch_osm.py` — consulta a Overpass API (OpenStreetMap) e baixa
-   ruas, construções, áreas e pontos do recorte.
-2. `tools/build_world.py` — projeta latitude/longitude para metros locais
-   (1 unidade = 1 metro), amostra a elevação real (Terrain Tiles/SRTM) e
-   gera `public/data/olinda-sitio-historico.json`.
-3. `src/main.ts` — renderiza terreno, ruas, prédios extrudados, áreas verdes,
-   mar e avatar com Three.js.
+Deep-links úteis para conferência visual:
 
-Para expandir para outra cidade, muda-se o recorte (`BBOX`) e repete-se o
-processo. Detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md),
-[docs/ROADMAP.md](docs/ROADMAP.md) e
-[docs/FONTES_DE_DADOS.md](docs/FONTES_DE_DADOS.md).
+```
+?place=Igreja%20do%20Carmo&dist=95&height=26&yaw=180
+?place=Quatro%20Cantos&dist=85&height=22
+```
 
-## Fontes e licenças dos dados
+## Controles
 
-- Mapa: © OpenStreetMap contributors, licença **ODbL 1.0**
-  (openstreetmap.org/copyright)
-- Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo
-  SRTM/GMTED2010/ETOPO1
+| Ação | Computador | Celular |
+|---|---|---|
+| Andar | `W A S D` ou setas | Joystick na tela |
+| Olhar | Arrastar o mouse | Arrastar o dedo |
+| Aproximar | Roda do mouse | Pinça |
+| Acelerar | `Shift` | — |
+| Subir/descer (modo voar) | `Q` / `E` | — |
+| Ir a um ponto | Botões de referência, busca ou minimapa | Idem |
 
-O código deste repositório é proprietário — ver [LICENSE.md](LICENSE.md).
-Os dados derivados do OpenStreetMap seguem a ODbL.
+## Estrutura do repositório
+
+```
+olinda-virtual/
+├── index.html                  # página e HUD
+├── src/
+│   ├── main.ts                 # cena, avatar, controles, minimapa, busca
+│   ├── buildings.ts            # arquitetura: casarões, igrejas, telhados
+│   └── style.css               # interface
+├── tools/
+│   ├── fetch_osm.py            # baixa dados reais do OpenStreetMap
+│   └── build_world.py          # gera o mundo em metros 1:1 com relevo
+├── public/data/
+│   └── olinda-sitio-historico.json   # mundo gerado (dados ODbL)
+├── docs/
+│   ├── ARQUITETURA.md          # decisões técnicas
+│   ├── FONTES_DE_DADOS.md      # fontes, licenças e limites
+│   ├── ROADMAP.md              # fases do projeto
+│   └── images/                 # capturas do mundo
+├── CHANGELOG.md                # histórico de versões
+├── LICENSE.md                  # licença do código/arte originais
+└── README.md                   # este documento
+```
+
+## Roadmap
+
+Resumo — detalhe e checkboxes em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+- [x] **Fase 0 — Mapa real**: pipeline OSM + elevação, protótipo navegável 1:1
+- [x] **Fase 1 — Fidelidade**: casarões coloniais e igrejas com torres
+- [ ] **Fase 2 — Jogabilidade**: colisão, entrar nos prédios/lojas, veículos
+- [ ] **Fase 3 — Parceiros**: painel do comerciante, catálogo, Pix, pedidos
+- [ ] **Fase 4 — Social**: contas, presença, multijogador, chat, eventos
+- [ ] **Fase 5 — Cidade completa**: Olinda inteira, depois Pernambuco
+- [ ] **Fase 6 — Brasil conectado**: capitais ligadas por viagem virtual
+
+## Versões e releases
+
+O projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/):
+`MAIOR.MENOR.CORREÇÃO`. Cada versão publicada ganha **tag e release no
+GitHub** com as notas do que mudou, e entrada no
+[`CHANGELOG.md`](CHANGELOG.md).
+
+| Versão | Data | Entrega |
+|---|---|---|
+| `0.2.0` | 2026-12-21 | Casarões coloniais, igrejas com torres, joystick de celular |
+| `0.1.0` | 2026-12-21 | Mapa real do Sítio Histórico em 3D, escala 1:1 |
+
+## Limitações honestas
+
+- **Altura e cor exatas de cada imóvel ainda são estimadas** pelo padrão
+  colonial (o OpenStreetMap raramente traz `height`/cor nesta área). A cor e
+  a fachada reais, imóvel a imóvel, pedem levantamento fotográfico — fase
+  posterior, começando pelos pontos-chave.
+- Árvores ainda são cones verdes; ruas ainda sem calçada nem paralelepípedo.
+- Sem colisão com prédios, sem interiores, sem veículos dirigíveis ainda.
+- Sem contas, multijogador, chat, parceiros ou compras reais ainda.
+- O recorte é o Sítio Histórico e entorno — não Olinda inteira.
+- A elevação tem resolução de ~30 m: basta para as ladeiras, não para
+  degraus e calçadas.
+- O nome `olinda-virtual` é provisório, até a marca definitiva do projeto.
+
+## Segurança, privacidade e regras do mundo
+
+- **Nunca pedir senha de banco dentro do jogo.** Dinheiro real só via Pix e
+  instituições parceiras oficiais.
+- Bebida alcoólica e conteúdo adulto exigem verificação de idade.
+- Contas, moderação, antifraude e LGPD entram antes de qualquer transação
+  real com público.
+- Dados geográficos derivados do OpenStreetMap permanecem sob ODbL, com
+  atribuição visível no produto.
+
+## Documentação complementar
+
+- [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) — como o mundo é gerado e
+  renderizado, decisões e limites técnicos.
+- [`docs/FONTES_DE_DADOS.md`](docs/FONTES_DE_DADOS.md) — fontes, licenças,
+  atribuições e o que não usar sem autorização.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, checkboxes e próximos passos.
+- [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão.
+
+---
+
+*Olinda primeiro. Depois Pernambuco. Depois o Brasil inteiro, conectado —
+com a vida real acontecendo dentro do mundo.*
