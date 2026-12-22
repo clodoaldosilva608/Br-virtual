@@ -867,6 +867,203 @@ export interface Car {
   group: THREE.Group;
   wheels: THREE.Mesh[];
   frontPivots: THREE.Group[];
+  /** Interior (painel/volante/bancos) p/ câmera em primeira pessoa. */
+  cockpit: THREE.Group;
+  steeringWheel: THREE.Group;
+}
+
+/** Cilindro entre dois pontos (braços, colunas, alavancas). */
+function limb(
+  from: THREE.Vector3, to: THREE.Vector3, radius: number,
+  material: THREE.Material,
+): THREE.Mesh {
+  const dir = to.clone().sub(from);
+  const len = dir.length();
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius * 0.88, len, 12), material,
+  );
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0), dir.normalize(),
+  );
+  return mesh;
+}
+
+/**
+ * Interior do hatch para o modo de visão interna (tecla C): painel,
+ * volante que gira com a direção, quadro de instrumentos, tela
+ * central, retrovisor interno, colunas A, bancos e os braços do
+ * avatar no volante (direito tatuado, como a referência).
+ * Coordenadas locais do carro: frente +z, motorista à esquerda (x>0).
+ */
+export function buildCockpit(): { group: THREE.Group; steeringWheel: THREE.Group } {
+  const group = new THREE.Group();
+  const dashMat = mat(0x24262b, 0.82);
+  const dashTop = mat(0x2e3138, 0.9);
+  const fabric = mat(0x3a3f47, 0.98);
+  const fabricDark = mat(0x2c3037, 0.98);
+  const chrome = new THREE.MeshStandardMaterial({
+    color: 0xd7dde3, roughness: 0.25, metalness: 0.9,
+  });
+  const add = (mesh: THREE.Mesh, x: number, y: number, z: number): THREE.Mesh => {
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+    return mesh;
+  };
+  const box = (w: number, h: number, d: number, material: THREE.Material) =>
+    new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+
+  // Assoalho e console central com alavanca de câmbio.
+  add(box(1.44, 0.06, 2.3, fabricDark), 0, 0.47, -0.25);
+  add(box(0.30, 0.34, 1.05, dashMat), 0, 0.66, 0.02);
+  const lever = limb(
+    new THREE.Vector3(0, 0.80, 0.22), new THREE.Vector3(0, 0.98, 0.16),
+    0.016, chrome,
+  );
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.037, 14, 10), dashMat);
+  knob.position.set(0, 0.99, 0.155);
+  group.add(lever, knob);
+
+  // Painel: corpo, tampo inclinado, saídas de ar e porta-luvas.
+  add(box(1.46, 0.30, 0.40, dashMat), 0, 0.92, 0.55);
+  const pad = add(box(1.46, 0.07, 0.46, dashTop), 0, 1.075, 0.52);
+  pad.rotation.x = 0.16;
+  for (const vx of [-0.58, -0.14, 0.14, 0.58]) {
+    const vent = add(box(0.17, 0.055, 0.02, fabricDark), vx, 1.0, 0.345);
+    vent.rotation.x = -0.1;
+  }
+  add(box(0.52, 0.20, 0.02, dashTop), 0.42, 0.84, 0.345);
+
+  // Tela central acesa e comandos.
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.30, 0.19),
+    new THREE.MeshStandardMaterial({
+      color: 0x0d2b3a, emissive: 0x1b6f8e, emissiveIntensity: 0.85, roughness: 0.3,
+    }),
+  );
+  screen.position.set(0, 1.06, 0.352);
+  screen.rotation.y = Math.PI;
+  screen.rotation.x = 0.12;
+  const screenFrame = add(box(0.34, 0.23, 0.03, fabricDark), 0, 1.06, 0.365);
+  screenFrame.rotation.x = 0.12;
+  group.add(screen);
+  for (const kx of [-0.10, 0.10]) {
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16).rotateX(Math.PI / 2),
+      chrome,
+    );
+    dial.position.set(kx, 0.88, 0.34);
+    group.add(dial);
+  }
+
+  // Quadro de instrumentos atrás do volante (dois mostradores).
+  const cluster = add(box(0.40, 0.17, 0.05, fabricDark), 0.38, 1.045, 0.47);
+  cluster.rotation.x = -0.28;
+  for (const gx of [0.285, 0.475]) {
+    const gauge = new THREE.Mesh(
+      new THREE.CircleGeometry(0.058, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x101418, emissive: 0x2b4a63, emissiveIntensity: 0.5, roughness: 0.4,
+      }),
+    );
+    gauge.position.set(gx, 1.055, 0.442);
+    gauge.rotation.y = Math.PI;
+    gauge.rotation.x = 0.28;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.007, 8, 24), chrome);
+    ring.position.copy(gauge.position);
+    ring.rotation.x = -0.28;
+    group.add(gauge, ring);
+  }
+
+  // Volante: aro, raios, cubo e coluna; gira com a direção.
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(0.38, 1.01, 0.34);
+  steeringWheel.rotation.x = -0.42;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.021, 12, 36), dashMat);
+  steeringWheel.add(rim);
+  for (const [w, h, x, y, rz] of [
+    [0.34, 0.035, 0, -0.01, 0], [0.035, 0.17, 0, -0.09, 0],
+  ] as const) {
+    const spoke = box(w, h, 0.03, dashTop);
+    spoke.position.set(x, y, 0);
+    spoke.rotation.z = rz;
+    steeringWheel.add(spoke);
+  }
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.062, 0.062, 0.055, 18).rotateX(Math.PI / 2),
+    dashTop,
+  );
+  steeringWheel.add(hub);
+  group.add(steeringWheel);
+  group.add(limb(
+    new THREE.Vector3(0.38, 0.94, 0.50), new THREE.Vector3(0.38, 1.0, 0.36),
+    0.032, dashMat,
+  ));
+
+  // Braços do avatar no volante: manga off-white, antebraço direito
+  // tatuado e mãos segurando o aro (seguem o giro do volante).
+  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.58 });
+  const tattooSkin = new THREE.MeshStandardMaterial({
+    map: tattooTexture("#8a5638"), roughness: 0.58,
+  });
+  const sleeve = new THREE.MeshStandardMaterial({ color: 0xefe9dd, roughness: 0.94 });
+  const handL = new THREE.Vector3(0.545, 1.045, 0.335);
+  const handR = new THREE.Vector3(0.215, 1.045, 0.335);
+  group.add(limb(new THREE.Vector3(0.64, 0.92, 0.02),
+    new THREE.Vector3(0.60, 0.98, 0.20), 0.052, sleeve));
+  group.add(limb(new THREE.Vector3(0.60, 0.98, 0.20), handL, 0.042, skin));
+  group.add(limb(new THREE.Vector3(0.12, 0.92, 0.02),
+    new THREE.Vector3(0.16, 0.98, 0.20), 0.052, sleeve));
+  group.add(limb(new THREE.Vector3(0.16, 0.98, 0.20), handR, 0.042, tattooSkin));
+  for (const hand of [handL, handR]) {
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), skin);
+    fist.position.copy(hand);
+    fist.scale.set(0.85, 1.05, 1.15);
+    group.add(fist);
+  }
+  const watch = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.015, 8, 18),
+    mat(0x141518, 0.5));
+  watch.position.set(0.575, 1.015, 0.265);
+  watch.rotation.set(0.9, 0.3, 0);
+  group.add(watch);
+
+  // Colunas A, travessa do teto, retrovisor interno e quebra-sóis.
+  for (const side of [-1, 1]) {
+    group.add(limb(
+      new THREE.Vector3(side * 0.71, 1.02, 0.66),
+      new THREE.Vector3(side * 0.60, 1.47, 0.16), 0.035, dashTop,
+    ));
+    const visor = add(box(0.42, 0.02, 0.16, fabric), side * 0.34, 1.45, 0.30);
+    visor.rotation.x = 0.35;
+  }
+  add(box(1.30, 0.09, 0.14, dashTop), 0, 1.49, 0.20);
+  const mirrorBody = add(box(0.27, 0.085, 0.025, dashMat), 0, 1.375, 0.34);
+  mirrorBody.rotation.x = -0.1;
+  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.07), chrome);
+  mirrorGlass.position.set(0, 1.375, 0.325);
+  mirrorGlass.rotation.y = Math.PI;
+  group.add(mirrorGlass);
+
+  // Bancos dianteiros e traseiro, painéis de porta.
+  for (const sx of [-0.38, 0.38]) {
+    add(box(0.54, 0.13, 0.52, fabric), sx, 0.60, -0.28);
+    const back = add(box(0.54, 0.68, 0.13, fabric), sx, 0.96, -0.56);
+    back.rotation.x = -0.16;
+    add(box(0.26, 0.17, 0.09, fabricDark), sx, 1.40, -0.63);
+  }
+  add(box(1.30, 0.13, 0.48, fabric), 0, 0.62, -1.02);
+  const benchBack = add(box(1.30, 0.60, 0.12, fabric), 0, 0.95, -1.30);
+  benchBack.rotation.x = -0.18;
+  for (const side of [-1, 1]) {
+    add(box(0.05, 0.52, 1.55, dashTop), side * 0.745, 0.78, -0.12);
+    add(box(0.06, 0.07, 0.62, dashMat), side * 0.72, 0.86, -0.05);
+    const handle = add(box(0.03, 0.035, 0.20, chrome), side * 0.715, 0.98, -0.42);
+    void handle;
+  }
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) { obj.castShadow = false; obj.receiveShadow = true; }
+  });
+  return { group, steeringWheel };
 }
 
 /** Placa genérica branca (sem número real) desenhada em canvas. */
@@ -905,8 +1102,10 @@ export function createCar(): Car {
     clearcoat: 1, clearcoatRoughness: 0.14,
   });
   const glass = new THREE.MeshPhysicalMaterial({
-    color: 0x141e28, roughness: 0.07, metalness: 0.15,
+    color: 0x1a2836, roughness: 0.07, metalness: 0.15,
     clearcoat: 1, clearcoatRoughness: 0.05,
+    transparent: true, opacity: 0.42, depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const trim = mat(0x17191c, 0.6);
   const chrome = new THREE.MeshStandardMaterial({
@@ -1141,7 +1340,9 @@ export function createCar(): Car {
     if (front) frontPivots.push(pivot);
   }
   group.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.castShadow = true; });
-  return { group, wheels, frontPivots };
+  const cockpit = buildCockpit();
+  group.add(cockpit.group);
+  return { group, wheels, frontPivots, cockpit: cockpit.group, steeringWheel: cockpit.steeringWheel };
 }
 
 /** Interior simples gerado sob demanda dentro do footprint real. */

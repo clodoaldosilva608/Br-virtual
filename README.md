@@ -333,6 +333,7 @@ Deep-links úteis para conferência visual:
 | Pular | `Espaço` | Botão **Pular** |
 | Entrar/sair de prédio ou do carro | `E` perto da porta/carro | Botão **Entrar/Sair** |
 | Dirigir | `W/S` acelera/freia, `A/D` vira | Joystick (cima/baixo acelera, lados viram) |
+| Câmera do carro (externa/interior) | `C` dirigindo | Botão **Câmera** |
 | Voar (vista de cima) | `F` ou botão de modo; `Q`/`E` desce/sobe | Botão de modo |
 | Ir a um ponto | Botões de referência, busca ou minimapa | Idem |
 
@@ -341,7 +342,7 @@ perto dali (quadrado azul no minimapa). Os pinos coloridos são os
 239 pontos comerciais/públicos (botão **Pontos** liga/desliga, com
 legenda por grupo). Ponto com porta na fachada da rua: aproxime-se,
 entre, veja o atendente virtual no balcão e o painel do ponto. Deep-links de conferência:
-`?place=Mercado da Ribeira&mode=inside`, `?mode=car`,
+`?place=Mercado da Ribeira&mode=inside`, `?mode=car`, `?mode=car&cam=interior`,
 `?place=Igreja do Carmo&mode=fly&dist=90&height=35`.
 
 ## Estrutura do repositório

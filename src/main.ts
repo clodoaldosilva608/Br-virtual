@@ -362,6 +362,11 @@ async function main(): Promise<void> {
   let grounded = true;
   let carSpeed = 0;
   let carSteer = 0;
+  // Visão do carro: externa (terceira pessoa) ou interior (primeira
+  // pessoa no banco do motorista), alternada com C ou botão Câmera.
+  let carCam: "externa" | "interior" = "externa";
+  let lookYaw = 0;
+  let lookPitch = 0;
   let inside: Enterable | null = null;
   let interiorGroup: THREE.Group | null = null;
   let attendant: Avatar | null = null;
@@ -371,6 +376,29 @@ async function main(): Promise<void> {
   const promptEl = document.querySelector<HTMLDivElement>("#prompt")!;
   const speedEl = document.querySelector<HTMLDivElement>("#speed")!;
   const interactButton = document.querySelector<HTMLButtonElement>("#btn-interact")!;
+  const cameraButton = document.querySelector<HTMLButtonElement>("#btn-camera")!;
+  const cameraPanelButton = document.querySelector<HTMLButtonElement>("#camera-toggle")!;
+  const updateCameraButtons = (): void => {
+    const label = carCam === "interior" ? "Câmera: interior" : "Câmera: externa";
+    cameraButton.textContent = carCam === "interior" ? "Interior" : "Câmera";
+    cameraButton.classList.toggle("active", carCam === "interior");
+    cameraPanelButton.textContent = label;
+    if (mode === "carro") {
+      modeButton.textContent = `Modo: carro · ${carCam}`;
+    }
+  };
+  const toggleCarCam = (): void => {
+    if (mode !== "carro") return;
+    carCam = carCam === "interior" ? "externa" : "interior";
+    // Painel/volante ficam a menos de 0,5 m do olho do motorista.
+    camera.near = carCam === "interior" ? 0.05 : 0.5;
+    camera.updateProjectionMatrix();
+    lookYaw = 0;
+    lookPitch = 0;
+    updateCameraButtons();
+  };
+  cameraButton.addEventListener("click", () => toggleCarCam());
+  cameraPanelButton.addEventListener("click", () => toggleCarCam());
 
   // HUD mobile: painel de busca/opções recolhível (desktop sempre visível via CSS).
   const panelToggle = document.querySelector<HTMLButtonElement>("#panel-toggle")!;
@@ -591,8 +619,8 @@ async function main(): Promise<void> {
     player.visible = false;
     carSpeed = 0;
     camDist = Math.max(camDist, 13);
-    modeButton.textContent = "Modo: carro";
     speedEl.style.display = "block";
+    updateCameraButtons();
   }
   function exitCar(): void {
     mode = "andar";
@@ -603,8 +631,12 @@ async function main(): Promise<void> {
     player.position.y = heightAt(player.position.x, player.position.z);
     player.visible = true;
     carSpeed = 0;
+    carCam = "externa";
+    camera.near = 0.5;
+    camera.updateProjectionMatrix();
     modeButton.textContent = "Modo: andar";
     speedEl.style.display = "none";
+    updateCameraButtons();
   }
   function toggleFly(): void {
     if (mode === "voar") {
@@ -659,6 +691,15 @@ async function main(): Promise<void> {
       pinchDist = d;
       return;
     }
+    if (mode === "carro" && carCam === "interior") {
+      lookYaw = THREE.MathUtils.clamp(
+        lookYaw - (event.clientX - prev.x) * 0.004, -1.15, 1.15,
+      );
+      lookPitch = THREE.MathUtils.clamp(
+        lookPitch - (event.clientY - prev.y) * 0.003, -0.42, 0.38,
+      );
+      return;
+    }
     camYaw -= (event.clientX - prev.x) * 0.0052;
     camPitch = THREE.MathUtils.clamp(
       camPitch + (event.clientY - prev.y) * 0.004, -0.08, 1.25,
@@ -706,6 +747,7 @@ async function main(): Promise<void> {
     if (key === " ") { event.preventDefault(); jumpQueued = true; }
     if (key === "e" && !event.repeat) interact();
     if (key === "f" && !event.repeat) toggleFly();
+    if (key === "c" && !event.repeat) toggleCarCam();
     keys.add(key);
   });
   window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
@@ -796,6 +838,12 @@ async function main(): Promise<void> {
   } else if (wantedMode === "car") {
     player.position.copy(car.group.position);
     enterCar();
+    if (params.get("cam") === "interior") {
+      carCam = "interior";
+      camera.near = 0.05;
+      camera.updateProjectionMatrix();
+      updateCameraButtons();
+    }
     carSpeed = Number(params.get("speed")) || 0;
   } else if (wantedMode === "inside") {
     const target = enterables.find(
@@ -881,6 +929,7 @@ async function main(): Promise<void> {
       car.group.rotation.z = Math.atan2(hRight - hLeft, 2.4) * 0.7;
       for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.34) * dt;
       for (const pivot of car.frontPivots) pivot.rotation.y = carSteer;
+      car.steeringWheel.rotation.z = -carSteer * 2.4;
       player.position.copy(car.group.position);
       speedEl.innerHTML =
         `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b><span>km/h</span>`;
@@ -942,8 +991,21 @@ async function main(): Promise<void> {
     }
     if (mode !== "andar") jumpQueued = false;
 
-    // Câmera de terceira pessoa (andar/carro), sem ficar presa na parede.
-    if (mode !== "voar") {
+    // Câmera interior: primeira pessoa no banco do motorista, com
+    // painel/volante/capô no quadro e olhar arrastando.
+    if (mode === "carro" && carCam === "interior") {
+      car.group.updateMatrixWorld();
+      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.28, -0.20));
+      const target = car.group.localToWorld(new THREE.Vector3(
+        0.38 - Math.sin(lookYaw) * 9,
+        1.28 + Math.tan(lookPitch) * 9 - 0.38,
+        -0.20 + Math.cos(lookYaw) * 9,
+      ));
+      camera.position.copy(eye);
+      camera.lookAt(target);
+      controls.target.copy(target);
+    } else if (mode !== "voar") {
+      // Câmera de terceira pessoa (andar/carro), sem ficar presa na parede.
       const focus = (mode === "carro" ? car.group.position : player.position).clone();
       focus.y += mode === "carro" ? 1.7 : 1.75;
       let dist = camDist;
@@ -979,7 +1041,9 @@ async function main(): Promise<void> {
     // Prompt de interação + placa do carro.
     let prompt = "";
     if (mode === "carro") {
-      prompt = "E ou botão Entrar: sair do carro";
+      prompt = carCam === "interior"
+        ? "Visão interior · C ou botão Câmera: externa · E: sair"
+        : "C ou botão Câmera: visão interior · E: sair do carro";
       interactButton.textContent = "Sair";
     } else if (mode === "andar") {
       if (inside) {
@@ -1045,6 +1109,7 @@ async function main(): Promise<void> {
       player: [player.position.x, player.position.y, player.position.z],
       car: [car.group.position.x, car.group.position.y, car.group.position.z],
       carSpeedKmh: Math.round(Math.abs(carSpeed * 3.6)),
+      carCam,
     };
   };
   animate();

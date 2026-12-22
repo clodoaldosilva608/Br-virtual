@@ -6,6 +6,27 @@ Todas as mudanças relevantes do projeto, por versão. O formato segue
 
 ## [Não lançado] — develop
 
+### Alterado (v12 — ajustes pedidos sobre os modelos)
+- **Avatar mais fiel à referência**: camiseta off-white (não branca),
+  jeans azul médio mais claro com desbotado nas coxas/joelhos, costura
+  e bolsos traseiros, tatuagem do braço direito densa e fechada,
+  cabelo cacheado com degradê nas laterais, barba curta desenhada e
+  sobrancelhas marcadas (`tools/customize_models.py`).
+- **Carro mais fiel à referência**: faróis grandes angulares com
+  refletores e seta âmbar, grade preta horizontal com filetes, entrada
+  de ar inferior com faróis de neblina e lanternas traseiras abraçando
+  os cantos (textura + volume em `src/models.ts`). **Rodas originais
+  removidas da malha** (8.509 triângulos recortados no GLB); as rodas
+  de liga de 10 raios assentam nos eixos reais (frente z=1,10,
+  traseira z=-1,35) e giram/viram sem sobreposição. Vidros recortados
+  no alpha da textura e refeitos como vidro transparente.
+- **Modo de visão do interior do carro**: dirigindo, `C` ou o botão
+  **Câmera** alterna externa ↔ interior (primeira pessoa no banco do
+  motorista: volante que gira com a direção, painel com instrumentos e
+  tela central, retrovisor interno, colunas A, capô visível e braços
+  do avatar no volante). Arrastar olha ao redor; HUD indica o modo.
+  Deep-link: `?mode=car&cam=interior`.
+
 ### Alterado
 - **Avatar e carro agora são modelos 3D reais (GLB)**, não primitivas:
   base CC0 da Mint customizada para as referências aprovadas
