@@ -56,20 +56,21 @@ renderer.shadowMap.enabled = !shotMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.99;
+renderer.toneMappingExposure = 1.04;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xc3d9e2);
+scene.background = new THREE.Color(0xcfeaf2);
 // Ambiente neutro via PMREM só para reflexos (vidros, pintura, cromados):
 // intensidade baixa para não lavar a luz do sol nem a cidade.
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.30;
+  scene.environmentIntensity = 0.18;
   pmrem.dispose();
 }
-// Névoa de maresia: horizonte levemente quente, começa mais perto.
-scene.fog = new THREE.Fog(0xdfe7dd, 850, 4200);
+// Haze litoral leve (dossiê): ar limpo no sítio, azulado só na
+// distância (Recife/horizonte), casado com o horizonte do céu.
+scene.fog = new THREE.Fog(0xc7dee8, 400, 2800);
 
 const camera = new THREE.PerspectiveCamera(
   55, window.innerWidth / window.innerHeight, 0.5, 8000,
@@ -84,22 +85,25 @@ controls.minDistance = 8;
 controls.maxDistance = 2600;
 controls.target.set(0, 35, 80);
 
-scene.add(new THREE.HemisphereLight(0xcfe2ec, 0x7d7a63, 1.25));
+// Hemisfério contido: sombra azulada sem lavar o contraste do sol.
+scene.add(new THREE.HemisphereLight(0xbfe3f2, 0x8a7a63, 0.75));
 // Sol da manhã vindo do mar (leste), como em Olinda.
-const SUN_DIRECTION = new THREE.Vector3(0.62, 0.95, -0.35).normalize();
+const SUN_DIRECTION = new THREE.Vector3(0.78, 0.82, -0.38).normalize();
 scene.add(createSky(SUN_DIRECTION));
-const sun = new THREE.DirectionalLight(0xfff0d4, 3.10);
+const sun = new THREE.DirectionalLight(0xfff1d6, 3.35);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
 const shadowSize = coarsePointer ? 1024 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
-sun.shadow.camera.left = -300; sun.shadow.camera.right = 300;
-sun.shadow.camera.top = 300; sun.shadow.camera.bottom = -300;
+// Caixa de ~220 m seguindo o jogador: texel ~4x menor que os
+// 600 m antigos, sombra dura de ladeira sem custo extra.
+sun.shadow.camera.left = -110; sun.shadow.camera.right = 110;
+sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110;
 sun.shadow.camera.near = 50;
 sun.shadow.camera.far = 1800;
 sun.shadow.bias = -0.0002;
-sun.shadow.normalBias = 0.45;
+sun.shadow.normalBias = 0.12;
 scene.add(sun);
 scene.add(sun.target);
 
@@ -651,11 +655,35 @@ async function main(): Promise<void> {
   resolvePlayerVsCar();
   player.position.y = surfaceY(player.position.x, player.position.z);
   // Modelos 3D reais (GLB CC0 customizados); procedural é o fallback.
-  loadHeroModel(avatar).catch(() => undefined);
-  loadCarModel(car).catch(() => undefined);
+  loadHeroModel(avatar).catch((error: unknown) => {
+    console.warn("[Olinda] GLB do avatar falhou; mantendo o procedural.", error);
+  });
+  loadCarModel(car).catch((error: unknown) => {
+    console.warn("[Olinda] GLB do carro falhou; mantendo o procedural.", error);
+  });
   const carSign = createSign("🚗 Seu carro");
   carSign.scale.setScalar(0.72);
+  // Placa sempre legível: não é ocluída por casarão/morro (o chip
+  // do HUD cobre o caso fora do quadro). renderOrder alto p/
+  // desenhar por cima de vidros/pinos transparentes.
+  const carSignMat = carSign.material as THREE.MeshBasicMaterial;
+  carSignMat.depthTest = false;
+  carSignMat.depthWrite = false;
+  carSign.renderOrder = 999;
+  carSign.frustumCulled = false;
   scene.add(carSign);
+  // Chip do HUD com distância/direção do carro (criado aqui p/
+  // não mexer no index.html; estilo em style.css #car-chip).
+  const carChip = document.createElement("div");
+  carChip.id = "car-chip";
+  carChip.setAttribute("role", "status");
+  const carChipArrow = document.createElement("span");
+  carChipArrow.id = "car-chip-arrow";
+  carChipArrow.textContent = "↑";
+  const carChipText = document.createElement("span");
+  carChip.append(carChipArrow, carChipText);
+  document.body.appendChild(carChip);
+  let lastCarChipUpdate = 0;
 
   const stats = world.meta.stats;
   statsEl.textContent =
@@ -769,6 +797,9 @@ async function main(): Promise<void> {
       cockpitArmCache = { root: car.cockpit, arms };
     }
     const visible = mode === "carro" && carCam === "interior";
+    // Cockpit inteiro só na câmera interior: de fora (andar ou
+    // terceira pessoa) painel/bancos/braços não vazam pelo vidro.
+    car.cockpit.visible = visible;
     for (const arm of cockpitArmCache.arms) arm.visible = visible;
   };
   const toggleCarCam = (): void => {
@@ -1461,6 +1492,15 @@ async function main(): Promise<void> {
         (p) => p.name.toLowerCase() === wanted,
       ) ?? start
     : start;
+  // Spawn sem deep-link: câmera já nasce olhando para o carro
+  // (antes camYaw fixo de 135° deixava o carro ~63° fora do
+  // quadro). Frente da câmera = (-sin yaw, -cos yaw); +0,10 rad
+  // tira o carro de trás do avatar sem sair do quadro mobile.
+  if (!params.has("yaw") && !params.has("place")) {
+    const dx = car.group.position.x - player.position.x;
+    const dz = car.group.position.z - player.position.z;
+    if (Math.hypot(dx, dz) > 1) camYaw = Math.atan2(-dx, -dz) + 0.10;
+  }
   flyTo(
     initial,
     Number(params.get("dist")) || 13,
@@ -1756,9 +1796,42 @@ async function main(): Promise<void> {
     promptEl.textContent = prompt;
     promptEl.style.display = prompt ? "block" : "none";
     carSign.position.copy(car.group.position).y += 3.1;
-    carSign.visible = mode !== "carro" &&
-      car.group.position.distanceTo(player.position) < 130;
-    if (carSign.visible) carSign.lookAt(camera.position.x, carSign.position.y, camera.position.z);
+    const carDist = Math.hypot(
+      car.group.position.x - player.position.x,
+      car.group.position.z - player.position.z,
+    );
+    carSign.visible = mode !== "carro" && carDist < 200;
+    if (carSign.visible) {
+      carSign.lookAt(camera.position.x, carSign.position.y, camera.position.z);
+      // Pulso suave + escala com a distância (legível até ~200 m).
+      const pulse = 1 + Math.sin(performance.now() * 0.0032) * 0.07;
+      const distScale = THREE.MathUtils.clamp(carDist / 45, 1, 2.2);
+      carSign.scale.setScalar(0.72 * distScale * pulse);
+    }
+    // Chip do carro (throttle ~8x/s): some dentro do carro e
+    // colado nele (<6 m a placa/prompt já resolvem).
+    const chipNow = performance.now();
+    if (chipNow - lastCarChipUpdate > 120) {
+      lastCarChipUpdate = chipNow;
+      const showChip = mode !== "carro" && carDist >= 6;
+      carChip.style.display = showChip ? "flex" : "none";
+      if (showChip) {
+        carChipText.textContent = `🚗 Seu carro · ${Math.round(carDist)} m`;
+        // Direção relativa à câmera: 0 = à frente, + = à direita.
+        let fx: number, fz: number;
+        if (mode === "voar") {
+          camera.getWorldDirection(forward);
+          const len = Math.hypot(forward.x, forward.z) || 1;
+          fx = forward.x / len; fz = forward.z / len;
+        } else {
+          fx = -Math.sin(camYaw); fz = -Math.cos(camYaw);
+        }
+        const tx = (car.group.position.x - player.position.x) / (carDist || 1);
+        const tz = (car.group.position.z - player.position.z) / (carDist || 1);
+        const rel = Math.atan2(tx * -fz + tz * fx, tx * fx + tz * fz);
+        carChipArrow.style.transform = `rotate(${rel}rad)`;
+      }
+    }
 
     // Caixa de sombra acompanha o alvo, encaixada numa grade de 16 m
     // para a sombra não tremer enquanto anda.
@@ -1900,11 +1973,25 @@ function drawMinimap(
     }
   }
   if (carGroup) {
-    ctx.fillStyle = "#24507e";
-    ctx.fillRect(sx(carGroup.position.x) - 4, sz(carGroup.position.z) - 4, 8, 8);
+    // Carro bem visível: quadrado vermelho grande com borda
+    // branca grossa + halo (antes era um quadradinho azul que
+    // sumia entre os pinos, sobretudo no mobile).
+    const cx = sx(carGroup.position.x), cz = sz(carGroup.position.z);
+    ctx.beginPath();
+    ctx.arc(cx, cz, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(217,43,32,.28)";
+    ctx.fill();
+    ctx.fillStyle = "#d92b20";
+    ctx.beginPath();
+    ctx.roundRect(cx - 7, cz - 7, 14, 14, 3.5);
+    ctx.fill();
     ctx.strokeStyle = "white";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx(carGroup.position.x) - 4, sz(carGroup.position.z) - 4, 8, 8);
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = "white";
+    ctx.beginPath();
+    ctx.arc(cx, cz, 2.4, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.fillStyle = "#e4572e";
   ctx.beginPath();
@@ -1913,6 +2000,35 @@ function drawMinimap(
   ctx.strokeStyle = "white";
   ctx.lineWidth = 2;
   ctx.stroke();
+  // Legenda mínima do minimapa (carro x você).
+  const legendY = canvasEl.height - 21;
+  ctx.fillStyle = "rgba(255,255,255,.88)";
+  ctx.beginPath();
+  ctx.roundRect(6, legendY - 4, carGroup ? 118 : 62, 19, 9);
+  ctx.fill();
+  ctx.font = "700 10px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  let legendX = 13;
+  if (carGroup) {
+    ctx.fillStyle = "#d92b20";
+    ctx.beginPath();
+    ctx.roundRect(legendX, legendY, 11, 11, 2.5);
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "#33465f";
+    ctx.fillText("carro", legendX + 15, legendY + 6);
+    legendX += 58;
+  }
+  ctx.fillStyle = "#e4572e";
+  ctx.beginPath();
+  ctx.arc(legendX + 5, legendY + 5.5, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "white";
+  ctx.stroke();
+  ctx.fillStyle = "#33465f";
+  ctx.fillText("você", legendX + 14, legendY + 6);
 }
 
 window.addEventListener("resize", () => {

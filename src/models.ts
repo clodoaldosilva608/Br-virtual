@@ -463,17 +463,27 @@ function animateRig(rig: Rig, phase: number, amp: number, air: number): void {
 async function loadFirstMesh(url: string): Promise<THREE.Mesh> {
   // Os GLB viajam em base64 (.b64) porque o push do repositório só
   // aceita UTF-8; decodifica e entrega o binário ao GLTFLoader.
-  const text = await (await fetch(`${url}.b64`)).text();
+  const response = await fetch(`${url}.b64`);
+  if (!response.ok) {
+    throw new Error(`GLB ${url}: HTTP ${response.status} ao baixar ${url}.b64`);
+  }
+  const text = await response.text();
+  if (text.trim().length < 100) {
+    throw new Error(`GLB ${url}: arquivo vazio ou truncado (${text.length} chars)`);
+  }
   const binary = atob(text.replace(/\s/g, ""));
   const buffer = new ArrayBuffer(binary.length);
   const bytes = new Uint8Array(buffer);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (buffer.byteLength < 100) throw new Error(`GLB ${url}: binário truncado`);
   const gltf = await new GLTFLoader().parseAsync(buffer, "");
   let found: THREE.Mesh | null = null;
   gltf.scene.traverse((obj) => {
     if (!found && obj instanceof THREE.Mesh) found = obj;
   });
   if (!found) throw new Error(`sem malha em ${url}`);
+  const pos = ((found as THREE.Mesh).geometry as THREE.BufferGeometry).getAttribute("position");
+  if (!pos || pos.count === 0) throw new Error(`malha vazia em ${url}`);
   return found;
 }
 
@@ -486,7 +496,13 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   const height = box.max.y - box.min.y;
   const scale = 1.75 / height;
   geometry.scale(scale, scale, scale);
-  geometry.translate(0, -box.min.y * scale, 0);
+  // Recentra XZ pela bbox (origem do GLB nem sempre é o centro
+  // do corpo; sem isso o avatar anda deslocado da colisão).
+  geometry.translate(
+    -((box.min.x + box.max.x) / 2) * scale,
+    -box.min.y * scale,
+    -((box.min.z + box.max.z) / 2) * scale,
+  );
   const smoothGeometry = smoothNormals(geometry);
   const material = (source.material as THREE.MeshStandardMaterial).clone();
   // ORM por região pintado no GLB (tools/customize_models.py):
@@ -1053,9 +1069,27 @@ export async function loadCarModel(car: Car): Promise<void> {
   const box = geometry.boundingBox!.clone();
   const size = new THREE.Vector3();
   box.getSize(size);
+  if (![size.x, size.y, size.z].every((v) => Number.isFinite(v) && v > 0.01)) {
+    throw new Error(`GLB do carro: bbox inválida ${size.x}x${size.y}x${size.z}`);
+  }
   // 3,82 m de comprimento, 1,66 m de largura, ~1,54 m de altura.
   geometry.scale(1.66 / size.x, 1.50 / size.y, 3.82 / size.z);
-  geometry.translate(0, -box.min.y * (1.50 / size.y), 0);
+  // Recentra XZ pela bbox antes de aplicar: a origem do GLB pode
+  // vir fora do centro e o carro nascia deslocado da colisão/
+  // rodas (que são posicionadas no centro do grupo).
+  geometry.translate(
+    -((box.min.x + box.max.x) / 2) * (1.66 / size.x),
+    -box.min.y * (1.50 / size.y),
+    -((box.min.z + box.max.z) / 2) * (3.82 / size.z),
+  );
+  geometry.computeBoundingBox();
+  const fitted = geometry.boundingBox!;
+  const fittedSize = fitted.getSize(new THREE.Vector3());
+  if (Math.abs(fittedSize.x - 1.66) > 0.05 ||
+      Math.abs(fittedSize.z - 3.82) > 0.05 ||
+      Math.abs(fitted.min.y) > 0.05) {
+    throw new Error(`GLB do carro: escala/recentro fora do esperado (${fittedSize.x.toFixed(2)}x${fittedSize.y.toFixed(2)}x${fittedSize.z.toFixed(2)})`);
+  }
   const smoothGeometry = smoothNormals(geometry);
   const material = (source.material as THREE.MeshStandardMaterial).clone();
   // ORM por região (pintura/plástico/lente) já vem no GLB.
@@ -1066,9 +1100,13 @@ export async function loadCarModel(car: Car): Promise<void> {
   const body = new THREE.Mesh(smoothGeometry, material);
   body.castShadow = true;
 
-  car.group.clear();
-  car.group.add(blobShadow(2.05, 4.25, 0.44));
-  car.group.add(body);
+  // Troca atômica: monta tudo num grupo de staging e só limpa o
+  // procedural depois que corpo/detalhes/cockpit/rodas/placas
+  // existirem e validarem — qualquer throw antes daqui mantém o
+  // carro procedural visível (fallback nunca some).
+  const staging = new THREE.Group();
+  staging.add(blobShadow(2.05, 4.25, 0.44));
+  staging.add(body);
   const details = buildCarDetails();
   // Detalhes foram medidos contra a malha de 1,54 m e a
   // carroceria é escalada para 1,50 m: mantém o scaleY aqui
@@ -1076,7 +1114,7 @@ export async function loadCarModel(car: Car): Promise<void> {
   // absoluto na geometria e o arco da caixa de roda precisa
   // continuar centrado no pivot da roda (0,342 -> 0,333).
   details.scale.y = 1.50 / 1.54;
-  car.group.add(details);
+  staging.add(details);
   const cockpit = buildCockpit();
   // Cockpit sem scaleY (não achata volante/bancos): desce
   // 0,038 m para o header (y=1,48) ficar em 1,442, como ficava
@@ -1086,11 +1124,9 @@ export async function loadCarModel(car: Car): Promise<void> {
   // (0.38, 1.28, -0.20), mantendo a mesma relação olho/
   // volante/painel de antes.
   cockpit.group.position.y = -0.038;
-  car.group.add(cockpit.group);
-  car.cockpit = cockpit.group;
-  car.steeringWheel = cockpit.steeringWheel;
-  car.wheels.length = 0;
-  car.frontPivots.length = 0;
+  staging.add(cockpit.group);
+  const newWheels: THREE.Mesh[] = [];
+  const newFrontPivots: THREE.Group[] = [];
   // Eixos reais do modelo (rodas originais removidas da malha):
   // frente z=1,10 e traseira z=-1,35 já na escala do jogo.
   for (const [x, z, front] of [
@@ -1102,9 +1138,9 @@ export async function loadCarModel(car: Car): Promise<void> {
     const { wheel, fixed } = buildWheel();
     // Pinça no pivot (vira com a direção, não gira com a roda).
     pivot.add(wheel, fixed);
-    car.group.add(pivot);
-    car.wheels.push(wheel);
-    if (front) car.frontPivots.push(pivot);
+    staging.add(pivot);
+    newWheels.push(wheel);
+    if (front) newFrontPivots.push(pivot);
   }
   // Placas genéricas com textura canvas (frente/traseira).
   const plateMat = new THREE.MeshStandardMaterial({
@@ -1117,6 +1153,20 @@ export async function loadCarModel(car: Car): Promise<void> {
     const plate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);
     plate.position.set(0, y, z);
     if (z < 0) plate.rotation.y = Math.PI;
-    car.group.add(frame, plate);
+    staging.add(frame, plate);
   }
+  if (newWheels.length !== 4 || newFrontPivots.length !== 2 ||
+      staging.children.length < 8) {
+    throw new Error("GLB do carro: montagem incompleta, mantendo o procedural");
+  }
+  // Commit: a partir daqui nada mais pode falhar.
+  car.group.clear();
+  for (const child of [...staging.children]) car.group.add(child);
+  car.cockpit = cockpit.group;
+  car.steeringWheel = cockpit.steeringWheel;
+  car.cockpitHands = cockpit.hands;
+  car.wheels.length = 0;
+  car.wheels.push(...newWheels);
+  car.frontPivots.length = 0;
+  car.frontPivots.push(...newFrontPivots);
 }

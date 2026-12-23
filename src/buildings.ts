@@ -49,30 +49,49 @@ function muted(hex: number): THREE.Color {
   return new THREE.Color(hex).offsetHSL(0, -0.2, -0.025);
 }
 
-const COLONIAL_WALLS = [
-  0xf7f1e3, 0xf7f1e3, 0xf3e5c3, // branco / creme (frequentes)
-  0xf2c230, 0xe8a13a, // amarelo / ocre
-  0x3e7cb1, 0x7fb3d5, // azul
-  0x4e9a51, 0x8fbc6b, // verde
-  0xe58bb1, 0xd96c85, // rosa
-  0xe4572e, 0xc0392b, // laranja / vermelho
-  0x39a7a5, 0xf0d9a8, // turquesa / areia
-].map((c) => muted(c));
+/**
+ * Famílias de fachada do dossiê (REFERENCIAS-SITIO-HISTORICO.md):
+ * fresca + desbotada (mistura com cal #E8E0D0), peso de ocorrência
+ * e moldura complementar. A maioria nasce desbotada/pastel gasto;
+ * saturação alta é minoria recém-pintada.
+ */
+interface WallFamily {
+  fresh: number[]; faded: number; weight: number;
+  light: boolean; // parede clara pede moldura escura complementar
+}
+const WALL_FAMILIES: WallFamily[] = [
+  { fresh: [0xe3a82b, 0xd98e2b], faded: 0xe8c97a, weight: 18, light: true },
+  { fresh: [0x3e7cb1, 0x2e9cca, 0x35b5ac], faded: 0x9fc3d8, weight: 18, light: false },
+  { fresh: [0xe58aa5, 0xf0a488], faded: 0xefc3c0, weight: 14, light: true },
+  { fresh: [0x5fa86b, 0x2f7d5b], faded: 0xa8c3a0, weight: 12, light: false },
+  { fresh: [0xf4efe3], faded: 0xe3dac6, weight: 20, light: true },
+  { fresh: [0xe07b39], faded: 0xd9a07a, weight: 8, light: false },
+  { fresh: [0xb84a39], faded: 0xc0806e, weight: 5, light: false },
+  { fresh: [0x8e6bb8], faded: 0xb9a3d4, weight: 5, light: false },
+];
+const CAL = new THREE.Color(0xe8e0d0);
+const TRIM_WHITE = new THREE.Color(0xf7f3e8);
+const TRIM_DARK = [0x24466b, 0x1f5c46, 0x6b4232].map((c) => new THREE.Color(c));
+const PLINTHS = [0x8a8378, 0x7a5a44, 0x6e6257].map((c) => new THREE.Color(c));
 
 const MODERN_WALLS = [
   0xf2ede2, 0xe8dfce, 0xdfe5e8, 0xe6d5c3, 0xd9e2d0,
   0xead9d9, 0xf6e7c8, 0xd7dee6,
 ].map((c) => muted(c));
 
-const ROOFS = [0xa65335, 0x9c4a2f, 0xb4653f, 0x8f4630, 0xbb7046]
+// Terracota do dossiê: base/clara/escura + musgo raro.
+const ROOFS = [0xb4552f, 0xc96f3e, 0x8f3f26, 0xb4552f, 0xc96f3e, 0x6e6b4a]
   .map((c) => muted(c));
-const SHUTTERS = [0x2e5e8c, 0x2f6b4f, 0x6b4226, 0xffffff, 0x8c2f39]
-  .map((c) => muted(c));
-const WHITE = new THREE.Color(0xf1ead9);
-const CHURCH_WHITE = new THREE.Color(0xf4efe0);
-const CHURCH_YELLOW = muted(0xe9b949);
+const RIDGE = new THREE.Color(0x7c3a24);
+const SHUTTERS = [0x1e5b43, 0x26547c, 0x5c3a28, 0x7a2e2e, 0xf4efe3]
+  .map((c) => new THREE.Color(c));
+const WHITE = TRIM_WHITE;
+const CHURCH_WHITE = new THREE.Color(0xf2eddf);
+const CHURCH_YELLOW = new THREE.Color(0xc9a35c); // pedra arenito ocre
 const DARK = new THREE.Color(0x2b2118);
-const PLINTH = new THREE.Color(0x7d7261);
+const RECESS = new THREE.Color(0x1c2226); // sombra do recesso do vão
+const IRON = new THREE.Color(0x1c1c1e);
+const PLINTH = new THREE.Color(0x8a8378);
 
 function seeded(id: number, salt = 0): number {
   const x = Math.sin((id + salt * 7919) * 127.1) * 43758.5453;
@@ -114,6 +133,35 @@ class MeshBuilder {
     // a-b-c-d em volta do quadrilátero
     this.tri(a, b, c, color);
     this.tri(a, c, d, color);
+  }
+
+  /** Triângulo com cor por vértice (gradiente) e UV explícito. */
+  triGrad(
+    a: Vec3, b: Vec3, c: Vec3,
+    ca: THREE.Color, cb: THREE.Color, cc: THREE.Color,
+    uvs?: [number, number][],
+  ): void {
+    this.positions.push(...a, ...b, ...c);
+    this.colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    if (uvs) this.uvs.push(...uvs[0], ...uvs[1], ...uvs[2]);
+    else this.uvs.push(a[0] * 0.3, a[2] * 0.3, b[0] * 0.3, b[2] * 0.3, c[0] * 0.3, c[2] * 0.3);
+    this.indices.push(this.vertex, this.vertex + 1, this.vertex + 2);
+    this.vertex += 3;
+  }
+
+  /** Quad a-b-c-d com cor de baixo (a,b) e de cima (c,d) + UV local. */
+  quadGrad(
+    a: Vec3, b: Vec3, c: Vec3, d: Vec3,
+    bottom: THREE.Color, top: THREE.Color,
+    uv?: [number, number, number, number], // u0,u1,v0,v1
+  ): void {
+    const uvs: [number, number][] | undefined = uv
+      ? [[uv[0], uv[2]], [uv[1], uv[2]], [uv[1], uv[3]], [uv[0], uv[3]]]
+      : undefined;
+    this.triGrad(a, b, c, bottom, bottom, top,
+      uvs ? [uvs[0], uvs[1], uvs[2]] : undefined);
+    this.triGrad(a, c, d, bottom, top, top,
+      uvs ? [uvs[0], uvs[2], uvs[3]] : undefined);
   }
 
   /** Caixa orientada por eixos locais (tangente/normal da fachada). */
@@ -200,10 +248,10 @@ function tileTexture(): SurfaceTexture {
         const grad = ctx.createLinearGradient(x, 0, x + w, 0);
         const tone = 0.86 + random() * 0.22;
         const base = Math.floor(238 * tone);
-        grad.addColorStop(0, `rgb(${base - 62},${base - 70},${base - 72})`);
+        grad.addColorStop(0, `rgb(${base - 82},${base - 92},${base - 94})`);
         grad.addColorStop(0.42, `rgb(${base},${base - 8},${base - 16})`);
         grad.addColorStop(0.72, `rgb(${base - 18},${base - 26},${base - 30})`);
-        grad.addColorStop(1, `rgb(${base - 70},${base - 78},${base - 80})`);
+        grad.addColorStop(1, `rgb(${base - 88},${base - 98},${base - 100})`);
         ctx.fillStyle = grad;
         ctx.fillRect(x, y, w, h);
         // Sombra da fiada de cima sobre esta.
@@ -276,6 +324,19 @@ function stuccoTexture(): SurfaceTexture {
       ctx.fillStyle = grad;
       ctx.fillRect(x, y, 2.5 + random() * 5, len);
     }
+    // Descascado revelando reboco/tijolo (manchas irregulares).
+    for (let i = 0; i < 7; i++) {
+      const x = random() * size, y = random() * size;
+      ctx.fillStyle = i % 2 ? "rgba(169,113,79,0.30)" : "rgba(203,191,165,0.38)";
+      ctx.beginPath();
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2;
+        const r = 10 + random() * 30;
+        const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.7;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.fill();
+    }
     // Trincas finas.
     ctx.strokeStyle = "rgba(110,102,88,0.35)";
     ctx.lineWidth = 1;
@@ -294,6 +355,52 @@ function stuccoTexture(): SurfaceTexture {
     for (let i = 0; i < 14000; i++) {
       const shade = 205 + Math.floor(random() * 48);
       ctx.fillStyle = `rgba(${shade},${shade - 6},${shade - 18},0.55)`;
+      ctx.fillRect(random() * size, random() * size, 2, 2);
+    }
+  });
+}
+
+/** Atlas de esquadria: metade veneziana (lamelas), metade porta
+ * almofadada de 2 folhas. Quase branco: a cor vem do vértice. */
+function joineryTexture(): SurfaceTexture {
+  return makeTexture(512, (ctx, size) => {
+    const random = seededRandom(31337);
+    ctx.fillStyle = "#f2efe9";
+    ctx.fillRect(0, 0, size, size);
+    // Veneziana (x 0..256): lamelas horizontais com sombra.
+    for (let y = 0; y < size; y += 16) {
+      const grad = ctx.createLinearGradient(0, y, 0, y + 16);
+      grad.addColorStop(0, "rgba(255,255,255,0.55)");
+      grad.addColorStop(0.55, "rgba(120,115,105,0.18)");
+      grad.addColorStop(1, "rgba(30,28,24,0.62)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y, 256, 16);
+    }
+    ctx.fillStyle = "rgba(40,36,30,0.75)";
+    ctx.fillRect(124, 0, 8, size); // montante central
+    ctx.fillRect(0, 0, 10, size); ctx.fillRect(246, 0, 10, size);
+    ctx.fillRect(0, 0, 256, 12); ctx.fillRect(0, size - 12, 256, 12);
+    // Porta (x 256..512): 2 folhas, almofadas em relevo, bandeira.
+    ctx.fillStyle = "rgba(40,36,30,0.8)";
+    ctx.fillRect(380, 0, 8, size);
+    ctx.fillRect(256, 0, 10, size); ctx.fillRect(502, 0, 10, size);
+    ctx.fillRect(256, 0, 256, 12); ctx.fillRect(256, size - 12, 256, 12);
+    ctx.fillRect(256, 62, 256, 10); // travessa da bandeira
+    for (const px of [282, 404]) {
+      for (const py of [96, 300]) {
+        ctx.strokeStyle = "rgba(35,30,24,0.65)";
+        ctx.lineWidth = 7;
+        ctx.strokeRect(px, py, 82, 168);
+        ctx.strokeStyle = "rgba(255,255,255,0.5)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(px + 8, py + 8, 66, 152);
+        ctx.fillStyle = "rgba(90,82,70,0.16)";
+        ctx.fillRect(px + 10, py + 10, 62, 148);
+      }
+    }
+    for (let i = 0; i < 6000; i++) {
+      const shade = 190 + Math.floor(random() * 55);
+      ctx.fillStyle = `rgba(${shade},${shade - 5},${shade - 14},0.4)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
   });
@@ -392,6 +499,46 @@ function facadeArch(
   }
 }
 
+/** Quad de fachada com gradiente vertical (rodapé/umidade, vidro). */
+function facadeQuadGrad(
+  builder: MeshBuilder, edge: Edge, along: number,
+  y0: number, y1: number, width: number, offset: number,
+  bottom: THREE.Color, top: THREE.Color,
+  uv?: [number, number, number, number],
+): void {
+  const cx = edge.a[0] + edge.tangent[0] * along + edge.normal[0] * offset;
+  const cz = edge.a[1] + edge.tangent[1] * along + edge.normal[1] * offset;
+  const hw = width / 2;
+  builder.quadGrad(
+    [cx - edge.tangent[0] * hw, y0, cz - edge.tangent[1] * hw],
+    [cx + edge.tangent[0] * hw, y0, cz + edge.tangent[1] * hw],
+    [cx + edge.tangent[0] * hw, y1, cz + edge.tangent[1] * hw],
+    [cx - edge.tangent[0] * hw, y1, cz - edge.tangent[1] * hw],
+    bottom, top, uv,
+  );
+}
+
+/** Faixa de arco (moldura) entre raio interno e externo. */
+function facadeArchBand(
+  builder: MeshBuilder, edge: Edge, along: number,
+  yBase: number, rInner: number, rOuter: number, offset: number,
+  color: THREE.Color,
+): void {
+  const cx = edge.a[0] + edge.tangent[0] * along + edge.normal[0] * offset;
+  const cz = edge.a[1] + edge.tangent[1] * along + edge.normal[1] * offset;
+  const steps = 7;
+  const pt = (angle: number, r: number): Vec3 => [
+    cx + edge.tangent[0] * Math.cos(angle) * r,
+    yBase + Math.sin(angle) * r,
+    cz + edge.tangent[1] * Math.cos(angle) * r,
+  ];
+  for (let i = 0; i < steps; i++) {
+    const a0 = (i / steps) * Math.PI;
+    const a1 = ((i + 1) / steps) * Math.PI;
+    builder.quad(pt(a0, rInner), pt(a1, rInner), pt(a1, rOuter), pt(a0, rOuter), color);
+  }
+}
+
 export function buildBuildings(
   buildings: Building[], roads: Road[],
   heightAt: (x: number, z: number) => number = () => 0,
@@ -400,7 +547,21 @@ export function buildBuildings(
   const wallGeometries: THREE.BufferGeometry[] = [];
   const roofs = new MeshBuilder();
   const details = new MeshBuilder();
+  const glazing = new MeshBuilder(); // vidro: material próprio (+1 draw)
+  const joinery = new MeshBuilder(); // veneziana/porta com textura (+1 draw)
   const grid = roadGrid(roads);
+  // Vizinho nunca igual (barato): grade de centroides já pintados;
+  // se família igual a <22 m, avança para a próxima família.
+  const painted = new Map<string, { x: number; z: number; fam: number }[]>();
+  const familyConflicts = (x: number, z: number, fam: number): boolean => {
+    const cx = Math.floor(x / 22), cz = Math.floor(z / 22);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      for (const n of painted.get(`${cx + i},${cz + j}`) ?? []) {
+        if (n.fam === fam && Math.hypot(n.x - x, n.z - z) < 22) return true;
+      }
+    }
+    return false;
+  };
 
   for (const building of buildings) {
     const polygon = building.polygon;
@@ -427,16 +588,69 @@ export function buildBuildings(
     const wallHeight = totalHeight - roofHeight;
     const wallTop = base + wallHeight;
 
-    const wallColor = church
-      ? CHURCH_WHITE
-      : (historic ? COLONIAL_WALLS : MODERN_WALLS)[
-          Math.floor(seeded(building.id) * (historic ? COLONIAL_WALLS : MODERN_WALLS).length)
-        ];
+    // Família ponderada do dossiê + variante desbotada (maioria).
+    let familyIndex = -1;
+    let wallColor: THREE.Color;
+    let trim: THREE.Color;
+    let plinthColor: THREE.Color;
+    if (church) {
+      wallColor = CHURCH_WHITE.clone();
+      trim = CHURCH_YELLOW;
+      plinthColor = PLINTH;
+    } else if (historic) {
+      const totalWeight = WALL_FAMILIES.reduce((sum, f) => sum + f.weight, 0);
+      let pick = seeded(building.id) * totalWeight;
+      familyIndex = 0;
+      while (pick > WALL_FAMILIES[familyIndex].weight) {
+        pick -= WALL_FAMILIES[familyIndex].weight;
+        familyIndex++;
+      }
+      for (let tries = 0; tries < WALL_FAMILIES.length &&
+           familyConflicts(centroid[0], centroid[1], familyIndex); tries++) {
+        familyIndex = (familyIndex + 1) % WALL_FAMILIES.length;
+      }
+      const family = WALL_FAMILIES[familyIndex];
+      const fresh = new THREE.Color(
+        family.fresh[Math.floor(seeded(building.id, 1) * family.fresh.length)],
+      );
+      // 62% desbotada (mistura forte com a variante gasta/cal),
+      // resto fresca com leve gasto — nada de cor chapada limpa.
+      wallColor = seeded(building.id, 2) < 0.62
+        ? fresh.lerp(new THREE.Color(family.faded), 0.72)
+            .lerp(CAL, seeded(building.id, 6) * 0.18)
+        : fresh.lerp(CAL, 0.08 + seeded(building.id, 6) * 0.14);
+      wallColor.offsetHSL(
+        (seeded(building.id, 7) - 0.5) * 0.012,
+        (seeded(building.id, 8) - 0.5) * 0.05,
+        (seeded(building.id, 10) - 0.5) * 0.045,
+      );
+      // Moldura nunca da cor da parede: branca sobre saturada,
+      // complementar escura sobre clara (55%).
+      trim = family.light && seeded(building.id, 11) < 0.55
+        ? TRIM_DARK[Math.floor(seeded(building.id, 12) * TRIM_DARK.length)]
+        : TRIM_WHITE;
+      plinthColor = seeded(building.id, 13) < 0.4
+        ? trim.clone().multiplyScalar(0.62)
+        : PLINTHS[Math.floor(seeded(building.id, 13) * PLINTHS.length)].clone();
+      const key = `${Math.floor(centroid[0] / 22)},${Math.floor(centroid[1] / 22)}`;
+      const list = painted.get(key) ?? [];
+      list.push({ x: centroid[0], z: centroid[1], fam: familyIndex });
+      painted.set(key, list);
+    } else {
+      wallColor = MODERN_WALLS[
+        Math.floor(seeded(building.id) * MODERN_WALLS.length)
+      ].clone();
+      wallColor.offsetHSL(0, 0, (seeded(building.id, 10) - 0.5) * 0.04);
+      trim = TRIM_WHITE;
+      plinthColor = PLINTH;
+    }
     const roofColor = ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
-    const trim = church ? CHURCH_YELLOW : WHITE;
     const shutter = SHUTTERS[Math.floor(seeded(building.id, 3) * SHUTTERS.length)];
-    // Vidro escuro com reflexo do céu, não veneziana chapada.
-    const glass = shutter.clone().lerp(new THREE.Color(0x1d2b33), 0.62);
+    // Vidro escuro azulado com reflexo de céu (gradiente no vão).
+    const glassTop = new THREE.Color(0x9fc3d8)
+      .lerp(new THREE.Color(0x2a3b42), 0.45 + seeded(building.id, 14) * 0.2);
+    const glassBottom = new THREE.Color(0x22313a);
+    const parapet = historic && !church && seeded(building.id, 15) > 0.5;
 
     // Paredes: extrusão da planta real.
     const shape = new THREE.Shape();
@@ -481,8 +695,14 @@ export function buildBuildings(
         // acumulada na base), sem custo de geometria.
         const y = posAttr.getY(i);
         const t = THREE.MathUtils.clamp((y - (base - 0.4)) / 2.2, 0, 1);
-        const f = 0.7 + 0.3 * t;
-        colors.set([wallColor.r * f, wallColor.g * f, wallColor.b * f], i * 3);
+        const f = 0.84 + 0.16 * t;
+        // Umidade esverdeada subindo da base.
+        const damp = (1 - t) * 0.22;
+        colors.set([
+          (wallColor.r * (1 - damp) + 0.36 * damp) * f,
+          (wallColor.g * (1 - damp) + 0.38 * damp) * f,
+          (wallColor.b * (1 - damp) + 0.30 * damp) * f,
+        ], i * 3);
       }
       geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
       wallGeometries.push(geometry);
@@ -544,7 +764,9 @@ export function buildBuildings(
       const eave = polygon.map((p): Vec3 => {
         const dx = p[0] - centroid[0], dz = p[1] - centroid[1];
         const d = Math.hypot(dx, dz) || 1;
-        const grow = Math.min(0.45, d * 0.05);
+        // Platibanda esconde o beiral; casa colonial mostra beiral
+        // saliente com sombra sobre a fachada.
+        const grow = parapet ? Math.min(0.14, d * 0.02) : Math.min(0.62, d * 0.07);
         return [p[0] + (dx / d) * grow, wallTop + 0.05, p[1] + (dz / d) * grow];
       });
       const underRoof = roofColor.clone().multiplyScalar(0.72);
@@ -563,8 +785,34 @@ export function buildBuildings(
           ridgeA[1],
           ridgeA[2] + (ridgeB[2] - ridgeA[2]) * t,
         ];
-        roofs.tri(a, b, ridge, roofColor);
+        // UV por água: u ao longo do beiral (canais descem a
+        // inclinação), v subindo a água (fiadas paralelas ao
+        // beiral) + variação de tom por água/casa.
+        const eaveLen = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        const midX = (a[0] + b[0]) / 2, midZ = (a[2] + b[2]) / 2;
+        const slopeLen = Math.hypot(
+          ridge[0] - midX, ridge[1] - a[1], ridge[2] - midZ,
+        );
+        const ridgeU = eaveLen > 0
+          ? ((ridge[0] - a[0]) * (b[0] - a[0]) +
+             (ridge[2] - a[2]) * (b[2] - a[2])) / eaveLen
+          : 0;
+        const slopeColor = roofColor.clone().offsetHSL(
+          (seeded(building.id + i, 21) - 0.5) * 0.015,
+          (seeded(building.id + i, 22) - 0.5) * 0.06,
+          (seeded(building.id + i, 23) - 0.5) * 0.07,
+        );
+        roofs.triGrad(a, b, ridge, slopeColor, slopeColor, slopeColor, [
+          [0, 0], [eaveLen / 1.44, 0], [ridgeU / 1.44, slopeLen / 2.1],
+        ]);
       }
+      // Cumeeira escura simples sobre o eixo do telhado.
+      roofs.box(
+        [centroid[0], 0, centroid[1]], axis, perp,
+        ridgeHalf * 2 + 0.55, 0.36,
+        wallTop + roofHeight - 0.07, wallTop + roofHeight + 0.11,
+        RIDGE,
+      );
     } else {
       // Telhado plano: laje na cor de telha desbotada.
       const flat = roofColor.clone().lerp(new THREE.Color(0xcfc4b0), 0.55);
@@ -582,10 +830,35 @@ export function buildBuildings(
     for (const edge of edges) {
       facadeQuad(details, edge, edge.length / 2, wallTop - 0.5, wallTop - 0.06,
         edge.length, 0.09, trim);
-      // Saia de fundação em pedra aparente, do terreno até ~0,55 m:
-      // assenta o prédio na ladeira e marca o contato com a calçada.
-      facadeQuad(details, edge, edge.length / 2, bottom - 0.05, base + 0.55,
-        edge.length, 0.06, PLINTH);
+      if (parapet) {
+        // Platibanda: parede sobe escondendo o telhado + filete
+        // de cornija saliente no topo.
+        facadeQuad(details, edge, edge.length / 2, wallTop - 0.06, wallTop + 0.38,
+          edge.length, 0.07, wallColor);
+        facadeQuad(details, edge, edge.length / 2, wallTop + 0.38, wallTop + 0.52,
+          edge.length, 0.13, trim);
+      }
+      // Rodapé/soco escuro com gradiente de umidade na base:
+      // saia de fundação do terreno até ~0,65 m, escurecendo
+      // para baixo (respingo de lama).
+      facadeQuadGrad(details, edge, edge.length / 2, bottom - 0.05, base + 0.65,
+        edge.length, 0.06,
+        plinthColor.clone().multiplyScalar(0.42).lerp(new THREE.Color(0x3f4438), 0.35),
+        plinthColor);
+    }
+    if (historic && !church) {
+      // Pilastras de canto + cinta entre pavimentos na fachada,
+      // na cor da moldura.
+      for (const along of [0.22, front.length - 0.22]) {
+        facadeQuad(details, front, along, base + 0.65, wallTop - 0.5,
+          0.34, 0.07, trim);
+      }
+      const floorCount = Math.max(1, Math.round(wallHeight / 3.1));
+      for (let floor = 1; floor < floorCount; floor++) {
+        const y = base + floor * (wallHeight / floorCount);
+        facadeQuad(details, front, front.length / 2, y - 0.09, y + 0.09,
+          front.length, 0.07, trim);
+      }
     }
 
     if (church) {
@@ -596,15 +869,18 @@ export function buildBuildings(
           const along = ((i + 0.5) / slots) * edge.length;
           facadeQuad(details, edge, along, base + 4.4, base + 6.6, 1.15, 0.09, CHURCH_YELLOW);
           facadeArch(details, edge, along, base + 6.6, 0.575, 0.09, CHURCH_YELLOW);
-          facadeQuad(details, edge, along, base + 4.5, base + 6.55, 0.9, 0.13, DARK);
-          facadeArch(details, edge, along, base + 6.55, 0.45, 0.13, DARK);
+          facadeQuadGrad(glazing, edge, along, base + 4.5, base + 6.55, 0.9, 0.11,
+            glassBottom, glassTop);
+          facadeArch(glazing, edge, along, base + 6.55, 0.45, 0.11, glassTop);
         }
       }
-      buildChurchDetails(details, roofs, building, front, base, wallTop, roofHeight);
+      buildChurchDetails(details, roofs, glazing, building, front, base, wallTop, roofHeight);
       continue;
     }
 
-    // Portas e janelas.
+    // Portas e janelas: vão alto e estreito, moldura saliente em
+    // tiras (recesso de verdade atrás dela), vidro no builder de
+    // vidro, veneziana/porta almofadada no builder de esquadria.
     const floors = Math.max(1, Math.round(wallHeight / 3.1));
     for (const edge of edges) {
       if (edge.length < 3.2) continue;
@@ -615,28 +891,83 @@ export function buildBuildings(
       const slots = Math.max(
         1, Math.floor((edge.length - 1.6) / (historic ? 2.9 : 3.6)),
       );
-      for (let s = 0; s < slots; s++) {
-        const along = ((s + 0.5) / slots) * edge.length;
+      for (let sIdx = 0; sIdx < slots; sIdx++) {
+        const along = ((sIdx + 0.5) / slots) * edge.length;
         const centerSlot = Math.abs(along - edge.length / 2) < 1.5;
         for (let floor = 0; floor < floors; floor++) {
           const floorBase = base + floor * (wallHeight / floors);
+          const slotSeed = seeded(building.id + sIdx * 37 + floor * 101, 31);
           if (floor === 0 && isFront && centerSlot) {
-            // Porta principal em arco, cor contrastante.
-            facadeQuad(details, edge, along, base + 0.02, base + 2.35, 1.55, 0.08, WHITE);
-            facadeArch(details, edge, along, base + 2.35, 0.775, 0.08, WHITE);
-            facadeQuad(details, edge, along, base + 0.02, base + 2.3, 1.28, 0.12, shutter);
-            facadeArch(details, edge, along, base + 2.3, 0.64, 0.12, shutter);
+            // Porta principal: recesso escuro, folha almofadada
+            // (atlas, metade direita), moldura em tiras + arco.
+            facadeQuad(details, edge, along, base + 0.02, base + 2.42, 1.42, 0.055, RECESS);
+            facadeArch(details, edge, along, base + 2.42, 0.71, 0.055, RECESS);
+            facadeQuadGrad(joinery, edge, along, base + 0.02, base + 2.38, 1.24, 0.085,
+              shutter, shutter, [0.5, 1, 0, 1]);
+            facadeArch(joinery, edge, along, base + 2.38, 0.62, 0.085, shutter);
+            for (const side of [-1, 1]) {
+              facadeQuad(details, edge, along + side * 0.71, base + 0.02, base + 2.42,
+                0.18, 0.13, trim);
+            }
+            facadeArchBand(details, edge, along, base + 2.42, 0.62, 0.80, 0.13, trim);
+            // Soleira de pedra.
+            facadeQuad(details, edge, along, base - 0.02, base + 0.10, 1.7, 0.20, PLINTH);
           } else {
             const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
-            const wy1 = Math.min(wy0 + 1.65, wallTop - 0.75);
+            const wy1 = Math.min(wy0 + 1.75, wallTop - 0.75);
             if (wy1 - wy0 < 0.7) continue;
-            facadeQuad(details, edge, along, wy0 - 0.09, wy1 + 0.09, 1.18, 0.07, WHITE);
-            facadeArch(details, edge, along, wy1 + 0.09, 0.59, 0.07, WHITE);
-            facadeQuad(details, edge, along, wy0, wy1, 0.96, 0.11, glass);
-            facadeArch(details, edge, along, wy1, 0.48, 0.11, glass);
-            // Divisória central da veneziana + peitoril.
-            facadeQuad(details, edge, along, wy0, wy1, 0.07, 0.13, WHITE);
-            facadeQuad(details, edge, along, wy0 - 0.22, wy0 - 0.09, 1.34, 0.16, WHITE);
+            // Recesso + vidro recuado atrás da moldura saliente.
+            facadeQuad(details, edge, along, wy0 - 0.04, wy1 + 0.04, 1.08, 0.05, RECESS);
+            facadeArch(details, edge, along, wy1 + 0.04, 0.54, 0.05, RECESS);
+            facadeQuadGrad(glazing, edge, along, wy0, wy1, 0.94, 0.075,
+              glassBottom, glassTop);
+            facadeArch(glazing, edge, along, wy1, 0.47, 0.075, glassTop);
+            // Guilhotina: travessa horizontal + montante central.
+            facadeQuad(details, edge, along, wy0 + (wy1 - wy0) * 0.52,
+              wy0 + (wy1 - wy0) * 0.52 + 0.06, 0.94, 0.09, trim);
+            facadeQuad(details, edge, along, wy0, wy1, 0.06, 0.09, trim);
+            // Moldura: laterais, verga e faixa de arco salientes.
+            for (const side of [-1, 1]) {
+              facadeQuad(details, edge, along + side * 0.56, wy0 - 0.06, wy1 + 0.06,
+                0.16, 0.14, trim);
+            }
+            facadeQuad(details, edge, along, wy1 + 0.02, wy1 + 0.18, 1.30, 0.14, trim);
+            facadeArchBand(details, edge, along, wy1 + 0.06, 0.47, 0.64, 0.14, trim);
+            // Peitoril saliente + sombra fina abaixo dele.
+            facadeQuad(details, edge, along, wy0 - 0.20, wy0 - 0.06, 1.36, 0.18, trim);
+            facadeQuad(details, edge, along, wy0 - 0.30, wy0 - 0.20, 1.20, 0.06, RECESS);
+            if (historic && floor === 0) {
+              // Gradil térreo de ferro.
+              for (let bar = -2; bar <= 2; bar++) {
+                facadeQuad(details, edge, along + bar * 0.20, wy0, wy1,
+                  0.035, 0.16, IRON);
+              }
+            } else if (historic) {
+              // Veneziana: 25% fechada sobre o vidro, senão aberta
+              // rente à parede dos dois lados (atlas, metade esq.).
+              if (slotSeed < 0.25) {
+                facadeQuadGrad(joinery, edge, along, wy0, wy1, 0.98, 0.12,
+                  shutter, shutter, [0, 0.5, 0, 1]);
+              } else {
+                for (const side of [-1, 1]) {
+                  facadeQuadGrad(joinery, edge, along + side * 0.86, wy0, wy1,
+                    0.42, 0.08, shutter, shutter, [0, 0.5, 0, 1]);
+                }
+              }
+              if (isFront && floor === 1) {
+                // Sacada de ferro: laje fina + gradil rente.
+                const cx = edge.a[0] + edge.tangent[0] * along + edge.normal[0] * 0.26;
+                const cz = edge.a[1] + edge.tangent[1] * along + edge.normal[1] * 0.26;
+                details.box([cx, 0, cz], edge.tangent, edge.normal,
+                  1.55, 0.52, wy0 - 0.34, wy0 - 0.24, PLINTH);
+                facadeQuad(details, edge, along, wy0 + 0.52, wy0 + 0.58,
+                  1.55, 0.50, IRON);
+                for (let bar = -3; bar <= 3; bar++) {
+                  facadeQuad(details, edge, along + bar * 0.21, wy0 - 0.24,
+                    wy0 + 0.52, 0.03, 0.50, IRON);
+                }
+              }
+            }
           }
         }
       }
@@ -660,19 +991,30 @@ export function buildBuildings(
   }
   const tile = tileTexture();
   group.add(roofs.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.96,
+    vertexColors: true, roughness: 0.93,
     map: tile.map, bumpMap: tile.bump, bumpScale: 0.5,
     side: THREE.DoubleSide,
   })));
   group.add(details.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.85, side: THREE.DoubleSide,
+    vertexColors: true, roughness: 0.82, side: THREE.DoubleSide,
+  })));
+  // Vidro fundido separado: reflexo de céu (env) e roughness
+  // baixa, sem contaminar os detalhes foscos.
+  group.add(glazing.build(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.12, metalness: 0.15,
+    envMapIntensity: 1.5, side: THREE.DoubleSide,
+  })));
+  const joineryTex = joineryTexture();
+  group.add(joinery.build(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.72, side: THREE.DoubleSide,
+    map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.25,
   })));
   return group;
 }
 
 /** Torres sineiras, portas em arco, óculo e cruzes da igreja. */
 function buildChurchDetails(
-  details: MeshBuilder, roofs: MeshBuilder,
+  details: MeshBuilder, roofs: MeshBuilder, glazing: MeshBuilder,
   building: Building, front: Edge,
   base: number, wallTop: number, roofHeight: number,
 ): void {
@@ -680,19 +1022,25 @@ function buildChurchDetails(
   // Três portas em arco na fachada.
   const doorSpread = Math.min(front.length / 4, 6.5);
   const doorOffsets = front.length > 13 ? [-doorSpread, 0, doorSpread] : [0];
+  // Sé: porta vermelho-vinho; São Francisco: verde-escura;
+  // demais: madeira escura (dossiê).
+  const doorColor = new THREE.Color(
+    building.id === 129449842 ? 0x8e2434
+      : building.id === 8162230 ? 0x1f5c46 : 0x3e2c22,
+  );
   for (const offset of doorOffsets) {
     const along = mid + offset;
     facadeQuad(details, front, along, base, base + 3.4, 2.0, 0.09, CHURCH_YELLOW);
     facadeArch(details, front, along, base + 3.4, 1.0, 0.09, CHURCH_YELLOW);
     facadeQuad(details, front, along, base, base + 3.3, 1.65, 0.14,
-      new THREE.Color(0x5a3421));
+      doorColor);
     facadeArch(details, front, along, base + 3.3, 0.825, 0.14,
-      new THREE.Color(0x5a3421));
+      doorColor);
   }
   // Óculo redondo acima da porta central.
   const ocY = Math.min(wallTop - 1.6, base + 7.2);
   for (const [radius, color, offset] of [
-    [1.05, CHURCH_YELLOW, 0.1], [0.8, DARK, 0.14],
+    [1.05, CHURCH_YELLOW, 0.1], [0.8, RECESS, 0.14],
   ] as const) {
     const cx = front.a[0] + front.tangent[0] * mid + front.normal[0] * offset;
     const cz = front.a[1] + front.tangent[1] * mid + front.normal[1] * offset;
@@ -714,8 +1062,10 @@ function buildChurchDetails(
     if (Math.abs(offset) < 3) continue;
     facadeQuad(details, front, mid + offset, base + 4.6, base + 6.8, 1.15, 0.09, CHURCH_YELLOW);
     facadeArch(details, front, mid + offset, base + 6.8, 0.575, 0.09, CHURCH_YELLOW);
-    facadeQuad(details, front, mid + offset, base + 4.7, base + 6.75, 0.9, 0.13, DARK);
-    facadeArch(details, front, mid + offset, base + 6.75, 0.45, 0.13, DARK);
+    facadeQuad(glazing, front, mid + offset, base + 4.7, base + 6.75, 0.9, 0.11,
+      new THREE.Color(0x22313a));
+    facadeArch(glazing, front, mid + offset, base + 6.75, 0.45, 0.11,
+      new THREE.Color(0x5d7d90));
   }
 
   // Torres: duas quando a fachada é larga (Sé, Carmo), uma nas capelas.
@@ -748,13 +1098,13 @@ function buildChurchDetails(
     };
     facadeQuad(details, bellEdge, 1.95, towerTop - 3.1, towerTop - 1.15, 1.5, 2.0, CHURCH_YELLOW);
     facadeArch(details, bellEdge, 1.95, towerTop - 1.15, 0.75, 2.0, CHURCH_YELLOW);
-    facadeQuad(details, bellEdge, 1.95, towerTop - 3.0, towerTop - 1.2, 1.18, 2.05, DARK);
-    facadeArch(details, bellEdge, 1.95, towerTop - 1.2, 0.59, 2.05, DARK);
+    facadeQuad(details, bellEdge, 1.95, towerTop - 3.0, towerTop - 1.2, 1.18, 2.05, RECESS);
+    facadeArch(details, bellEdge, 1.95, towerTop - 1.2, 0.59, 2.05, RECESS);
     // Sino.
     details.box(
       [cx + front.normal[0] * 2.02, 0, cz + front.normal[1] * 2.02],
       front.tangent, front.normal, 0.72, 0.18,
-      towerTop - 2.15, towerTop - 1.35, new THREE.Color(0x8a6d2f),
+      towerTop - 2.15, towerTop - 1.35, new THREE.Color(0x4e6b5a), // sino bronze esverdeado
     );
     // Cobertura piramidal da torre + cruz.
     const hw = 2.25;
@@ -772,6 +1122,26 @@ function buildChurchDetails(
     const capColor = ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
     for (let i = 0; i < 4; i++) {
       roofs.tri(corners[i], corners[(i + 1) % 4], apex, capColor);
+    }
+    // Pináculos nos cantos da torre (cubo + pirâmide de pedra).
+    for (const corner of corners) {
+      details.box(corner, front.tangent, front.normal, 0.3, 0.3,
+        towerTop - 0.1, towerTop + 0.55, CHURCH_YELLOW);
+      const pinApex: Vec3 = [corner[0], towerTop + 1.25, corner[2]];
+      const pw = 0.24;
+      const pinCorners: Vec3[] = [
+        [corner[0] - front.tangent[0] * pw + front.normal[0] * pw, towerTop + 0.55,
+         corner[2] - front.tangent[1] * pw + front.normal[1] * pw],
+        [corner[0] + front.tangent[0] * pw + front.normal[0] * pw, towerTop + 0.55,
+         corner[2] + front.tangent[1] * pw + front.normal[1] * pw],
+        [corner[0] + front.tangent[0] * pw - front.normal[0] * pw, towerTop + 0.55,
+         corner[2] + front.tangent[1] * pw - front.normal[1] * pw],
+        [corner[0] - front.tangent[0] * pw - front.normal[0] * pw, towerTop + 0.55,
+         corner[2] - front.tangent[1] * pw - front.normal[1] * pw],
+      ];
+      for (let i = 0; i < 4; i++) {
+        roofs.tri(pinCorners[i], pinCorners[(i + 1) % 4], pinApex, CHURCH_YELLOW);
+      }
     }
     addCross(details, [cx, towerTop + 3.1, cz], front, 1.5);
   }

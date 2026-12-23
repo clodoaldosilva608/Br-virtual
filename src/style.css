@@ -287,3 +287,25 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
   #point-name { font-size: 19px; }
   body.panel-open #point-panel { display: none; }
 }
+
+/* Chip do carro: distância + seta relativa à câmera (main.ts).
+   Mesmo vidro/azul do prompt, sem redesign do HUD. */
+#car-chip {
+  position: fixed; left: 50%; bottom: 166px; transform: translateX(-50%);
+  z-index: 7; display: none; align-items: center; gap: 8px;
+  padding: 8px 16px; border-radius: 999px;
+  background: rgba(23,54,93,.92); color: #fff; font-weight: 800;
+  font-size: 14px; box-shadow: 0 10px 28px rgba(20,40,70,.35);
+  pointer-events: none; white-space: nowrap; max-width: 92vw;
+}
+#car-chip-arrow {
+  display: inline-block; font-size: 17px; line-height: 1;
+  color: #f2c230; transition: transform .16s ease-out;
+}
+@media (pointer: coarse) {
+  #car-chip { bottom: auto; top: 166px; font-size: 13px; padding: 7px 14px; }
+}
+@media (max-width: 760px) {
+  #car-chip { top: calc(176px + env(safe-area-inset-top)); bottom: auto; }
+  body.panel-open #car-chip { display: none !important; }
+}

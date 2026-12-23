@@ -107,36 +107,37 @@ function blotches(
 /** Paralelepípedo irregular das ladeiras (tile ≈ 3,4 m). */
 function cobblestoneTexture(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
-    ctx.fillStyle = "#3a352d"; // rejunte de terra escura
+    ctx.fillStyle = "#3a3733"; // rejunte de terra/areia escura, bem marcado
     ctx.fillRect(0, 0, size, size);
-    const tones = ["#6f675a", "#655d50", "#7a7163", "#5d564b", "#71685c", "#686052", "#7d7466"];
-    const rows = 9;
+    // Pedra cinza-azulada do dossiê + algumas marrons.
+    const tones = ["#4e5157", "#5a5e63", "#6b6e73", "#565a60", "#61656b", "#6e6257", "#4a4d52"];
+    const rows = 14;
     const rowH = size / rows;
     for (let row = 0; row < rows; row++) {
       let x = -20 - seeded(row, 41) * 40;
       while (x < size + 20) {
-        const w = 52 + seeded(row * 57 + x, 42) * 46;
+        const w = 34 + seeded(row * 57 + x, 42) * 30;
         const jx = (seeded(row * 57 + x, 43) - 0.5) * 5;
         const jy = (seeded(row * 57 + x, 44) - 0.5) * 5;
         const tone = tones[Math.floor(seeded(row * 57 + x, 45) * tones.length)];
         ctx.fillStyle = tone;
         ctx.beginPath();
-        ctx.roundRect(x + 3 + jx, row * rowH + 3 + jy, w - 6, rowH - 6, 9);
+        ctx.roundRect(x + 2.5 + jx, row * rowH + 2.5 + jy, w - 5, rowH - 5, 7);
         ctx.fill();
-        // Topo gasto e mais claro; base em sombra (volume da pedra).
+        // Topo arredondado gasto (brilho irregular) e base em sombra.
         const grad = ctx.createLinearGradient(0, row * rowH, 0, (row + 1) * rowH);
         grad.addColorStop(0, "rgba(255,248,230,0.20)");
         grad.addColorStop(0.55, "rgba(255,248,230,0)");
         grad.addColorStop(1, "rgba(20,16,10,0.28)");
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.roundRect(x + 3 + jx, row * rowH + 3 + jy, w - 6, rowH - 6, 9);
+        ctx.roundRect(x + 2.5 + jx, row * rowH + 2.5 + jy, w - 5, rowH - 5, 7);
         ctx.fill();
         x += w;
       }
     }
-    blotches(ctx, size, 16, ["rgba(40,36,28,0.20)", "rgba(140,128,104,0.14)"], 300);
-    speckle(ctx, size, 2600, ["#453f35", "#8d8271", "#57503f", "#332e26"], 1.8, 100);
+    blotches(ctx, size, 16, ["rgba(28,30,34,0.22)", "rgba(150,152,150,0.12)"], 300);
+    speckle(ctx, size, 2600, ["#33363b", "#8b8f94", "#45484e", "#2c2e30"], 1.8, 100);
   });
 }
 
@@ -178,12 +179,12 @@ function asphaltTexture(): SurfaceTexture {
 /** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m). */
 function sidewalkTexture(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
-    ctx.fillStyle = "#8f887b";
+    ctx.fillStyle = "#7e7768"; // junta escura entre placas
     ctx.fillRect(0, 0, size, size);
     const slab = size / 2;
     for (let i = 0; i < 2; i++) {
       for (let j = 0; j < 2; j++) {
-        const tone = ["#a29a8b", "#9b9484", "#a79f90", "#968f7e"][(i * 2 + j) % 4];
+        const tone = ["#a79e8e", "#9b9484", "#a79f90", "#9c6b52"][(i * 2 + j) % 4]; // cimento gasto + tijoleira
         ctx.fillStyle = tone;
         ctx.fillRect(i * slab + 3, j * slab + 3, slab - 6, slab - 6);
       }
@@ -211,6 +212,39 @@ function sidewalkTexture(): SurfaceTexture {
       ctx.stroke();
     }
     speckle(ctx, size, 5200, ["#7e7768", "#b5ad9c", "#6d6656", "#8a8271"], 1.7, 900);
+    // Mato/umidade nas juntas.
+    for (let i = 0; i < 700; i++) {
+      const onVertical = seeded(i, 81) > 0.5;
+      const along = seeded(i, 82) * size;
+      const joint = (Math.floor(seeded(i, 83) * 3) * slab) + (seeded(i, 84) - 0.5) * 7;
+      ctx.fillStyle = i % 3 ? "rgba(84,102,58,0.5)" : "rgba(58,66,44,0.55)";
+      ctx.fillRect(onVertical ? joint : along, onVertical ? along : joint, 2.4, 2.4);
+    }
+  });
+}
+
+/** Meio-fio de pedra/concreto: faixa escura embaixo, pintura
+ * branca/amarela gasta ocasional, juntas a cada ~1,5 m (v). */
+function curbTexture(): SurfaceTexture {
+  return canvasTexture(256, (ctx, size) => {
+    ctx.fillStyle = "#8e887c";
+    ctx.fillRect(0, 0, size, size);
+    // u = altura do meio-fio (0 embaixo, 1 em cima no UV da fita)
+    const grad = ctx.createLinearGradient(0, 0, size, 0);
+    grad.addColorStop(0, "rgba(38,34,28,0.55)");
+    grad.addColorStop(0.35, "rgba(38,34,28,0.12)");
+    grad.addColorStop(1, "rgba(255,250,238,0.20)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    blotches(ctx, size, 14, ["rgba(70,64,52,0.22)", "rgba(176,168,148,0.16)"], 2100, 60);
+    // Restos de pintura gasta (só trechos).
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 ? "rgba(232,228,216,0.5)" : "rgba(214,178,84,0.42)";
+      ctx.fillRect(size * 0.55, seeded(i, 95) * size, size * 0.45, 26 + seeded(i, 96) * 60);
+    }
+    ctx.fillStyle = "rgba(52,48,40,0.8)";
+    ctx.fillRect(0, 0, size, 4); // junta entre peças
+    speckle(ctx, size, 2600, ["#6d6656", "#a79e8e", "#57503f"], 1.5, 2000);
   });
 }
 
@@ -600,8 +634,8 @@ export function buildStreets(
           corner(a, side, innerA, walkY),
           corner(b, side, innerB, roadY),
           corner(b, side, innerB, walkY),
-        ], [[0, a.travelled / 2.6], [0.2, a.travelled / 2.6],
-            [0, b.travelled / 2.6], [0.2, b.travelled / 2.6]]);
+        ], [[0, a.travelled / 1.5], [1, a.travelled / 1.5],
+            [0, b.travelled / 1.5], [1, b.travelled / 1.5]]);
       }
     }
 
@@ -643,10 +677,11 @@ export function buildStreets(
   const asphaltTex = asphaltTexture();
   const pathTex = pathTexture();
   const walkTex = sidewalkTexture();
+  const curbTex = curbTexture();
   const surfaces: [RibbonBuilder, THREE.Material][] = [
     [cobble, new THREE.MeshStandardMaterial({
-      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.6,
-      roughness: 0.94, side: THREE.DoubleSide,
+      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.85,
+      roughness: 0.88, side: THREE.DoubleSide,
     })],
     [asphalt, new THREE.MeshStandardMaterial({
       map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.25,
@@ -661,7 +696,8 @@ export function buildStreets(
       roughness: 0.96, side: THREE.DoubleSide,
     })],
     [curb, new THREE.MeshStandardMaterial({
-      color: 0x8d8474, roughness: 0.96, side: THREE.DoubleSide,
+      map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.3,
+      roughness: 0.95, side: THREE.DoubleSide,
     })],
     [markings, new THREE.MeshStandardMaterial({
       color: 0xe9e4d4, roughness: 0.9, side: THREE.DoubleSide,
@@ -877,12 +913,33 @@ export function buildVegetation(
       blob.translate(x, y, z);
       canopyParts.push(blob);
     });
+    const canopyGeo = mergeGeometries(
+      canopyParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
+    // Variação por vértice: base da copa escura/fria, topo claro
+    // e quente (multiplica a cor da instância, instancing intacto).
+    {
+      const pos = canopyGeo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const t = THREE.MathUtils.clamp((pos.getY(i) - 2.2) / 5.2, 0, 1);
+        const jitter = 0.88 + seeded(i, 41) * 0.24;
+        colors.set([
+          (0.42 + 0.72 * t) * jitter,
+          (0.55 + 0.55 * t) * jitter,
+          (0.40 + 0.50 * t) * jitter,
+        ], i * 3);
+      }
+      canopyGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    }
     const canopies = new THREE.InstancedMesh(
-      mergeGeometries(canopyParts.map((g) => (g.index ? g.toNonIndexed() : g)), false)!,
-      new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+      canopyGeo,
+      new THREE.MeshStandardMaterial({
+        roughness: 1, flatShading: true, vertexColors: true,
+      }),
       broadleaf.length,
     );
-    const greens = [0x47683c, 0x527544, 0x3f6138, 0x5d7f47, 0x3a5c34, 0x6b854e];
+    const greens = [0x2e5d33, 0x3a6b3a, 0x4a7a3a, 0x35663c, 0x2a5530, 0x527f42];
     broadleaf.forEach((spot, i) => {
       const s = 0.8 + seeded(i, 11) * 0.85;
       euler.set(0, seeded(i, 12) * Math.PI * 2, 0);
@@ -899,6 +956,42 @@ export function buildVegetation(
     trunks.castShadow = true;
     canopies.castShadow = true;
     group.add(trunks, canopies);
+    // Bougainvillea barata: cachos magenta/rosa instanciados na
+    // borda da copa de ~18% das árvores (1 draw call extra).
+    const flowering = broadleaf.filter((_, i) => seeded(i, 51) < 0.18);
+    if (flowering.length) {
+      const clusterGeo = new THREE.IcosahedronGeometry(0.85, 0);
+      clusterGeo.scale(1.25, 0.62, 1.25);
+      const clusters = new THREE.InstancedMesh(
+        clusterGeo,
+        new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+        flowering.length * 3,
+      );
+      let ci = 0;
+      flowering.forEach((spot, i) => {
+        for (let k = 0; k < 3; k++) {
+          const angle = seeded(i * 3 + k, 52) * Math.PI * 2;
+          const radius = 1.5 + seeded(i * 3 + k, 53) * 1.1;
+          position.set(
+            spot.x + Math.cos(angle) * radius,
+            spot.y + 3.6 + seeded(i * 3 + k, 54) * 1.8,
+            spot.z + Math.sin(angle) * radius,
+          );
+          euler.set(0, angle, 0);
+          quaternion.setFromEuler(euler);
+          const cs = 0.8 + seeded(i * 3 + k, 55) * 0.9;
+          scale.set(cs, cs, cs);
+          matrix.compose(position, quaternion, scale);
+          clusters.setMatrixAt(ci, matrix);
+          color.setHex(k % 2 ? 0xd96a96 : 0xc94f7c)
+            .offsetHSL(0, 0, (seeded(i * 3 + k, 56) - 0.5) * 0.07);
+          clusters.setColorAt(ci, color);
+          ci++;
+        }
+      });
+      clusters.castShadow = true;
+      group.add(clusters);
+    }
   }
 
   // --- Palmeiras da orla: tronco alto inclinado + leque de folhas ---
@@ -907,7 +1000,7 @@ export function buildVegetation(
     trunkGeo.translate(0, 3.75, 0);
     const trunks = new THREE.InstancedMesh(
       trunkGeo,
-      new THREE.MeshStandardMaterial({ color: 0x8a7355, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0x9a938a, roughness: 1 }),
       palms.length,
     );
     const frondParts: THREE.BufferGeometry[] = [];
@@ -924,9 +1017,28 @@ export function buildVegetation(
     const crown = new THREE.IcosahedronGeometry(0.55, 0);
     crown.translate(0, 7.5, 0);
     frondParts.push(crown);
+    const frondGeo = mergeGeometries(
+      frondParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
+    {
+      const pos = frondGeo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const t = THREE.MathUtils.clamp((pos.getY(i) - 5.6) / 2.6, 0, 1);
+        const jitter = 0.9 + seeded(i, 61) * 0.2;
+        colors.set([
+          (0.5 + 0.6 * t) * jitter,
+          (0.62 + 0.48 * t) * jitter,
+          (0.45 + 0.45 * t) * jitter,
+        ], i * 3);
+      }
+      frondGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    }
     const fronds = new THREE.InstancedMesh(
-      mergeGeometries(frondParts.map((g) => (g.index ? g.toNonIndexed() : g)), false)!,
-      new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+      frondGeo,
+      new THREE.MeshStandardMaterial({
+        roughness: 1, flatShading: true, vertexColors: true,
+      }),
       palms.length,
     );
     palms.forEach((spot, i) => {
@@ -942,7 +1054,7 @@ export function buildVegetation(
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
       fronds.setMatrixAt(i, matrix);
-      color.setHex(0x557a42).offsetHSL(0, 0, (seeded(i, 25) - 0.5) * 0.06);
+      color.setHex(0x3f7040).offsetHSL(0, 0, (seeded(i, 25) - 0.5) * 0.06);
       fronds.setColorAt(i, color);
     });
     trunks.castShadow = true;
@@ -1139,8 +1251,9 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
     depthWrite: false,
     fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x5d9ec4) },
-      horizonColor: { value: new THREE.Color(0xe8ede4) },
+      topColor: { value: new THREE.Color(0x3e8fc9) },
+      midColor: { value: new THREE.Color(0x8fc6e2) },
+      horizonColor: { value: new THREE.Color(0xcfeaf2) },
       sunDirection: { value: sunDirection.clone().normalize() },
       sunColor: { value: new THREE.Color(0xfff3d6) },
     },
@@ -1153,15 +1266,39 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
     `,
     fragmentShader: `
       uniform vec3 topColor;
+      uniform vec3 midColor;
       uniform vec3 horizonColor;
       uniform vec3 sunDirection;
       uniform vec3 sunColor;
       varying vec3 vWorldDirection;
       void main() {
         float h = clamp(vWorldDirection.y, 0.0, 1.0);
-        vec3 sky = mix(horizonColor, topColor, pow(h, 0.62));
+        vec3 sky = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
+        sky = mix(sky, topColor, smoothstep(0.22, 0.85, h));
         float sunAmount = max(dot(vWorldDirection, sunDirection), 0.0);
         sky += sunColor * (pow(sunAmount, 220.0) * 0.85 + pow(sunAmount, 8.0) * 0.16);
+        // Cúmulos esparsos e achatados: ruído de valor 3 oitavas
+        // projetado no plano do céu, só acima do horizonte.
+        vec2 cuv = vWorldDirection.xz / (abs(vWorldDirection.y) + 0.22);
+        float cloud = 0.0;
+        float amp = 0.55;
+        vec2 p = cuv * 1.35 + vec2(3.7, 1.3);
+        for (int i = 0; i < 3; i++) {
+          vec2 cell = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+          float b = fract(sin(dot(cell + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+          float c = fract(sin(dot(cell + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+          float d = fract(sin(dot(cell + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+          cloud += amp * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          p = p * 2.13 + vec2(11.3, 7.9);
+          amp *= 0.5;
+        }
+        float cover = smoothstep(0.62, 0.86, cloud)
+          * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.55);
+        vec3 cloudColor = mix(vec3(0.92, 0.95, 0.98), vec3(1.0), sunAmount);
+        sky = mix(sky, cloudColor, cover * 0.82);
         gl_FragColor = vec4(sky, 1.0);
         #include <colorspace_fragment>
       }
