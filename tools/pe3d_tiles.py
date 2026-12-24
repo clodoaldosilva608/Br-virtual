@@ -1055,15 +1055,14 @@ do arquivo atual).
   entra como está (ou não entra); altura estimada é declarada, nunca
   disfarçada de medida. Prédio mais novo que o voo LiDAR cai em
   estimado (p90 < 1,0 m).
-- **Faixa sem folha PE3D no acervo local**: as folhas baixadas cobrem
-  N 9.112.877–9.115.297 e N 9.108.267–9.110.688 (UTM 25S); entre elas
-  (N ≈9.110.688–9.112.877, lat ≈−8,040..−8,020 — Salgadinho, Varadouro
-  sul e orla Bairro Novo/Casa Caiada) não há MDT/MDE local, e falta
-  também a folha do canto sudeste (E >296.868, N <9.110.688). Nessa
-  faixa, terreno/base/y são interpolados e altura é estimada declarada
-  ({stats['buildings_base_terreno']} prédios com base do terreno
-  interpolado). Baixar as folhas dessas janelas no PE3D e rodar o
-  pipeline de novo troca estimativa por medição sem mudar o schema.
+- **Cobertura PE3D desta geração**: folhas usadas listadas acima;
+  nodata do terreno = {nodata_pts}/{g*g} pontos (mar e eventual janela
+  sem folha), preenchido por interpolação harmônica declarada;
+  {stats['buildings_base_terreno']} prédios com base do terreno
+  interpolado por falta de MDT na planta. Em 24/12/2026 a fileira
+  central lat ≈−8,042..−8,020 (NE-A-III/NO-B-IV/NO-B-III) entrou no
+  acervo e trocou estimativa por medição na faixa
+  Salgadinho/Varadouro/orla.
 - Ortoimagem PE3D não foi usada como raster nem como fonte de cor.
 - Coastline do OSM não vira área (linha aberta); a praia entra como
   área `beach` onde o OSM tem polígono.

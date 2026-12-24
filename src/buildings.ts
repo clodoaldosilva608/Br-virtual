@@ -11,6 +11,12 @@ export interface Building {
   height: number;
   base: number;
   polygon: Vec2[];
+  /** Origem da altura/planta: "pe3d" medido, "estimado" declarado,
+   *  "pe3d-derivado" planta+altura do nDSM LiDAR (Refino 1). */
+  hSrc?: string;
+  src?: string;
+  /** Cor média do telhado medida na ortoimagem PE3D (hex), quando há. */
+  roof?: string;
 }
 
 export interface Road {
@@ -666,7 +672,11 @@ export function buildBuildings(
       trim = TRIM_WHITE;
       plinthColor = PLINTH;
     }
-    const roofColor = ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
+    // Telhado: cor média medida na orto PE3D quando o dado traz
+    // (Refino 1); senão paleta terracota sorteada como antes.
+    const roofColor = building.roof
+      ? new THREE.Color(building.roof)
+      : ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
     const shutter = SHUTTERS[Math.floor(seeded(building.id, 3) * SHUTTERS.length)];
     // Vidro escuro azulado com reflexo de céu (gradiente no vão).
     const glassTop = new THREE.Color(0x9fc3d8)
@@ -837,7 +847,9 @@ export function buildBuildings(
       );
     } else {
       // Telhado plano: laje na cor de telha desbotada.
-      const flat = roofColor.clone().lerp(new THREE.Color(0xcfc4b0), 0.55);
+      const flat = building.roof
+        ? roofColor.clone()
+        : roofColor.clone().lerp(new THREE.Color(0xcfc4b0), 0.55);
       for (let i = 1; i < polygon.length - 1; i++) {
         roofs.tri(
           [polygon[0][0], wallTop + 0.05, polygon[0][1]],
@@ -847,6 +859,8 @@ export function buildBuildings(
         );
       }
     }
+
+    if (building.src === "pe3d-ndsm") continue;
 
     // Cornija e rodapé em todas as paredes.
     for (const edge of edges) {

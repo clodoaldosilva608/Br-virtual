@@ -75,3 +75,24 @@ Aurora → Parque 13 de Maio; Marco Zero/Recife Antigo; orla norte
 Janga/Pau Amarelo/Ó/Conceição; costura contínua. Centro do Recife
 é denso/alto: validar orçamento de tile no A56 antes de abrir
 cada bairro. Merge/produção só com palavra específica do dono.
+
+## Refino 1 (24/12/2026, só develop/preview)
+
+- Fileira central PE3D baixada (NE-A-III Salgadinho/Varadouro/orla,
+  NO-B-IV Encruzilhada/Arruda/Aflitos, NO-B-III Casa Amarela/Casa
+  Forte; orto da NO-B-III aparentemente inexistente no portal).
+  Pipeline rerodado: altura medida dos prédios novos da 4.1 subiu de
+  1.555/4.661 (33,4%) para **4.498/4.661 (96,5%)**; terreno da faixa
+  central deixou de ser interpolado (nodata restante = mar/janela
+  sudeste, declarado em `FASE-4-1-DADOS.md`).
+- Edificações que faltavam no OSM derivadas do nDSM LiDAR
+  (`tools/refino_derivados.py`, auditoria em
+  `docs/REFINO-1-DERIVADOS.md`): total de prédios 11.883 → 30.504,
+  derivados marcados `src=pe3d-ndsm`, volume simples no render, cor de
+  telhado medida na orto onde ela cobre. Referência visual/marcos e
+  lista de conferência Street View em `docs/REFINO-1-REFERENCIA.md`
+  (Google só referência, nada extraído).
+- Próximo eixo Encruzilhada/Campo Grande/Arruda/Aflitos: MDT+MDE da
+  NO-B-IV já no acervo; falta 1 query OSM a oeste de lon −34,878.
+  Merge/produção só com palavra específica do dono; FPS no A56 a
+  medir por ele (não afirmado).
