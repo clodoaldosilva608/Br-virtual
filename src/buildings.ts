@@ -119,6 +119,32 @@ function isChurch(building: Building): boolean {
   return /^(igreja|convento|mosteiro|catedral|capela|santuário|santuario)\b/.test(name);
 }
 
+/**
+ * Troca cor Float32 por Uint8 normalizado e normal Float32 por
+ * Int8 normalizado numa geometria já com normais calculadas.
+ */
+function compactColorNormal(
+  geometry: THREE.BufferGeometry, colors: ArrayLike<number>,
+): void {
+  const colorBytes = new Uint8Array(colors.length);
+  for (let i = 0; i < colors.length; i++) {
+    colorBytes[i] = Math.round(THREE.MathUtils.clamp(colors[i], 0, 1) * 255);
+  }
+  geometry.setAttribute(
+    "color", new THREE.Uint8BufferAttribute(colorBytes, 3, true),
+  );
+  const normalAttr = geometry.attributes.normal;
+  const normalBytes = new Int8Array(normalAttr.count * 3);
+  for (let i = 0; i < normalAttr.count; i++) {
+    normalBytes[i * 3] = Math.round(normalAttr.getX(i) * 127);
+    normalBytes[i * 3 + 1] = Math.round(normalAttr.getY(i) * 127);
+    normalBytes[i * 3 + 2] = Math.round(normalAttr.getZ(i) * 127);
+  }
+  geometry.setAttribute(
+    "normal", new THREE.Int8BufferAttribute(normalBytes, 3, true),
+  );
+}
+
 /** Acumula triângulos coloridos num único BufferGeometry (performance). */
 class MeshBuilder {
   positions: number[] = [];
@@ -194,10 +220,20 @@ class MeshBuilder {
   build(material: THREE.Material): THREE.Mesh {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(this.colors, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
     geometry.setIndex(this.indices);
     geometry.computeVertexNormals();
+    // Atributos compactos (cor Uint8, normal Int8, UV só se o
+    // material tem textura): 18-26 B/vértice em vez de 44. O detalhe
+    // de fachada do núcleo histórico é a maior geometria do jogo;
+    // sem isto ele sozinho passava de 300 MB de atributos.
+    compactColorNormal(geometry, this.colors);
+    if ((material as THREE.MeshStandardMaterial).map) {
+      geometry.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
+    }
+    // Libera os arrays JS (number[]) já copiados: sem isto o pico de
+    // heap da construção fica retido até o GC passar — no celular
+    // esse pico derrubava a aba (ver docs/PERF-FIX-A56.md).
+    this.positions = []; this.colors = []; this.uvs = []; this.indices = [];
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -225,10 +261,12 @@ function makeTexture(
   const map = new THREE.CanvasTexture(canvas);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = typeof window !== "undefined" &&
+    window.matchMedia("(pointer: coarse)").matches ? 2 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-  bump.anisotropy = 4;
+  bump.anisotropy = typeof window !== "undefined" &&
+    window.matchMedia("(pointer: coarse)").matches ? 1 : 4;
   return { map, bump };
 }
 
@@ -237,7 +275,16 @@ function makeTexture(
  * sombra, variação peça a peça e manchas de musgo/poeira. Quase branca
  * porque a cor real vem do vértice (multiplicação).
  */
+const textureCache = new Map<string, SurfaceTexture>();
+function cachedTexture(key: string, make: () => SurfaceTexture): SurfaceTexture {
+  let tex = textureCache.get(key);
+  if (!tex) { tex = make(); textureCache.set(key, tex); }
+  return tex;
+}
 function tileTexture(): SurfaceTexture {
+  return cachedTexture("tile", () => tileTextureUncached());
+}
+function tileTextureUncached(): SurfaceTexture {
   return makeTexture(512, (ctx, size) => {
     const random = seededRandom(1234);
     ctx.fillStyle = "#e8e2da";
@@ -301,6 +348,9 @@ function tileTexture(): SurfaceTexture {
  * e sujeira — sobre a cor da fachada (multiplicação), por isso claro.
  */
 function stuccoTexture(): SurfaceTexture {
+  return cachedTexture("stucco", () => stuccoTextureUncached());
+}
+function stuccoTextureUncached(): SurfaceTexture {
   return makeTexture(512, (ctx, size) => {
     const random = seededRandom(777);
     ctx.fillStyle = "#f4f1ea";
@@ -369,6 +419,9 @@ function stuccoTexture(): SurfaceTexture {
 /** Atlas de esquadria: metade veneziana (lamelas), metade porta
  * almofadada de 2 folhas. Quase branco: a cor vem do vértice. */
 function joineryTexture(): SurfaceTexture {
+  return cachedTexture("joinery", () => joineryTextureUncached());
+}
+function joineryTextureUncached(): SurfaceTexture {
   return makeTexture(512, (ctx, size) => {
     const random = seededRandom(31337);
     ctx.fillStyle = "#f2efe9";
@@ -451,7 +504,8 @@ function polygonEdges(polygon: Vec2[], centroid: Vec2): Edge[] {
 }
 
 /** Grade espacial dos pontos de via, para achar a fachada da rua. */
-function roadGrid(roads: Road[]): Map<string, Vec2[]> {
+export type RoadGrid = Map<string, Vec2[]>;
+export function createRoadGrid(roads: Road[]): RoadGrid {
   const grid = new Map<string, Vec2[]>();
   for (const road of roads) {
     for (const p of road.points) {
@@ -464,7 +518,7 @@ function roadGrid(roads: Road[]): Map<string, Vec2[]> {
   return grid;
 }
 
-function distanceToRoad(grid: Map<string, Vec2[]>, x: number, z: number): number {
+function distanceToRoad(grid: RoadGrid, x: number, z: number): number {
   let best = Infinity;
   const cx = Math.floor(x / 30), cz = Math.floor(z / 30);
   for (let i = -2; i <= 2; i++) {
@@ -559,9 +613,15 @@ function facadeArchBand(
   }
 }
 
+export interface BuildBuildingsOptions {
+  /** Grade de vias pré-computada (streaming por tile reutiliza). */
+  roadGrid?: RoadGrid;
+}
+
 export function buildBuildings(
   buildings: Building[], roads: Road[],
   heightAt: (x: number, z: number) => number = () => 0,
+  options: BuildBuildingsOptions = {},
 ): THREE.Group {
   const group = new THREE.Group();
   const wallGeometries: THREE.BufferGeometry[] = [];
@@ -569,7 +629,7 @@ export function buildBuildings(
   const details = new MeshBuilder();
   const glazing = new MeshBuilder(); // vidro: material próprio (+1 draw)
   const joinery = new MeshBuilder(); // veneziana/porta com textura (+1 draw)
-  const grid = roadGrid(roads);
+  const grid = options.roadGrid ?? createRoadGrid(roads);
   // Vizinho nunca igual (barato): grade de centroides já pintados;
   // se família igual a <22 m, avança para a próxima família.
   const painted = new Map<string, { x: number; z: number; fam: number }[]>();
@@ -736,7 +796,7 @@ export function buildBuildings(
           (wallColor.b * (1 - damp) + 0.30 * damp) * f,
         ], i * 3);
       }
-      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      compactColorNormal(geometry, colors);
       wallGeometries.push(geometry);
     } catch {
       continue;
@@ -1035,12 +1095,13 @@ export function buildBuildings(
     side: THREE.DoubleSide,
   }));
   roofsMesh.name = "roofs";
-  group.add(roofsMesh);
+  if (roofsMesh.geometry.index && roofsMesh.geometry.index.count) group.add(roofsMesh);
   const detailsMesh = details.build(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.82, side: THREE.DoubleSide,
   }));
+  detailsMesh.castShadow = false;
   detailsMesh.name = "details";
-  group.add(detailsMesh);
+  if (detailsMesh.geometry.index && detailsMesh.geometry.index.count) group.add(detailsMesh);
   // Vidro fundido separado: reflexo de céu (env) e roughness
   // baixa, sem contaminar os detalhes foscos.
   const glazingMesh = glazing.build(new THREE.MeshPhysicalMaterial({
@@ -1048,16 +1109,18 @@ export function buildBuildings(
     clearcoat: 1, clearcoatRoughness: 0.08,
     envMapIntensity: 1.7, side: THREE.DoubleSide,
   }));
+  glazingMesh.castShadow = false;
   glazingMesh.name = "glazing";
-  group.add(glazingMesh);
+  if (glazingMesh.geometry.index && glazingMesh.geometry.index.count) group.add(glazingMesh);
   const joineryTex = joineryTexture();
   const joineryMesh = joinery.build(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.66, side: THREE.DoubleSide,
     map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.4,
     roughnessMap: joineryTex.bump, envMapIntensity: 0.45,
   }));
+  joineryMesh.castShadow = false;
   joineryMesh.name = "joinery";
-  group.add(joineryMesh);
+  if (joineryMesh.geometry.index && joineryMesh.geometry.index.count) group.add(joineryMesh);
   return group;
 }
 
@@ -1208,4 +1271,145 @@ function addCross(
   details.box(at, front.tangent, front.normal, 0.16, 0.16, at[1], at[1] + size, color);
   details.box(at, front.tangent, front.normal, size * 0.62, 0.16,
     at[1] + size * 0.58, at[1] + size * 0.58 + 0.16, color);
+}
+
+/**
+ * Volume simplificado (impostor) de um conjunto de prédios — a camada
+ * que representa TODAS as edificações longe do jogador e na vista
+ * aérea afastada (streaming por tile, docs/PERF-FIX-A56.md).
+ *
+ * Por prédio: anel de baixo + anel de cima (parede) + anel do telhado
+ * + ápice no centroide = 3n+1 vértices indexados, sem UV, sem
+ * ExtrudeGeometry/earcut e sem detalhe de fachada. É ~15-20x menos
+ * vértice que o build completo (que continua existindo perto do
+ * jogador, trocado por tile conforme o foco anda). Planta, altura,
+ * cor de parede (mesma paleta semeada) e cor de telhado (medida na
+ * orto PE3D quando há) são as mesmas do build completo; o telhado
+ * vira leque até o ápice em vez de quatro águas com cumeeira.
+ */
+let volumeMaterial: THREE.MeshStandardMaterial | null = null;
+
+export function buildBuildingVolumes(
+  buildings: Building[],
+  heightAt: (x: number, z: number) => number = () => 0,
+): THREE.Mesh {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  let vertex = 0;
+  const pushVert = (x: number, y: number, z: number, c: THREE.Color): number => {
+    positions.push(x, y, z);
+    colors.push(c.r, c.g, c.b);
+    return vertex++;
+  };
+
+  for (const building of buildings) {
+    const polygon = building.polygon;
+    if (polygon.length < 3) continue;
+    const centroid: Vec2 = [
+      polygon.reduce((s, p) => s + p[0], 0) / polygon.length,
+      polygon.reduce((s, p) => s + p[1], 0) / polygon.length,
+    ];
+    const historic =
+      Math.hypot(centroid[0] - HISTORIC_CENTER.x, centroid[1] - HISTORIC_CENTER.z) <
+      HISTORIC_RADIUS;
+    const church = isChurch(building);
+    const base = building.base;
+    const totalHeight = church
+      ? Math.max(building.height, 13)
+      : historic
+        ? Math.max(building.height, 7.6)
+        : building.height;
+    const pitched = church || historic || seeded(building.id, 5) > 0.35;
+    const roofHeight = pitched
+      ? Math.min(church ? 4.4 : 3.0, totalHeight * (church ? 0.34 : 0.3))
+      : 0.25;
+    const wallTop = base + totalHeight - roofHeight;
+
+    let wallColor: THREE.Color;
+    if (church) {
+      wallColor = CHURCH_WHITE.clone();
+    } else if (historic) {
+      const totalWeight = WALL_FAMILIES.reduce((sum, f) => sum + f.weight, 0);
+      let pick = seeded(building.id) * totalWeight;
+      let familyIndex = 0;
+      while (pick > WALL_FAMILIES[familyIndex].weight) {
+        pick -= WALL_FAMILIES[familyIndex].weight;
+        familyIndex++;
+      }
+      const family = WALL_FAMILIES[familyIndex];
+      const fresh = new THREE.Color(
+        family.fresh[Math.floor(seeded(building.id, 1) * family.fresh.length)],
+      );
+      const pilot = Math.hypot(
+        centroid[0] - HISTORIC_CENTER.x, centroid[1] - HISTORIC_CENTER.z,
+      ) < 240;
+      wallColor = seeded(building.id, 2) < (pilot ? 0.34 : 0.62)
+        ? fresh.lerp(new THREE.Color(family.faded), pilot ? 0.5 : 0.72)
+        : fresh;
+    } else {
+      wallColor = MODERN_WALLS[
+        Math.floor(seeded(building.id) * MODERN_WALLS.length)
+      ].clone();
+    }
+    const roofColor = building.roof
+      ? new THREE.Color(building.roof)
+      : ROOFS[Math.floor(seeded(building.id, 9) * ROOFS.length)];
+    const wallBottom = wallColor.clone().multiplyScalar(0.82);
+
+    let terrainMin = Math.min(base, heightAt(centroid[0], centroid[1]));
+    for (const [x, z] of polygon) {
+      terrainMin = Math.min(terrainMin, heightAt(x, z));
+    }
+    const bottom = Math.max(base - 12, Math.min(base - 1, terrainMin - 0.45));
+
+    const n = polygon.length;
+    const bottomRing: number[] = [];
+    const topRing: number[] = [];
+    const roofRing: number[] = [];
+    for (const [x, z] of polygon) {
+      bottomRing.push(pushVert(x, bottom, z, wallBottom));
+    }
+    for (const [x, z] of polygon) {
+      topRing.push(pushVert(x, wallTop, z, wallColor));
+    }
+    for (const [x, z] of polygon) {
+      roofRing.push(pushVert(x, wallTop + 0.05, z, roofColor));
+    }
+    const apex = pushVert(
+      centroid[0], wallTop + roofHeight, centroid[1], roofColor,
+    );
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      // Parede (quad indexado) + água do telhado (leque ao ápice).
+      indices.push(bottomRing[i], bottomRing[j], topRing[j]);
+      indices.push(bottomRing[i], topRing[j], topRing[i]);
+      indices.push(roofRing[i], roofRing[j], apex);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position", new THREE.Float32BufferAttribute(positions, 3),
+  );
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  // Atributos compactos (18 B/vértice): o impostor do mapa inteiro
+  // fica em dezenas de MB, não centenas.
+  compactColorNormal(geometry, colors);
+  if (!volumeMaterial) {
+    volumeMaterial = new THREE.MeshStandardMaterial({
+      // DoubleSide: a orientação dos polígonos OSM/nDSM varia; sem
+      // isto metade das paredes do impostor sumiria de fora.
+      vertexColors: true, roughness: 0.95, envMapIntensity: 0.3,
+      side: THREE.DoubleSide,
+    });
+  }
+  const mesh = new THREE.Mesh(geometry, volumeMaterial);
+  mesh.name = "volumes";
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  // Material compartilhado entre tiles: o streaming não pode dispor.
+  mesh.userData.sharedMaterial = true;
+  return mesh;
 }

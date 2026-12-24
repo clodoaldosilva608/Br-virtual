@@ -197,7 +197,21 @@ export class CollisionWorld {
   private cell = 26;
 
   constructor(private buildings: Building[]) {
-    buildings.forEach((building, index) => {
+    buildings.forEach((building, index) => this.indexBuilding(building, index));
+  }
+
+  /**
+   * Indexa prédios que chegaram depois da construção (streaming dos
+   * derivados PE3D): eles já devem ter sido acrescentados ao mesmo
+   * array `buildings` passado no construtor.
+   */
+  addBuildings(added: Building[]): void {
+    const start = this.buildings.length - added.length;
+    added.forEach((building, i) => this.indexBuilding(building, start + i));
+  }
+
+  private indexBuilding(building: Building, index: number): void {
+    {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const [x, z] of building.polygon) {
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
@@ -212,7 +226,7 @@ export class CollisionWorld {
           this.grid.set(key, list);
         }
       }
-    });
+    }
   }
 
   private candidates(x: number, z: number): number[] {

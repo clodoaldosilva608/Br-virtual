@@ -90,6 +90,24 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
   font-weight: 800; color: #17365d; padding: 24px; text-align: center;
 }
 #loading.done { display: none; }
+#loading-bar {
+  width: min(420px, 82vw); height: 12px; margin-top: 16px;
+  border-radius: 999px; background: rgba(23,54,93,.18);
+  overflow: hidden; justify-self: center;
+}
+#loading-fill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: #1c6dd9; transition: width .25s ease;
+}
+/* Indicador de streaming em segundo plano (derivados/tiles longe) */
+#streaming {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  z-index: 7; padding: 7px 14px; border-radius: 999px;
+  background: rgba(16,38,64,.82); color: #eaf3fb;
+  font-size: 13px; font-weight: 700; pointer-events: none;
+  white-space: nowrap;
+}
+#streaming[hidden] { display: none; }
 
 /* Joystick de toque (celular) */
 #joystick {

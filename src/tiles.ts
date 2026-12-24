@@ -146,8 +146,21 @@ function setTileBounds(geo: THREE.BufferGeometry, key: string): void {
   );
 }
 
+export interface TileRadii {
+  base: number;
+  mid: number;
+  detail: number;
+}
+
 export class TileWorld {
   readonly group = new THREE.Group();
+  private readonly radii: TileRadii;
+
+  constructor(radii: TileRadii = {
+    base: BASE_RADIUS, mid: MID_RADIUS, detail: DETAIL_RADIUS,
+  }) {
+    this.radii = radii;
+  }
   private readonly buckets = new Map<string, TileBucket>();
   private lastFocus = new THREE.Vector3(Infinity, 0, Infinity);
   private lastAerialDist = -1;
@@ -297,6 +310,76 @@ export class TileWorld {
     }
   }
 
+  /**
+   * Registra objetos já construídos para UM tile, sem fatiar
+   * (streaming de prédios: o tile nasce impostor ou completo e é
+   * trocado conforme o foco anda — ver src/building-stream.ts).
+   */
+  addDirect(
+    tx: number, tz: number,
+    entries: { object: THREE.Object3D; layer: TileLayer }[],
+  ): void {
+    const key = `${tx},${tz}`;
+    for (const { object, layer } of entries) {
+      const mesh = object as THREE.Mesh;
+      const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+      const tris = geo
+        ? Math.floor((geo.index ? geo.index.count : geo.attributes.position.count) / 3)
+        : 0;
+      this.register(key, object, layer, tris);
+    }
+    this.refresh();
+  }
+
+  /**
+   * Remove objetos registrados e dispõe a geometria (e o material,
+   * salvo material compartilhado marcado em userData.sharedMaterial).
+   * É o que devolve a memória quando um tile completo volta a
+   * impostor ao ficar longe do jogador.
+   */
+  removeObjects(objects: THREE.Object3D[]): void {
+    if (!objects.length) return;
+    const drop = new Set(objects);
+    for (const bucket of this.buckets.values()) {
+      for (const layer of ["base", "mid", "detail"] as TileLayer[]) {
+        const kept: THREE.Object3D[] = [];
+        for (const obj of bucket[layer]) {
+          if (drop.has(obj)) {
+            bucket.info.objects -= 1;
+            this.totalObjects -= 1;
+            const geo = (obj as THREE.Mesh).geometry as
+              THREE.BufferGeometry | undefined;
+            if (geo) {
+              bucket.info.triangles -= Math.floor(
+                (geo.index ? geo.index.count : geo.attributes.position.count) / 3,
+              );
+            }
+          } else {
+            kept.push(obj);
+          }
+        }
+        bucket[layer] = kept;
+      }
+    }
+    for (const object of objects) {
+      this.group.remove(object);
+      const mesh = object as THREE.Mesh;
+      mesh.geometry?.dispose();
+      if (!object.userData.sharedMaterial) {
+        const material = mesh.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(material)) material.forEach((m) => m.dispose());
+        else material?.dispose();
+      }
+    }
+    this.refresh();
+  }
+
+  /** Força reaplicar visibilidade no próximo update (streaming). */
+  refresh(): void {
+    this.lastFocus.set(Infinity, 0, Infinity);
+    this.lastAerialDist = -1;
+  }
+
   /** Manifesto de tiles (estrutura do streaming futuro). */
   manifest(): TileInfo[] {
     return [...this.buckets.values()]
@@ -321,14 +404,14 @@ export class TileWorld {
     // Na vista aérea o foco é o centro do enquadramento: detalhe
     // aparece quando o zoom está perto do chão (distância curta).
     const detailRadius = aerialDist > 0
-      ? Math.max(300, Math.min(DETAIL_RADIUS, aerialDist * 1.15))
-      : DETAIL_RADIUS;
+      ? Math.max(300, Math.min(this.radii.detail, aerialDist * 1.15))
+      : this.radii.detail;
     const midRadius = aerialDist > 0
-      ? Math.max(MID_RADIUS, aerialDist * 1.6)
-      : MID_RADIUS;
+      ? Math.max(this.radii.mid, aerialDist * 1.6)
+      : this.radii.mid;
     const baseRadius = aerialDist > 0
-      ? Math.max(BASE_RADIUS, aerialDist * 2.4)
-      : BASE_RADIUS;
+      ? Math.max(this.radii.base, aerialDist * 2.4)
+      : this.radii.base;
     this.visibleTiles = 0;
     this.visibleObjects = 0;
     for (const bucket of this.buckets.values()) {

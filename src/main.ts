@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import "./style.css";
-import { buildBuildings, type Building, type Road } from "./buildings";
+import type { Building, Road } from "./buildings";
+import { BuildingStream } from "./building-stream";
 import {
   buildStreets, buildVegetation, buildStreetLights, createSky,
 } from "./streets";
@@ -49,13 +50,48 @@ const streetEl = document.querySelector<HTMLElement>("#street")!;
 const coordsEl = document.querySelector<HTMLSpanElement>("#coords")!;
 const attributionEl = document.querySelector<HTMLElement>("#attribution")!;
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+// Perfil do aparelho: celular (toque) ou pouca memória/núcleos entra
+// no modo econômico desde o primeiro frame — pixelRatio menor, sem
+// MSAA, sombra menor e raios de tile mais curtos. Era o A56 do dono
+// que travava ("A aba travou", 24/12/2026): ver docs/PERF-FIX-A56.md.
 const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+const deviceMemory = (navigator as { deviceMemory?: number }).deviceMemory;
+const lowEnd = coarsePointer ||
+  (deviceMemory !== undefined && deviceMemory <= 4) ||
+  navigator.hardwareConcurrency <= 4;
 const shotMode = new URLSearchParams(window.location.search).has("shot");
-renderer.setPixelRatio(shotMode ? 0.65 : Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75));
+const maxPixelRatio = coarsePointer ? 1.25 : lowEnd ? 1.25 : 1.75;
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: !coarsePointer,
+  powerPreference: "high-performance",
+});
+renderer.setPixelRatio(
+  shotMode ? 0.65 : Math.min(window.devicePixelRatio, maxPixelRatio),
+);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = !shotMode;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = coarsePointer
+  ? THREE.PCFShadowMap
+  : THREE.PCFSoftShadowMap;
+
+/** Progresso real do boot (fases e lotes), cedendo a thread entre elas. */
+const loadingTextEl = document.createElement("div");
+const loadingBarEl = document.createElement("div");
+loadingBarEl.id = "loading-bar";
+const loadingFillEl = document.createElement("div");
+loadingFillEl.id = "loading-fill";
+loadingBarEl.appendChild(loadingFillEl);
+loadingEl.textContent = "";
+loadingEl.append(loadingTextEl, loadingBarEl);
+const bootLog: { atMs: number; pct: number; text: string }[] = [];
+function setLoading(pct: number, text: string): void {
+  bootLog.push({ atMs: Math.round(performance.now()), pct, text });
+  loadingTextEl.textContent = text;
+  loadingFillEl.style.width = `${Math.round(Math.min(100, Math.max(0, pct)))}%`;
+}
+const yieldFrame = (): Promise<void> =>
+  new Promise((resolve) => requestAnimationFrame(() => resolve()));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
@@ -122,7 +158,7 @@ const sun = new THREE.DirectionalLight(0xfff1d6, 3.6);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
-const shadowSize = coarsePointer ? 1024 : 2048;
+const shadowSize = coarsePointer ? 768 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
 // Caixa de ~220 m seguindo o jogador: texel ~4x menor que os
 // 600 m antigos, sombra dura de ladeira sem custo extra.
@@ -140,7 +176,12 @@ function buildTerrain(world: World): THREE.Mesh {
   const t = world.terrain;
   const width = t.maxX - t.minX;
   const depth = t.maxZ - t.minZ;
-  const geometry = new THREE.PlaneGeometry(width, depth, t.grid - 1, t.grid - 1);
+  // No celular a malha do terreno nasce com metade da resolução
+  // (242 mil -> 60 mil triângulos; a altura jogável, heightAt,
+  // continua na grade cheia do MDT).
+  const step = coarsePointer ? 2 : 1;
+  const segments = Math.floor((t.grid - 1) / step);
+  const geometry = new THREE.PlaneGeometry(width, depth, segments, segments);
   geometry.rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors = new Float32Array(position.count * 3);
@@ -151,8 +192,11 @@ function buildTerrain(world: World): THREE.Mesh {
   const centerX = (t.minX + t.maxX) / 2;
   const centerZ = (t.minZ + t.maxZ) / 2;
 
+  const rowVerts = segments + 1;
   for (let i = 0; i < position.count; i++) {
-    const h = t.heights[i];
+    const row = Math.floor(i / rowVerts);
+    const col = i % rowVerts;
+    const h = t.heights[(row * step) * t.grid + col * step];
     position.setXYZ(
       i,
       position.getX(i) + centerX,
@@ -180,7 +224,14 @@ function buildTerrain(world: World): THREE.Mesh {
 }
 
 /** Grão de terra/grama procedural sobre o terreno e as áreas. */
+let grainCache: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } | null = null;
 function groundGrainTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  if (grainCache) return grainCache;
+  const created = groundGrainTextureUncached();
+  grainCache = created;
+  return created;
+}
+function groundGrainTextureUncached(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
   const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -209,7 +260,7 @@ function groundGrainTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTex
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(240, 240);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = coarsePointer ? 2 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.repeat.set(240, 240);
@@ -381,9 +432,17 @@ function buildAreas(
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const grain = groundGrainTexture();
+    // Clone: o repeat das áreas difere do terreno (textura em cache
+    // compartilhada não pode ser mutada).
+    const grainBase = groundGrainTexture();
+    const grain = {
+      map: grainBase.map.clone(),
+      bump: grainBase.bump.clone(),
+    };
     grain.map.repeat.set(0.14, 0.14);
     grain.bump.repeat.set(0.14, 0.14);
+    grain.map.needsUpdate = true;
+    grain.bump.needsUpdate = true;
     const mesh = new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({
@@ -464,9 +523,18 @@ function buildAreas(
 }
 
 async function main(): Promise<void> {
+  setLoading(4, "Baixando o mapa real de Olinda…");
   const response = await fetch("/data/olinda-sitio-historico.json");
   if (!response.ok) throw new Error(`Dados do mundo: HTTP ${response.status}`);
   const world = (await response.json()) as World;
+  setLoading(12, "Baixando a orla, Salgadinho e o relevo…");
+  await yieldFrame();
+  // Derivados do Refino 1 (18.621 edificações do nDSM PE3D) NÃO
+  // bloqueiam mais a abertura: são baixados em segundo plano depois
+  // do primeiro frame e entram pelo streaming por tile. Antes os
+  // 6,5 MB de JSON + a construção de tudo travavam a aba no celular.
+  let derivedFiles: string[] = [];
+  const knownBuildingIds = new Set<number>();
 
   // Fase 4.1 — eixo Salgadinho + orla de Olinda (dados PE3D novos +
   // OSM, gerados por tools/pe3d_tiles.py; manifesto de tiles 256 m em
@@ -494,20 +562,11 @@ async function main(): Promise<void> {
       world.landmarks.push(
         ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)),
       );
-      // Refino 1: edificações derivadas do nDSM PE3D, em arquivos
-      // fatiados listados nos stats da expansão (fallback: sem eles
-      // o mundo abre só com planta OSM).
-      const derivedFiles = exp.meta.stats.refino1?.derivedFiles ?? [];
-      const derivedRes = await Promise.all(
-        derivedFiles.map((f) => fetch(`/data/${f}`)),
-      );
-      for (const res of derivedRes) {
-        if (!res.ok) continue;
-        const part = (await res.json()) as { buildings: Building[] };
-        world.buildings.push(
-          ...part.buildings.filter((b) => !buildingIds.has(b.id)),
-        );
-      }
+      // Refino 1: só registra os arquivos dos derivados aqui; o
+      // download/parse acontece depois do primeiro frame
+      // (loadDerivedBuildings), sem travar a abertura.
+      derivedFiles = exp.meta.stats.refino1?.derivedFiles ?? [];
+      for (const b of world.buildings) knownBuildingIds.add(b.id);
       world.terrain = (await terRes.json()) as World["terrain"];
       world.meta.bbox = exp.meta.bbox;
       world.meta.stats = {
@@ -635,27 +694,90 @@ async function main(): Promise<void> {
   // (src/tiles.ts). Base = terreno/áreas/ruas/paredes/telhados
   // (skyline + vista aérea inteira); detail = fachada/vidro/
   // esquadria/faixas/vegetação/postes (some longe, sub-pixel).
-  const tileWorld = new TileWorld();
+  // No celular os raios encolhem (a vista aérea continua expandindo
+  // a base até cobrir o mapa inteiro).
+  const tileWorld = new TileWorld(coarsePointer
+    ? { base: 1700, mid: 820, detail: 340 }
+    : undefined);
+  setLoading(20, "Montando o relevo e as áreas verdes…");
+  await yieldFrame();
   tileWorld.add(buildTerrain(world), () => "base");
   tileWorld.add(buildAreas(world, heightAt), () => "mid");
-  tileWorld.add(
-    buildStreets(world.roads, heightAt, world.buildings),
-    (obj) => (obj.name === "markings" ? "detail" : "mid"),
+  // Ruas em lotes com respiro entre eles: construir as 2.329 vias
+  // numa chamada só era um bloco síncrono de segundos no celular.
+  const roadBatch = coarsePointer ? 175 : 350;
+  for (let i = 0; i < world.roads.length; i += roadBatch) {
+    setLoading(
+      26 + 18 * (i / world.roads.length),
+      "Pavimentando as ruas reais…",
+    );
+    await yieldFrame();
+    tileWorld.add(
+      buildStreets(
+        world.roads.slice(i, i + roadBatch), heightAt, world.buildings,
+      ),
+      (obj) => (obj.name === "markings" ? "detail" : "mid"),
+    );
+  }
+  // Edificações por streaming (src/building-stream.ts): completo só
+  // no entorno do spawn, impostor ao redor, resto em segundo plano.
+  // Nenhuma construção some — longe ela é volume com planta, altura
+  // e cores reais; ao aproximar, o tile sobe para o build completo.
+  const spawn = world.landmarks.find((p) => p.name === "Quatro Cantos") ??
+    world.landmarks[0];
+  // Deep-link ?place= nasce lá: o entorno completo é o do destino,
+  // não o dos Quatro Cantos.
+  const wantedPlace = new URLSearchParams(window.location.search)
+    .get("place")?.toLowerCase();
+  const bootFocus = wantedPlace
+    ? [...world.landmarks, ...world.pois].find(
+        (p) => p.name.toLowerCase() === wantedPlace,
+      ) ?? spawn
+    : spawn;
+  const buildingStream = new BuildingStream(
+    tileWorld, world.roads, heightAt,
+    {
+      // Completo só onde o detalhe é visível (raio detail dos
+      // tiles); além disso o impostor já forma a mesma silhueta.
+      fullRadius: coarsePointer ? 340 : 460,
+      downgradeRadius: coarsePointer ? 900 : 1100,
+      batchSize: coarsePointer ? 35 : 70,
+    },
   );
-  tileWorld.add(
-    buildBuildings(world.buildings, world.roads, heightAt),
-    (obj) => (obj.name === "walls" || obj.name === "roofs" ? "base" : "detail"),
+  buildingStream.addBuildings(world.buildings);
+  setLoading(46, "Levantando as construções do entorno…");
+  await buildingStream.buildNear(
+    new THREE.Vector3(bootFocus.x, bootFocus.y, bootFocus.z),
+    coarsePointer ? 1100 : 1900,
+    (done, total) => setLoading(
+      46 + 34 * (total ? done / total : 1),
+      "Levantando as construções do entorno…",
+    ),
   );
-  tileWorld.add(
-    buildVegetation(world.areas, heightAt, world.buildings, world.roads),
-    () => "detail",
-  );
-  tileWorld.add(
-    buildStreetLights(world.roads, heightAt, world.buildings),
-    () => "detail",
-  );
+  setLoading(84, "Plantando árvores e postes…");
+  const areaBatch = Math.ceil(world.areas.length / 4);
+  for (let i = 0; i < world.areas.length; i += areaBatch) {
+    await yieldFrame();
+    tileWorld.add(
+      buildVegetation(
+        world.areas.slice(i, i + areaBatch),
+        heightAt, world.buildings, world.roads,
+      ),
+      () => "detail",
+    );
+  }
+  for (let i = 0; i < world.roads.length; i += 600) {
+    await yieldFrame();
+    tileWorld.add(
+      buildStreetLights(
+        world.roads.slice(i, i + 600), heightAt, world.buildings,
+      ),
+      () => "detail",
+    );
+  }
   scene.add(tileWorld.group);
-  const tileManifest = tileWorld.manifest();
+  setLoading(90, "Preparando avatar, carro e pontos reais…");
+  await yieldFrame();
   const oceanMesh = scene.getObjectByName("ocean") as THREE.Mesh | undefined;
   const oceanUniforms = oceanMesh
     ? (oceanMesh.material as THREE.ShaderMaterial).uniforms
@@ -826,12 +948,16 @@ async function main(): Promise<void> {
   resolvePlayerVsCar();
   player.position.y = surfaceY(player.position.x, player.position.z);
   // Modelos 3D reais (GLB CC0 customizados); procedural é o fallback.
-  loadHeroModel(avatar).catch((error: unknown) => {
-    console.warn("[Olinda] GLB do avatar falhou; mantendo o procedural.", error);
-  });
-  loadCarModel(car).catch((error: unknown) => {
-    console.warn("[Olinda] GLB do carro falhou; mantendo o procedural.", error);
-  });
+  // Só depois do primeiro frame: os 4,7 MB em base64 não competem
+  // com o boot nem com o streaming das construções.
+  const startModels = (): void => {
+    loadHeroModel(avatar).catch((error: unknown) => {
+      console.warn("[Olinda] GLB do avatar falhou; mantendo o procedural.", error);
+    });
+    loadCarModel(car).catch((error: unknown) => {
+      console.warn("[Olinda] GLB do carro falhou; mantendo o procedural.", error);
+    });
+  };
   const carSign = createSign("🚗 Seu carro");
   carSign.scale.setScalar(0.72);
   // Placa sempre legível: não é ocluída por casarão/morro (o chip
@@ -856,11 +982,14 @@ async function main(): Promise<void> {
   document.body.appendChild(carChip);
   let lastCarChipUpdate = 0;
 
-  const stats = world.meta.stats;
-  statsEl.textContent =
-    `${stats.buildings.toLocaleString("pt-BR")} construções · ` +
-    `${stats.roads.toLocaleString("pt-BR")} trechos de via · ` +
-    `${stats.namedRoads} ruas nomeadas · ${stats.pois} pontos reais`;
+  const updateStatsText = (): void => {
+    const stats = world.meta.stats;
+    statsEl.textContent =
+      `${stats.buildings.toLocaleString("pt-BR")} construções · ` +
+      `${stats.roads.toLocaleString("pt-BR")} trechos de via · ` +
+      `${stats.namedRoads} ruas nomeadas · ${stats.pois} pontos reais`;
+  };
+  updateStatsText();
   // Atribuição completa no desktop; no mobile, versão curta legível
   // (texto completo continua no title).
   const fullAttribution = world.meta.attribution.join(" · ")
@@ -2108,11 +2237,54 @@ async function main(): Promise<void> {
       Math.hypot(b.place.x - initial.x, b.place.z - initial.z))[0];
     if (target) enterInterior(target);
   }
+  setLoading(100, "Olinda pronta — bom passeio!");
   loadingEl.classList.add("done");
+  // Indicador discreto enquanto o resto do mapa entra em segundo
+  // plano (derivados PE3D + tiles longe do spawn).
+  const streamingEl = document.createElement("div");
+  streamingEl.id = "streaming";
+  streamingEl.setAttribute("role", "status");
+  streamingEl.hidden = true;
+  document.body.appendChild(streamingEl);
+  let derivedLoaded = derivedFiles.length === 0;
+  const loadDerivedBuildings = async (): Promise<void> => {
+    if (!derivedFiles.length) return;
+    const derived: Building[] = [];
+    for (const file of derivedFiles) {
+      try {
+        const res = await fetch(`/data/${file}`);
+        if (!res.ok) continue;
+        const part = (await res.json()) as { buildings: Building[] };
+        for (const b of part.buildings) {
+          if (!knownBuildingIds.has(b.id)) {
+            knownBuildingIds.add(b.id);
+            derived.push(b);
+          }
+        }
+      } catch {
+        // Sem um arquivo de derivados o mundo segue com o restante.
+      }
+      await yieldFrame();
+    }
+    if (derived.length) {
+      world.buildings.push(...derived);
+      collision.addBuildings(derived);
+      buildingStream.addBuildings(derived);
+      world.meta.stats.buildings = world.buildings.length;
+      updateStatsText();
+    }
+    derivedLoaded = true;
+  };
+  // Primeiro frame primeiro; modelos e derivados logo depois.
+  setTimeout(() => {
+    startModels();
+    void loadDerivedBuildings();
+  }, 350);
 
   let fpsEma = 60;
   let qualityTimer = 0;
   let qualityStep = 0;
+  let lastStreamingUiAt = 0;
   const tilesDebugEl = params.has("tiles")
     ? document.querySelector<HTMLDivElement>("#tiles-debug")
     : null;
@@ -2646,10 +2818,35 @@ async function main(): Promise<void> {
     const tileFocus = mode === "voar"
       ? controls.target
       : mode === "carro" ? car.group.position : player.position;
-    tileWorld.update(
-      tileFocus,
-      mode === "voar" ? camera.position.distanceTo(controls.target) : 0,
-    );
+    const aerialDistNow = mode === "voar"
+      ? camera.position.distanceTo(controls.target)
+      : 0;
+    tileWorld.update(tileFocus, aerialDistNow);
+    // Streaming de edificações: poucos ms por frame, priorizado
+    // pelo foco — o resto do mapa entra sem travar o jogo.
+    buildingStream.update(tileFocus, aerialDistNow, coarsePointer ? 5 : 8);
+    if (performance.now() - lastStreamingUiAt > 600) {
+      lastStreamingUiAt = performance.now();
+      const streamStats = buildingStream.stats();
+      // 18.621 = total dos derivados Refino 1 nos arquivos atuais;
+      // só alimenta o % do indicador enquanto eles baixam.
+      const totalBuildings = derivedLoaded
+        ? streamStats.buildings
+        : streamStats.buildings + 18621;
+      const pct = totalBuildings
+        ? Math.floor(100 * streamStats.buildingsBuilt / totalBuildings)
+        : 100;
+      if (!derivedLoaded || streamStats.pendingTiles > 0 ||
+          streamStats.queued > 0) {
+        streamingEl.hidden = false;
+        streamingEl.textContent =
+          `Carregando construções… ${pct}% ` +
+          `(${streamStats.buildingsBuilt.toLocaleString("pt-BR")} de ` +
+          `${totalBuildings.toLocaleString("pt-BR")})`;
+      } else {
+        streamingEl.hidden = true;
+      }
+    }
     // Rua viva (NPCs/carros parados do piloto) só perto do jogador
     // ou com a vista aérea aproximada — de longe é sub-pixel.
     const lifeFocusDist = Math.hypot(
@@ -2668,20 +2865,21 @@ async function main(): Promise<void> {
     // atual vai para __olindaStats e para o debug ?tiles=1.
     fpsEma = fpsEma * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
     qualityTimer += dt;
-    if (qualityTimer > 4 && fpsEma < 27 && qualityStep < 2 && !shotMode) {
-      qualityStep += 1;
+    if (qualityTimer > 3 && fpsEma < 27 && qualityStep < 3 && !shotMode) {
+      // FPS muito baixo desce dois degraus de uma vez; o último
+      // degrau desliga a sombra dinâmica (mantém o jogo jogável).
+      qualityStep = Math.min(3, qualityStep + (fpsEma < 15 ? 2 : 1));
       qualityTimer = 0;
-      const ratios = [
-        Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75),
-        1.25,
-        1,
-      ];
+      const ratios = coarsePointer
+        ? [Math.min(window.devicePixelRatio, maxPixelRatio), 1.1, 1, 0.85]
+        : [Math.min(window.devicePixelRatio, maxPixelRatio), 1.4, 1.15, 1];
       renderer.setPixelRatio(Math.min(ratios[qualityStep], ratios[0]));
+      if (qualityStep >= 3) sun.castShadow = false;
     }
     renderer.render(scene, camera);
     if (tilesDebugEl) {
       tilesDebugEl.textContent =
-        `tiles ${tileWorld.visibleTiles}/${tileManifest.length}` +
+        `tiles ${tileWorld.visibleTiles}/${buildingStream.stats().tiles}` +
         ` · objetos ${tileWorld.visibleObjects}/${tileWorld.totalObjects}` +
         `\ndraws ${renderer.info.render.calls}` +
         ` · tri ${(renderer.info.render.triangles / 1000).toFixed(0)}k` +
@@ -2707,7 +2905,7 @@ async function main(): Promise<void> {
       grounded,
       playerSpeed: Math.round(Math.hypot(playerVel.x, playerVel.z) * 100) / 100,
       tiles: {
-        total: tileManifest.length,
+        total: buildingStream.stats().tiles,
         visible: tileWorld.visibleTiles,
         objects: tileWorld.totalObjects,
         visibleObjects: tileWorld.visibleObjects,
@@ -2719,6 +2917,17 @@ async function main(): Promise<void> {
           }
         : null,
       qualityStep,
+      pixelRatio: renderer.getPixelRatio(),
+      heapMB: (() => {
+        const memory = (performance as {
+          memory?: { usedJSHeapSize: number };
+        }).memory;
+        return memory
+          ? Math.round(memory.usedJSHeapSize / 1048576)
+          : null;
+      })(),
+      stream: { ...buildingStream.stats(), derivedLoaded },
+      bootLog,
     };
   };
   animate();
