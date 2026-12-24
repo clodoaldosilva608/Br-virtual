@@ -1116,9 +1116,13 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
   let phase = 0;
   let idlePhase = Math.random() * Math.PI * 2;
   const update = (dt: number, speed: number, grounded: boolean): void => {
-    const moving = speed > 0.4;
-    if (moving && grounded) phase += dt * (3.6 + speed * 1.05);
-    const amp = moving ? Math.min(0.8, 0.3 + speed * 0.065) : 0;
+    const moving = speed > 0.25;
+    // Cadência amarrada ao comprimento do passo (como no GLB):
+    // fase avança π·v/passo, sem patinar nas velocidades novas
+    // (andar 2,2 m/s, correr 5,5 m/s).
+    const stride = Math.min(1.9, Math.max(0.6, 0.5 + speed * 0.22));
+    if (moving && grounded) phase += dt * Math.PI * speed / stride;
+    const amp = moving ? Math.min(0.75, 0.25 + speed * 0.09) : 0;
     const swing = Math.sin(phase) * amp;
     const lerp = Math.min(1, dt * 14);
     const bend = (offset: number): number =>

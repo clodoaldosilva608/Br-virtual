@@ -731,9 +731,33 @@ async function main(): Promise<void> {
   let grounded = true;
   let carSpeed = 0;
   let carSteer = 0;
-  // Visão do carro: externa (terceira pessoa) ou interior (primeira
-  // pessoa no banco do motorista), alternada com C ou botão Câmera.
-  let carCam: "externa" | "interior" = "externa";
+  // Velocidade vetorial do carro (frente + lateral): a componente
+  // lateral é amortecida pela aderência; com freio de mão ela
+  // sobrevive mais tempo e o carro desliza de forma controlada.
+  const carVel = { x: 0, z: 0 };
+  // Câmeras a pé (C ou botão Câmera cicla nesta ordem). Nasce em
+  // "longe" porque o enquadramento do spawn usa distância ampla.
+  type FootCam = "perto" | "ombro" | "primeira" | "longe";
+  let footCam: FootCam = "longe";
+  const FOOT_CAMS: FootCam[] = ["perto", "ombro", "primeira", "longe"];
+  const FOOT_CAM_LABEL: Record<FootCam, string> = {
+    perto: "3ª pessoa perto", ombro: "ombro",
+    primeira: "1ª pessoa", longe: "3ª pessoa longe",
+  };
+  // Visão do carro: externa, interior (banco do motorista) ou capô.
+  type CarCam = "externa" | "interior" | "capo";
+  let carCam: CarCam = "externa";
+  const CAR_CAMS: CarCam[] = ["externa", "interior", "capo"];
+  const CAR_CAM_LABEL: Record<CarCam, string> = {
+    externa: "externa", interior: "interior", capo: "capô",
+  };
+  // Movimento a pé com velocidade própria (acelera/freia suave).
+  const playerVel = { x: 0, z: 0 };
+  let jumpBufferUntil = 0;
+  let coyoteUntil = 0;
+  let jumpHeld = false;
+  let landDip = 0;
+  let lastCamDragAt = 0;
   let lookYaw = 0;
   let lookPitch = 0;
   let inside: Enterable | null = null;
@@ -747,13 +771,23 @@ async function main(): Promise<void> {
   const interactButton = document.querySelector<HTMLButtonElement>("#btn-interact")!;
   const cameraButton = document.querySelector<HTMLButtonElement>("#btn-camera")!;
   const cameraPanelButton = document.querySelector<HTMLButtonElement>("#camera-toggle")!;
+  const cameraLabel = (): string => mode === "carro"
+    ? CAR_CAM_LABEL[carCam]
+    : FOOT_CAM_LABEL[footCam];
   const updateCameraButtons = (): void => {
-    const label = carCam === "interior" ? "Câmera: interior" : "Câmera: externa";
-    cameraButton.textContent = carCam === "interior" ? "Interior" : "Câmera";
-    cameraButton.classList.toggle("active", carCam === "interior");
-    cameraPanelButton.textContent = label;
+    cameraPanelButton.textContent = `Câmera: ${cameraLabel()}`;
+    cameraButton.textContent = mode === "carro"
+      ? CAR_CAM_LABEL[carCam].replace(/^./, (c) => c.toUpperCase())
+      : footCam === "primeira" ? "1ª pessoa"
+      : footCam === "ombro" ? "Ombro" : "Câmera";
+    cameraButton.classList.toggle(
+      "active",
+      mode === "carro" ? carCam !== "externa" : footCam === "primeira",
+    );
     if (mode === "carro") {
-      modeButton.textContent = `Modo: carro · ${carCam}`;
+      modeButton.textContent = `Modo: carro · ${CAR_CAM_LABEL[carCam]}`;
+    } else if (mode === "andar") {
+      modeButton.textContent = `Modo: andar · ${FOOT_CAM_LABEL[footCam]}`;
     }
   };
   // Braços do cockpit (no volante) só fazem sentido na câmera
@@ -805,25 +839,47 @@ async function main(): Promise<void> {
   // FOV do interior mais aberto (62° desktop, 70° retrato):
   // com 55° o volante/mãos caíam na borda inferior, atrás dos
   // chips do HUD, e os mostradores não cabiam na abertura do aro.
-  const applyCarCamProjection = (): void => {
-    camera.near = carCam === "interior" ? 0.08 : 0.5;
-    camera.fov = carCam === "interior"
+  // Near curto nas câmeras coladas (1ª pessoa, ombro, interior,
+  // capô, interior de prédio) para parede/painel não sumirem.
+  const applyCameraProjection = (): void => {
+    const close = inside !== null ||
+      (mode === "carro" && carCam !== "externa") ||
+      (mode === "andar" && (footCam === "primeira" || footCam === "ombro"));
+    camera.near = close ? 0.08 : 0.5;
+    camera.fov = mode === "carro" && carCam !== "externa"
       ? (camera.aspect < 1 ? 70 : 62)
-      : 55;
+      : footCam === "primeira" && mode === "andar" ? 68 : 55;
     camera.updateProjectionMatrix();
   };
-  const toggleCarCam = (): void => {
-    if (mode !== "carro") return;
-    carCam = carCam === "interior" ? "externa" : "interior";
-    // Painel/volante ficam a menos de 0,5 m do olho do motorista.
-    applyCarCamProjection();
-    lookYaw = 0;
-    lookPitch = 0;
+  const applyCarCamProjection = applyCameraProjection;
+  // Avatar some só na 1ª pessoa a pé (e dentro do carro).
+  const syncPlayerVisibility = (): void => {
+    player.visible = mode !== "carro" &&
+      !(mode === "andar" && footCam === "primeira");
+  };
+  // C / botão Câmera: cicla a câmera do modo atual. A pé era o bug:
+  // o botão existia mas a função retornava fora do carro.
+  const cycleCamera = (): void => {
+    if (mode === "carro") {
+      carCam = CAR_CAMS[(CAR_CAMS.indexOf(carCam) + 1) % CAR_CAMS.length];
+      lookYaw = 0;
+      lookPitch = 0;
+      if (carCam === "externa") camDist = Math.max(camDist, 11);
+    } else if (mode === "andar") {
+      footCam = FOOT_CAMS[(FOOT_CAMS.indexOf(footCam) + 1) % FOOT_CAMS.length];
+      if (footCam === "perto") camDist = 6;
+      if (footCam === "longe") camDist = 14;
+      if (footCam === "primeira") camPitch = Math.min(camPitch, 0.35);
+    } else {
+      return;
+    }
+    applyCameraProjection();
+    syncPlayerVisibility();
     updateCameraButtons();
     updateCockpitArms();
   };
-  cameraButton.addEventListener("click", () => toggleCarCam());
-  cameraPanelButton.addEventListener("click", () => toggleCarCam());
+  cameraButton.addEventListener("click", () => cycleCamera());
+  cameraPanelButton.addEventListener("click", () => cycleCamera());
 
   // HUD mobile: painel de busca/opções recolhível (desktop sempre visível via CSS).
   const panelToggle = document.querySelector<HTMLButtonElement>("#panel-toggle")!;
@@ -935,6 +991,10 @@ async function main(): Promise<void> {
     player.position.y = surfaceY(player.position.x, player.position.z);
     velY = 0;
     grounded = true;
+    playerVel.x = 0; playerVel.z = 0;
+    syncPlayerVisibility();
+    applyCameraProjection();
+    updateCameraButtons();
     if (yawDegrees !== undefined) camYaw = THREE.MathUtils.degToRad(yawDegrees);
     player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
     // Teleporte: câmera já nasce atrás do avatar (sem voo de
@@ -1261,6 +1321,8 @@ async function main(): Promise<void> {
     camera.near = 0.08;
     camera.updateProjectionMatrix();
     velY = 0;
+    playerVel.x = 0; playerVel.z = 0;
+    applyCameraProjection();
     streetEl.textContent = e.place.name;
   }
   function exitInterior(): void {
@@ -1281,15 +1343,22 @@ async function main(): Promise<void> {
     camYaw = Math.atan2(e.outward[0], e.outward[1]);
     camDist = Math.max(camDist, 7);
     player.rotation.y = Math.atan2(e.outward[0], e.outward[1]);
-    camera.near = 0.5;
-    camera.updateProjectionMatrix();
+    playerVel.x = 0; playerVel.z = 0;
+    applyCameraProjection();
+    syncPlayerVisibility();
+    updateCameraButtons();
   }
   function enterCar(): void {
     mode = "carro";
-    player.visible = false;
     carSpeed = 0;
+    carVel.x = 0; carVel.z = 0;
+    playerVel.x = 0; playerVel.z = 0;
+    jumpHeld = false;
+    document.body.classList.add("car-mode");
     camDist = Math.max(camDist, 13);
     speedEl.style.display = "block";
+    syncPlayerVisibility();
+    applyCameraProjection();
     updateCameraButtons();
     updateCockpitArms();
   }
@@ -1301,12 +1370,14 @@ async function main(): Promise<void> {
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
     player.position.y = surfaceY(player.position.x, player.position.z);
-    player.visible = true;
     carSpeed = 0;
+    carVel.x = 0; carVel.z = 0;
+    playerVel.x = 0; playerVel.z = 0;
     carCam = "externa";
-    applyCarCamProjection(); // restaura near e FOV externos
-    modeButton.textContent = "Modo: andar";
+    document.body.classList.remove("car-mode");
     speedEl.style.display = "none";
+    syncPlayerVisibility();
+    applyCameraProjection();
     updateCameraButtons();
     updateCockpitArms();
   }
@@ -1314,10 +1385,14 @@ async function main(): Promise<void> {
     if (mode === "voar") {
       mode = "andar";
       controls.enabled = false;
-      modeButton.textContent = "Modo: andar";
+      syncPlayerVisibility();
+      applyCameraProjection();
+      updateCameraButtons();
     } else {
       if (mode === "carro") exitCar();
       mode = "voar";
+      document.body.classList.remove("car-mode");
+      syncPlayerVisibility();
       controls.enabled = true;
       controls.target.copy(player.position).y += 3;
       modeButton.textContent = "Modo: voar";
@@ -1354,16 +1429,20 @@ async function main(): Promise<void> {
     const prev = camPointers.get(event.pointerId);
     if (!prev || mode === "voar") return;
     camPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    lastCamDragAt = performance.now();
     if (camPointers.size === 2) {
       const [a, b] = [...camPointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinchDist > 0) {
+      const zoomable = mode === "carro"
+        ? carCam === "externa"
+        : footCam === "perto" || footCam === "longe";
+      if (pinchDist > 0 && zoomable) {
         camDist = THREE.MathUtils.clamp(camDist * (pinchDist / d), 3.5, 60);
       }
       pinchDist = d;
       return;
     }
-    if (mode === "carro" && carCam === "interior") {
+    if (mode === "carro" && carCam !== "externa") {
       lookYaw = THREE.MathUtils.clamp(
         lookYaw - (event.clientX - prev.x) * 0.004, -1.15, 1.15,
       );
@@ -1373,8 +1452,13 @@ async function main(): Promise<void> {
       return;
     }
     camYaw -= (event.clientX - prev.x) * 0.0052;
+    // Na 1ª pessoa o pitch é o olhar (arrastar p/ baixo olha p/
+    // baixo); nas demais é a altura da câmera atrás do avatar.
+    const pitchRange: [number, number] =
+      mode === "andar" && footCam === "primeira" ? [-1.15, 1.15] : [-0.08, 1.25];
     camPitch = THREE.MathUtils.clamp(
-      camPitch + (event.clientY - prev.y) * 0.004, -0.08, 1.25,
+      camPitch + (event.clientY - prev.y) * 0.004,
+      pitchRange[0], pitchRange[1],
     );
   });
   const endCamPointer = (event: PointerEvent): void => {
@@ -1385,6 +1469,10 @@ async function main(): Promise<void> {
   renderer.domElement.addEventListener("pointercancel", endCamPointer);
   renderer.domElement.addEventListener("wheel", (event) => {
     if (mode === "voar") return;
+    const zoomable = mode === "carro"
+      ? carCam === "externa"
+      : footCam === "perto" || footCam === "longe";
+    if (!zoomable) return;
     event.preventDefault();
     camDist = THREE.MathUtils.clamp(camDist * (1 + Math.sign(event.deltaY) * 0.1), 3.5, 60);
   }, { passive: false });
@@ -1392,14 +1480,42 @@ async function main(): Promise<void> {
   // Botões de toque.
   const jumpButton = document.querySelector<HTMLButtonElement>("#btn-jump")!;
   const runButton = document.querySelector<HTMLButtonElement>("#btn-run")!;
-  let jumpQueued = false;
+  const queueJump = (): void => {
+    jumpBufferUntil = performance.now() / 1000 + 0.15;
+  };
   jumpButton.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    jumpQueued = true;
+    jumpHeld = true;
+    jumpButton.classList.add("active");
+    queueJump();
   });
+  const releaseJumpButton = (): void => {
+    jumpHeld = false;
+    jumpButton.classList.remove("active");
+  };
+  jumpButton.addEventListener("pointerup", releaseJumpButton);
+  jumpButton.addEventListener("pointercancel", releaseJumpButton);
+  jumpButton.addEventListener("pointerleave", releaseJumpButton);
   runButton.addEventListener("click", () => {
     runToggle = !runToggle;
     runButton.classList.toggle("active", runToggle);
+    runButton.textContent = runToggle ? "Correndo" : "Correr";
+    runButton.setAttribute("aria-pressed", String(runToggle));
+  });
+  // Pedais/botões do carro (só aparecem no modo carro, via CSS).
+  const touchCar = { gas: false, brake: false, left: false, right: false, handbrake: false };
+  document.querySelectorAll<HTMLButtonElement>("[data-car]").forEach((btn) => {
+    const action = btn.dataset.car as keyof typeof touchCar;
+    const set = (on: boolean) => (event: PointerEvent): void => {
+      event.preventDefault();
+      touchCar[action] = on;
+      btn.classList.toggle("active", on);
+    };
+    btn.addEventListener("pointerdown", set(true));
+    btn.addEventListener("pointerup", set(false));
+    btn.addEventListener("pointercancel", set(false));
+    btn.addEventListener("pointerleave", set(false));
+    btn.addEventListener("contextmenu", (event) => event.preventDefault());
   });
   interactButton.addEventListener("click", () => interact());
 
@@ -1425,13 +1541,30 @@ async function main(): Promise<void> {
   window.addEventListener("keydown", (event) => {
     if ((event.target as HTMLElement).tagName === "INPUT") return;
     const key = event.key.toLowerCase();
-    if (key === " ") { event.preventDefault(); jumpQueued = true; }
+    if (key === " ") {
+      event.preventDefault();
+      // Espaço: pula a pé; no carro é o freio de mão.
+      if (mode === "andar" && !event.repeat) {
+        jumpHeld = true;
+        queueJump();
+      }
+    }
     if (key === "e" && !event.repeat) interact();
     if (key === "f" && !event.repeat) toggleFly();
-    if (key === "c" && !event.repeat) toggleCarCam();
+    if (key === "c" && !event.repeat) cycleCamera();
     keys.add(key);
   });
-  window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
+  window.addEventListener("keyup", (event) => {
+    const key = event.key.toLowerCase();
+    if (key === " ") jumpHeld = false;
+    keys.delete(key);
+  });
+  window.addEventListener("blur", () => {
+    keys.clear();
+    jumpHeld = false;
+    touchCar.gas = touchCar.brake = touchCar.left =
+      touchCar.right = touchCar.handbrake = false;
+  });
 
   // Joystick de toque para andar no celular.
   const joystick = { x: 0, y: 0 };
@@ -1599,13 +1732,27 @@ async function main(): Promise<void> {
   } else if (wantedMode === "car") {
     player.position.copy(car.group.position);
     enterCar();
-    if (params.get("cam") === "interior") {
-      carCam = "interior";
-      applyCarCamProjection();
+    const wantedCam = params.get("cam");
+    if (wantedCam === "interior" || wantedCam === "capo") {
+      carCam = wantedCam;
+      applyCameraProjection();
       updateCameraButtons();
       updateCockpitArms();
     }
     carSpeed = Number(params.get("speed")) || 0;
+    carVel.x = Math.sin(car.group.rotation.y) * carSpeed;
+    carVel.z = Math.cos(car.group.rotation.y) * carSpeed;
+  }
+  const wantedFootCam = params.get("cam");
+  if (mode === "andar" &&
+      (wantedFootCam === "perto" || wantedFootCam === "ombro" ||
+       wantedFootCam === "primeira" || wantedFootCam === "longe")) {
+    footCam = wantedFootCam;
+    if (footCam === "perto") camDist = 6;
+    if (footCam === "longe") camDist = Math.max(camDist, 14);
+    syncPlayerVisibility();
+    applyCameraProjection();
+    updateCameraButtons();
   } else if (wantedMode === "inside") {
     const target = enterables.find(
       (e) => e.place.name.toLowerCase() === initial.name.toLowerCase(),
@@ -1625,16 +1772,22 @@ async function main(): Promise<void> {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
 
-    // Entrada: teclado + joystick, relativo à câmera.
+    // Entrada: teclado + joystick (analógico, com zona morta),
+    // relativo à câmera. Pedais do carro entram separados abaixo.
     let inputX = 0, inputY = 0;
     if (keys.has("w") || keys.has("arrowup")) inputY += 1;
     if (keys.has("s") || keys.has("arrowdown")) inputY -= 1;
     if (keys.has("a") || keys.has("arrowleft")) inputX -= 1;
     if (keys.has("d") || keys.has("arrowright")) inputX += 1;
-    inputX += joystick.x;
-    inputY += -joystick.y;
+    const joyLen = Math.hypot(joystick.x, joystick.y);
+    if (joyLen > 0.12) {
+      const scaled = Math.min(1, (joyLen - 0.12) / 0.88) / joyLen;
+      inputX += joystick.x * scaled;
+      inputY += -joystick.y * scaled;
+    }
     const inputLen = Math.hypot(inputX, inputY);
     if (inputLen > 1) { inputX /= inputLen; inputY /= inputLen; }
+    const inputMag = Math.min(1, Math.hypot(inputX, inputY));
     const running = keys.has("shift") || runToggle;
 
     if (mode === "voar") {
@@ -1658,33 +1811,82 @@ async function main(): Promise<void> {
       }
       controls.update();
     } else if (mode === "carro") {
-      // Dirigir: modelo bicicleta com entre-eixos real de 2,45 m.
-      // Arrasto coerente com o teto: aceleração/arrasto = velocidade
-      // terminal (7,5/0,35 ≈ 21 m/s normal; 10,5/0,35 = 30 m/s com
-      // Shift). Antes o arrasto travava em ~20 m/s e o teto de
-      // 30 m/s do Shift era inalcançável.
-      const throttle = inputY;
-      const accel = throttle > 0
-        ? (running ? 10.5 : 7.5) * throttle
-        : throttle < 0 ? (carSpeed > 0.5 ? -22 : -7) : 0;
-      carSpeed += accel * dt;
-      carSpeed -= carSpeed * 0.35 * dt; // arrasto
-      if (!throttle && Math.abs(carSpeed) < 0.4) carSpeed = 0;
-      carSpeed = THREE.MathUtils.clamp(carSpeed, -9, running ? 30 : 21);
-      // Esterço máximo ~0,42 rad em baixa, caindo com a velocidade
-      // (sem o degrau antigo de 0,62 acima de 14 m/s).
-      const steerMax = 0.42 / (1 + (Math.abs(carSpeed) / 14) ** 2);
-      const steerTarget = -inputX * steerMax;
-      carSteer += (steerTarget - carSteer) * Math.min(1, dt * 8);
-      if (Math.abs(carSpeed) > 0.05) {
-        car.group.rotation.y += (carSpeed / 2.45) * Math.tan(carSteer) * dt;
+      // Dirigir: modelo bicicleta (entre-eixos 2,45 m) + velocidade
+      // vetorial com aderência lateral. Sem "turbo" de Shift: teto
+      // ~21 m/s (76 km/h) pela curva de aceleração + arrasto, ré
+      // limitada a -7 m/s. Freio forte é separado da ré: S/pedal
+      // freia até parar e só então engata a ré.
+      const gas = Math.max(
+        keys.has("w") || keys.has("arrowup") ? 1 : 0,
+        touchCar.gas ? 1 : 0,
+        Math.max(0, -joystick.y),
+      );
+      const brakeInput = Math.max(
+        keys.has("s") || keys.has("arrowdown") ? 1 : 0,
+        touchCar.brake ? 1 : 0,
+        Math.max(0, joystick.y),
+      );
+      const handbrake = keys.has(" ") || touchCar.handbrake;
+      const steerInput = THREE.MathUtils.clamp(
+        (keys.has("d") || keys.has("arrowright") || touchCar.right ? 1 : 0) -
+        (keys.has("a") || keys.has("arrowleft") || touchCar.left ? 1 : 0) +
+        joystick.x,
+        -1, 1,
+      );
+      const heading0 = car.group.rotation.y;
+      const fwdX = Math.sin(heading0), fwdZ = Math.cos(heading0);
+      let fwdSpeed = carVel.x * fwdX + carVel.z * fwdZ;
+      if (handbrake) {
+        // Freio de mão: trava as rodas traseiras, para rápido.
+        const decel = 13 * dt;
+        fwdSpeed = Math.abs(fwdSpeed) <= decel
+          ? 0 : fwdSpeed - Math.sign(fwdSpeed) * decel;
+      } else if (gas > 0) {
+        const accel = 7 * Math.max(0.12, 1 - Math.max(0, fwdSpeed) / 23);
+        fwdSpeed += accel * gas * dt;
+      } else if (brakeInput > 0) {
+        if (fwdSpeed > 0.4) {
+          fwdSpeed = Math.max(0, fwdSpeed - 11 * brakeInput * dt);
+        } else {
+          fwdSpeed = Math.max(-7, fwdSpeed - 4.5 * brakeInput * dt);
+        }
+      } else {
+        // Freio-motor + arrasto ao soltar tudo.
+        const decel = (1.1 + 0.012 * fwdSpeed * fwdSpeed) * dt;
+        fwdSpeed = Math.abs(fwdSpeed) <= decel
+          ? 0 : fwdSpeed - Math.sign(fwdSpeed) * decel;
+      }
+      fwdSpeed = THREE.MathUtils.clamp(fwdSpeed, -7, 21.5);
+      // Esterço máximo cai com a velocidade; retorno ao centro é
+      // mais rápido que a entrada (volante se autocentra).
+      const steerMax = 0.55 / (1 + (Math.abs(fwdSpeed) / 9) ** 2);
+      const steerTarget = -steerInput * steerMax;
+      const steerRate = Math.abs(steerInput) > 0.05 ? 7 : 11;
+      carSteer += (steerTarget - carSteer) * (1 - Math.exp(-dt * steerRate));
+      if (Math.abs(fwdSpeed) > 0.05) {
+        const yawRate = (fwdSpeed / 2.45) * Math.tan(carSteer) *
+          (handbrake ? 1.45 : 1);
+        car.group.rotation.y += yawRate * dt;
       }
       const heading = car.group.rotation.y;
-      car.group.position.x += Math.sin(heading) * carSpeed * dt;
-      car.group.position.z += Math.cos(heading) * carSpeed * dt;
+      const nFwdX = Math.sin(heading), nFwdZ = Math.cos(heading);
+      // Lateral (perpendicular à frente) amortecida pela aderência;
+      // com freio de mão a traseira solta e o carro desliza.
+      const latX = nFwdZ, latZ = -nFwdX;
+      let latSpeed = carVel.x * latX + carVel.z * latZ;
+      latSpeed *= Math.exp(-dt * (handbrake ? 2.0 : 8.5));
+      carVel.x = nFwdX * fwdSpeed + latX * latSpeed;
+      carVel.z = nFwdZ * fwdSpeed + latZ * latSpeed;
+      car.group.position.x += carVel.x * dt;
+      car.group.position.z += carVel.z * dt;
       car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
       car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
-      if (resolveCarCollision()) carSpeed *= 0.35;
+      if (resolveCarCollision()) {
+        carVel.x *= 0.3;
+        carVel.z *= 0.3;
+        fwdSpeed *= 0.3;
+      }
+      carSpeed = fwdSpeed;
       settleCarOnWheels(false, dt);
       for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.333) * dt;
       // Ackermann: a roda interna esterça mais que a externa.
@@ -1704,32 +1906,54 @@ async function main(): Promise<void> {
       car.steeringWheel.rotation.z = -carSteer * 2.8;
       player.position.copy(car.group.position);
       speedEl.innerHTML =
-        `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b><span>km/h</span>`;
-      // Câmera atrás do carro, seguindo a direção com suavização.
-      const desiredYaw = heading + Math.PI;
-      let yawDiff = desiredYaw - camYaw;
-      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
-      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-      if (camPointers.size === 0) camYaw += yawDiff * Math.min(1, dt * 2.2);
+        `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b>` +
+        `<span>km/h${carSpeed < -0.5 ? " · ré" : handbrake ? " · freio de mão" : ""}</span>`;
+      // Câmera externa retoma o alinhamento atrás do carro só
+      // depois que o arrasto manual termina (não briga com o dedo).
+      if (carCam === "externa" && camPointers.size === 0 &&
+          performance.now() - lastCamDragAt > 1200 &&
+          Math.abs(carSpeed) > 2) {
+        const desiredYaw = heading + Math.PI;
+        let yawDiff = desiredYaw - camYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        camYaw += yawDiff * Math.min(1, dt * 1.6);
+      }
     } else {
-      // Andar/correr com gravidade, pulo e colisão.
-      const maxSpeed = running ? 8.5 : 4.2;
+      // Andar/correr: velocidades realistas (2,2 / 5,5 m/s),
+      // aceleração e frenagem suaves, joystick analógico
+      // proporcional. A animação recebe a velocidade real.
+      const maxSpeed = running ? 5.5 : 2.2;
       const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
       // Frente da câmera no plano: de trás do avatar para onde ele olha.
       const fx = -sin, fz = -cos;
       const rx = -fz, rz = fx;
-      const moveX = fx * inputY + rx * inputX;
-      const moveZ = fz * inputY + rz * inputX;
-      const moveLen = Math.hypot(moveX, moveZ);
-      const speedNow = Math.min(moveLen, 1) * maxSpeed;
-      if (moveLen > 0.05) {
-        player.position.x += (moveX / (moveLen || 1)) * speedNow * dt;
-        player.position.z += (moveZ / (moveLen || 1)) * speedNow * dt;
-        const targetYaw = Math.atan2(moveX, moveZ);
+      const desiredX = (fx * inputY + rx * inputX) * maxSpeed;
+      const desiredZ = (fz * inputY + rz * inputX) * maxSpeed;
+      const accelRate = grounded ? (inputMag > 0.05 ? 11 : 14) : 3.2;
+      const dvx = desiredX - playerVel.x;
+      const dvz = desiredZ - playerVel.z;
+      const dvLen = Math.hypot(dvx, dvz);
+      const dvMax = accelRate * dt;
+      if (dvLen > dvMax && dvLen > 0) {
+        playerVel.x += (dvx / dvLen) * dvMax;
+        playerVel.z += (dvz / dvLen) * dvMax;
+      } else {
+        playerVel.x = desiredX;
+        playerVel.z = desiredZ;
+      }
+      const speedNow = Math.hypot(playerVel.x, playerVel.z);
+      player.position.x += playerVel.x * dt;
+      player.position.z += playerVel.z * dt;
+      if (footCam === "primeira") {
+        // Corpo acompanha o olhar (sombra/ao sair da 1ª pessoa).
+        player.rotation.y = Math.atan2(fx, fz);
+      } else if (speedNow > 0.3) {
+        const targetYaw = Math.atan2(playerVel.x, playerVel.z);
         let diff = targetYaw - player.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        player.rotation.y += diff * Math.min(1, dt * 12);
+        player.rotation.y += diff * Math.min(1, dt * 10);
       }
       player.position.x = THREE.MathUtils.clamp(player.position.x, t.minX + 4, t.maxX - 4);
       player.position.z = THREE.MathUtils.clamp(player.position.z, t.minZ + 4, t.maxZ - 4);
@@ -1744,27 +1968,43 @@ async function main(): Promise<void> {
       const floorY = inside
         ? inside.base + 0.16
         : surfaceY(player.position.x, player.position.z);
-      if (jumpQueued && grounded) {
-        velY = 5.6;
+      const nowS = performance.now() / 1000;
+      if (grounded) coyoteUntil = nowS + 0.12;
+      // Pulo com buffer (apertou um pouco antes de pousar) e
+      // coyote time (apertou logo depois de sair da borda).
+      if (nowS <= jumpBufferUntil && (grounded || nowS <= coyoteUntil)) {
+        velY = 5.1;
         grounded = false;
+        jumpBufferUntil = 0;
+        coyoteUntil = 0;
       }
-      jumpQueued = false;
-      if (!grounded || player.position.y > floorY + 0.02) {
-        velY -= 16 * dt;
+      if (!grounded || player.position.y > floorY + 0.35) {
+        grounded = false;
+        // Gravidade: subida segurada mais leve, soltar corta o
+        // pulo (altura variável), queda mais pesada.
+        const gravity = velY > 0 ? (jumpHeld ? 13.5 : 27) : 20;
+        velY = Math.max(-14, velY - gravity * dt);
         player.position.y += velY * dt;
         if (player.position.y <= floorY) {
+          const impact = Math.max(0, -velY);
           player.position.y = floorY;
           velY = 0;
           grounded = true;
+          // Aterrissagem: mergulho curto da câmera/corpo.
+          landDip = Math.min(0.16, impact * 0.014);
         }
       } else {
         // Segue a ladeira suavemente ao subir/descer.
         player.position.y += (floorY - player.position.y) * Math.min(1, dt * 16);
+        if (Math.abs(floorY - player.position.y) < 0.02) {
+          player.position.y = floorY;
+        }
         grounded = true;
       }
+      landDip *= Math.exp(-dt * 7);
+      player.scale.y = 1 - landDip * 0.55;
       avatar.update(dt, speedNow, grounded);
     }
-    if (mode !== "andar") jumpQueued = false;
 
     // Câmera interior: primeira pessoa no banco do motorista, com
     // painel/volante/capô no quadro e olhar arrastando.
@@ -1773,7 +2013,39 @@ async function main(): Promise<void> {
       updateCockpitArms();
     }
 
-    if (mode === "carro" && carCam === "interior") {
+    if (mode === "andar" && footCam === "primeira") {
+      // 1ª pessoa a pé: olho a 1,62 m, avatar escondido, arrasto
+      // olha ao redor; mergulho de aterrissagem entra no olho.
+      const eye = player.position.clone();
+      eye.y += 1.62 - landDip;
+      const look = new THREE.Vector3(
+        -Math.sin(camYaw) * Math.cos(camPitch),
+        -Math.sin(camPitch),
+        -Math.cos(camYaw) * Math.cos(camPitch),
+      );
+      camera.position.copy(eye);
+      const target = eye.clone().addScaledVector(look, 10);
+      camera.lookAt(target);
+      controls.target.copy(target);
+    } else if (mode === "carro" && carCam === "capo") {
+      // Câmera do capô: sobre a frente do carro, olhando a rua;
+      // arrasto gira o olhar como no interior.
+      const wantedFov = camera.aspect < 1 ? 70 : 62;
+      if (camera.fov !== wantedFov) {
+        camera.fov = wantedFov;
+        camera.updateProjectionMatrix();
+      }
+      car.group.updateMatrixWorld();
+      const eye = car.group.localToWorld(new THREE.Vector3(0, 1.28, 1.30));
+      const target = car.group.localToWorld(new THREE.Vector3(
+        Math.sin(lookYaw) * 12,
+        1.28 + Math.tan(lookPitch) * 12 - 0.9,
+        1.30 + Math.cos(lookYaw) * 12,
+      ));
+      camera.position.copy(eye);
+      camera.lookAt(target);
+      controls.target.copy(target);
+    } else if (mode === "carro" && carCam === "interior") {
       // Resize pode cruzar o limiar retrato/paisagem do FOV.
       const wantedFov = camera.aspect < 1 ? 70 : 62;
       if (camera.fov !== wantedFov) {
@@ -1800,9 +2072,16 @@ async function main(): Promise<void> {
       controls.target.copy(target);
     } else if (mode !== "voar") {
       // Câmera de terceira pessoa (andar/carro), sem ficar presa na parede.
+      const shoulder = mode === "andar" && footCam === "ombro";
       const focus = (mode === "carro" ? car.group.position : player.position).clone();
-      focus.y += mode === "carro" ? 1.7 : 1.75;
-      let dist = camDist;
+      focus.y += mode === "carro" ? 1.7 : shoulder ? 1.58 : 1.75;
+      if (shoulder) {
+        // Ombro direito: foco deslocado p/ avatar ficar à esquerda
+        // do quadro e a rua abrir à frente.
+        focus.x += Math.cos(camYaw) * 0.85;
+        focus.z += -Math.sin(camYaw) * 0.85;
+      }
+      let dist = shoulder ? 3.4 : camDist;
       const dir = new THREE.Vector3(
         Math.sin(camYaw) * Math.cos(camPitch),
         Math.sin(camPitch),
@@ -1811,7 +2090,7 @@ async function main(): Promise<void> {
       if (!inside) {
         // Encurta a câmera se houver prédio/telhado/terreno entre
         // ela e o avatar (mesma checagem fina do teleporte).
-        dist = safeCameraDist(focus, dir, dist);
+        dist = safeCameraDist(focus, dir, dist, shoulder ? 0.4 : 0.9);
       } else {
         dist = Math.min(dist, 6);
         // Câmera sempre dentro do footprint: encurta até caber.
@@ -1854,16 +2133,24 @@ async function main(): Promise<void> {
           camera.position.lerp(desired, Math.min(1, dt * 9));
         }
       }
-      camera.lookAt(focus);
-      controls.target.copy(focus);
+      if (shoulder) {
+        const ahead = focus.clone();
+        ahead.x += -Math.sin(camYaw) * 7;
+        ahead.z += -Math.cos(camYaw) * 7;
+        ahead.y -= 0.25;
+        camera.lookAt(ahead);
+        controls.target.copy(ahead);
+      } else {
+        camera.lookAt(focus);
+        controls.target.copy(focus);
+      }
     }
 
     // Prompt de interação + placa do carro.
     let prompt = "";
     if (mode === "carro") {
-      prompt = carCam === "interior"
-        ? "Visão interior · C ou botão Câmera: externa · E: sair"
-        : "C ou botão Câmera: visão interior · E: sair do carro";
+      prompt = `Câmera ${CAR_CAM_LABEL[carCam]} · C/botão troca · ` +
+        "W acelera · S freia/ré · Espaço freio de mão · E sair";
       interactButton.textContent = "Sair";
     } else if (mode === "andar") {
       if (inside) {
@@ -1970,6 +2257,9 @@ async function main(): Promise<void> {
       car: [car.group.position.x, car.group.position.y, car.group.position.z],
       carSpeedKmh: Math.round(Math.abs(carSpeed * 3.6)),
       carCam,
+      footCam,
+      grounded,
+      playerSpeed: Math.round(Math.hypot(playerVel.x, playerVel.z) * 100) / 100,
     };
   };
   animate();

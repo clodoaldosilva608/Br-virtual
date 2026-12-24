@@ -52,20 +52,25 @@
           <button id="top" type="button">Vista de cima</button>
           <button id="labels-toggle" type="button">Rótulos: sim</button>
           <button id="pins-toggle" type="button">Pontos: sim</button>
-          <button id="camera-toggle" type="button">Câmera: externa</button>
+          <button id="camera-toggle" type="button">Câmera: 3ª pessoa longe</button>
         </div>
         <div id="pins-legend" aria-label="Legenda dos pontos"></div>
         <details id="help-details">
           <summary>Como jogar</summary>
           <p class="help">
-            <b>W A S D</b> ou setas para andar · arraste para olhar · roda do mouse
-            aproxima · <b>Shift</b> corre · <b>Espaço</b> pula · <b>E</b> entra/sai
-            de prédio e do carro · dirigindo, <b>C</b> alterna a câmera
-            externa/interior do carro · <b>F</b> voa (Q/E desce/sobe).
+            <b>A pé:</b> <b>W A S D</b> ou setas anda · <b>Shift</b> corre ·
+            <b>Espaço</b> pula (segurar pula mais alto) · arraste para olhar ·
+            roda do mouse aproxima · <b>C</b> troca a câmera (3ª pessoa perto →
+            ombro → 1ª pessoa → 3ª pessoa longe) · <b>E</b> entra/sai de prédio
+            e do carro · <b>F</b> voa (Q/E desce/sobe).<br />
+            <b>Dirigindo:</b> <b>W</b> acelera · <b>S</b> freia e depois engata a
+            ré · <b>A/D</b> vira · <b>Espaço</b> freio de mão · <b>C</b> troca a
+            câmera (externa → interior → capô) · <b>E</b> sai do carro.<br />
             Os pinos coloridos são os pontos comerciais e públicos reais:
             entre num deles para ver o atendente virtual e o painel do ponto.
-            No celular: joystick anda/dirige, arraste para olhar, pinça aproxima
-            e use os botões na tela.
+            No celular: joystick analógico anda, botões Correr/Pular/Câmera a pé;
+            no carro aparecem pedais de acelerar, freio/ré, direção e freio de mão.
+            Arraste para olhar e pinça aproxima nas câmeras de 3ª pessoa.
           </p>
         </details>
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
@@ -76,7 +81,18 @@
         <button id="btn-interact" type="button">Entrar</button>
         <button id="btn-camera" type="button">Câmera</button>
         <button id="btn-jump" type="button">Pular</button>
-        <button id="btn-run" type="button">Correr</button>
+        <button id="btn-run" type="button" aria-pressed="false">Correr</button>
+      </div>
+      <div id="car-controls" aria-label="Controles do carro">
+        <div class="car-steer">
+          <button type="button" data-car="left" aria-label="Virar à esquerda">◀</button>
+          <button type="button" data-car="right" aria-label="Virar à direita">▶</button>
+        </div>
+        <button type="button" class="car-handbrake" data-car="handbrake">Freio<br />de mão</button>
+        <div class="car-pedals">
+          <button type="button" class="pedal-brake" data-car="brake">Freio<br />/ ré</button>
+          <button type="button" class="pedal-gas" data-car="gas">Acelerar</button>
+        </div>
       </div>
       <section id="point-panel" aria-label="Painel do ponto" hidden>
         <button id="point-close" type="button" aria-label="Fechar painel do ponto">×</button>
