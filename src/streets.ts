@@ -45,6 +45,19 @@ function seeded(id: number, salt = 0): number {
 
 interface SurfaceTexture { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
 
+const coarsePointer = (): boolean =>
+  typeof window !== "undefined" &&
+  window.matchMedia("(pointer: coarse)").matches;
+
+// Texturas procedurais em cache: o boot constrói ruas em lotes e
+// redesenhar canvas 512 a cada lote custava mais que a geometria.
+const textureCache = new Map<string, SurfaceTexture>();
+function cachedTexture(key: string, make: () => SurfaceTexture): SurfaceTexture {
+  let tex = textureCache.get(key);
+  if (!tex) { tex = make(); textureCache.set(key, tex); }
+  return tex;
+}
+
 function canvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
@@ -58,13 +71,13 @@ function canvasTexture(
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = coarsePointer() ? 2 : 8;
   // O mesmo desenho serve de bump (luminância): junta escura = sulco,
   // pedra clara = relevo. Sem asset externo, sem custo de download.
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = THREE.RepeatWrapping;
   bump.wrapT = THREE.RepeatWrapping;
-  bump.anisotropy = 4;
+  bump.anisotropy = coarsePointer() ? 1 : 4;
   return { map, bump };
 }
 
@@ -106,6 +119,9 @@ function blotches(
 
 /** Paralelepípedo irregular das ladeiras (tile ≈ 3,4 m). */
 function cobblestoneTexture(): SurfaceTexture {
+  return cachedTexture("cobblestoneTexture", () => cobblestoneTextureUncached());
+}
+function cobblestoneTextureUncached(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
     ctx.fillStyle = "#3a3733"; // rejunte de terra/areia escura, bem marcado
     ctx.fillRect(0, 0, size, size);
@@ -143,6 +159,9 @@ function cobblestoneTexture(): SurfaceTexture {
 
 /** Asfalto gasto, com remendos e trincas. */
 function asphaltTexture(): SurfaceTexture {
+  return cachedTexture("asphaltTexture", () => asphaltTextureUncached());
+}
+function asphaltTextureUncached(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
     ctx.fillStyle = "#33363b";
     ctx.fillRect(0, 0, size, size);
@@ -178,6 +197,9 @@ function asphaltTexture(): SurfaceTexture {
 
 /** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m). */
 function sidewalkTexture(): SurfaceTexture {
+  return cachedTexture("sidewalkTexture", () => sidewalkTextureUncached());
+}
+function sidewalkTextureUncached(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
     ctx.fillStyle = "#7e7768"; // junta escura entre placas
     ctx.fillRect(0, 0, size, size);
@@ -226,6 +248,9 @@ function sidewalkTexture(): SurfaceTexture {
 /** Meio-fio de pedra/concreto: faixa escura embaixo, pintura
  * branca/amarela gasta ocasional, juntas a cada ~1,5 m (v). */
 function curbTexture(): SurfaceTexture {
+  return cachedTexture("curbTexture", () => curbTextureUncached());
+}
+function curbTextureUncached(): SurfaceTexture {
   return canvasTexture(256, (ctx, size) => {
     ctx.fillStyle = "#8e887c";
     ctx.fillRect(0, 0, size, size);
@@ -250,6 +275,9 @@ function curbTexture(): SurfaceTexture {
 
 /** Terra/cascalho dos caminhos de pedestres. */
 function pathTexture(): SurfaceTexture {
+  return cachedTexture("pathTexture", () => pathTextureUncached());
+}
+function pathTextureUncached(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
     ctx.fillStyle = "#a08d6c";
     ctx.fillRect(0, 0, size, size);
@@ -263,6 +291,9 @@ function pathTexture(): SurfaceTexture {
 /** Folhagem: milhares de folhinhas elípticas com luz/sombra próprias.
  * Sobre a copa instanciada quebra a silhueta de esfera chapada. */
 function leafTexture(): SurfaceTexture {
+  return cachedTexture("leafTexture", () => leafTextureUncached());
+}
+function leafTextureUncached(): SurfaceTexture {
   return canvasTexture(512, (ctx, size) => {
     ctx.fillStyle = "#77806e"; // base neutra: a cor vem da instância
     ctx.fillRect(0, 0, size, size);
@@ -1075,9 +1106,16 @@ export function buildVegetation(
       }
       frondGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
-    const palmLeaf = leafTexture();
+    // Clone: repeat diferente do da copa larga (textura em cache).
+    const palmLeafBase = leafTexture();
+    const palmLeaf = {
+      map: palmLeafBase.map.clone(),
+      bump: palmLeafBase.bump.clone(),
+    };
     palmLeaf.map.repeat.set(2, 5);
     palmLeaf.bump.repeat.set(2, 5);
+    palmLeaf.map.needsUpdate = true;
+    palmLeaf.bump.needsUpdate = true;
     const fronds = new THREE.InstancedMesh(
       frondGeo,
       new THREE.MeshStandardMaterial({
