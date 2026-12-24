@@ -735,10 +735,14 @@ export function buildStreets(
       polygonOffset: true, polygonOffsetFactor: -2,
     })],
   ];
-  for (const [builder, material] of surfaces) {
+  const surfaceNames = ["cobble", "asphalt", "path", "walk", "curb", "markings"];
+  surfaces.forEach(([builder, material], i) => {
     const mesh = ribbonMesh(builder, material);
-    if (mesh) group.add(mesh);
-  }
+    if (mesh) {
+      mesh.name = surfaceNames[i];
+      group.add(mesh);
+    }
+  });
   return group;
 }
 

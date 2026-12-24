@@ -12,6 +12,7 @@ import {
   type Avatar, type Enterable,
 } from "./gameplay";
 import { loadCarModel, loadHeroModel } from "./models";
+import { TileWorld } from "./tiles";
 import { buildLife } from "./life";
 
 type Vec2 = [number, number];
@@ -91,9 +92,25 @@ camera.position.set(-260, 260, 420);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
-controls.maxPolarAngle = Math.PI * 0.495;
-controls.minDistance = 8;
-controls.maxDistance = 2600;
+// Vista aérea (Fase 4.0): arrastar com um dedo/mouse desliza pelo
+// mapa (pan), pinça/roda aproxima até a rua e afasta até o mapa
+// inteiro, dois dedos giram. Antes o modo voar orbitava o avatar e
+// ficava escondido no painel — o dono não encontrava a vista aérea.
+controls.mouseButtons = {
+  LEFT: THREE.MOUSE.PAN,
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.ROTATE,
+};
+controls.touches = {
+  ONE: THREE.TOUCH.PAN,
+  TWO: THREE.TOUCH.DOLLY_ROTATE,
+};
+controls.screenSpacePanning = false;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minPolarAngle = 0.08;
+controls.minDistance = 24;
+controls.maxDistance = 4600;
+controls.enabled = false;
 controls.target.set(0, 35, 80);
 
 // Hemisfério contido: sombra azulada sem lavar o contraste do sol.
@@ -449,6 +466,53 @@ async function main(): Promise<void> {
   const response = await fetch("/data/olinda-sitio-historico.json");
   if (!response.ok) throw new Error(`Dados do mundo: HTTP ${response.status}`);
   const world = (await response.json()) as World;
+
+  // Fase 4.1 — eixo Salgadinho + orla de Olinda (dados PE3D novos +
+  // OSM, gerados por tools/pe3d_tiles.py; manifesto de tiles 256 m em
+  // /data/tiles-4-1-manifest.json). O trecho novo entra como camada
+  // sobre o mundo atual: prédios/vias deduplicados por id OSM,
+  // terreno substituído pela grade expandida do MDT. Se os arquivos
+  // da expansão faltarem, o mundo atual abre igual (fallback).
+  try {
+    const [expRes, terRes] = await Promise.all([
+      fetch("/data/olinda-orla-salgadinho.json"),
+      fetch("/data/terrain-4-1.json"),
+    ]);
+    if (expRes.ok && terRes.ok) {
+      const exp = (await expRes.json()) as World;
+      const buildingIds = new Set(world.buildings.map((b) => b.id));
+      world.buildings.push(
+        ...exp.buildings.filter((b) => !buildingIds.has(b.id)),
+      );
+      const roadIds = new Set(world.roads.map((r) => r.id));
+      world.roads.push(...exp.roads.filter((r) => !roadIds.has(r.id)));
+      world.areas.push(...exp.areas);
+      const poiIds = new Set(world.pois.map((p) => p.id));
+      world.pois.push(...exp.pois.filter((p) => !poiIds.has(p.id)));
+      const landmarkNames = new Set(world.landmarks.map((l) => l.name));
+      world.landmarks.push(
+        ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)),
+      );
+      world.terrain = (await terRes.json()) as World["terrain"];
+      world.meta.bbox = exp.meta.bbox;
+      world.meta.stats = {
+        buildings: world.buildings.length,
+        roads: world.roads.length,
+        areas: world.areas.length,
+        pois: world.pois.length,
+        namedRoads: world.roads.filter((r) => r.name).length,
+      };
+      // Citação obrigatória dos termos PE3D, visível nos créditos.
+      const pe3dCredit =
+        "PE3D — Pernambuco Tridimensional (MDT/MDE): Governo do " +
+        "Estado de Pernambuco e Secretaria de Desenvolvimento Econômico";
+      if (!world.meta.attribution.some((a) => a.includes("Secretaria de Desenvolvimento"))) {
+        world.meta.attribution.push(pe3dCredit);
+      }
+    }
+  } catch {
+    // Expansão indisponível: segue só com o Sítio Histórico.
+  }
   const t = world.terrain;
 
   const heightAt = (x: number, z: number): number => {
@@ -552,12 +616,31 @@ async function main(): Promise<void> {
     return ground + lift;
   };
 
-  scene.add(buildTerrain(world));
-  scene.add(buildAreas(world, heightAt));
-  scene.add(buildStreets(world.roads, heightAt, world.buildings));
-  scene.add(buildBuildings(world.buildings, world.roads, heightAt));
-  scene.add(buildVegetation(world.areas, heightAt, world.buildings, world.roads));
-  scene.add(buildStreetLights(world.roads, heightAt, world.buildings));
+  // Fase 4.0: mundo fatiado em tiles de 256 m com LOD por distância
+  // (src/tiles.ts). Base = terreno/áreas/ruas/paredes/telhados
+  // (skyline + vista aérea inteira); detail = fachada/vidro/
+  // esquadria/faixas/vegetação/postes (some longe, sub-pixel).
+  const tileWorld = new TileWorld();
+  tileWorld.add(buildTerrain(world), () => "base");
+  tileWorld.add(buildAreas(world, heightAt), () => "mid");
+  tileWorld.add(
+    buildStreets(world.roads, heightAt, world.buildings),
+    (obj) => (obj.name === "markings" ? "detail" : "mid"),
+  );
+  tileWorld.add(
+    buildBuildings(world.buildings, world.roads, heightAt),
+    (obj) => (obj.name === "walls" || obj.name === "roofs" ? "base" : "detail"),
+  );
+  tileWorld.add(
+    buildVegetation(world.areas, heightAt, world.buildings, world.roads),
+    () => "detail",
+  );
+  tileWorld.add(
+    buildStreetLights(world.roads, heightAt, world.buildings),
+    () => "detail",
+  );
+  scene.add(tileWorld.group);
+  const tileManifest = tileWorld.manifest();
   const oceanMesh = scene.getObjectByName("ocean") as THREE.Mesh | undefined;
   const oceanUniforms = oceanMesh
     ? (oceanMesh.material as THREE.ShaderMaterial).uniforms
@@ -771,7 +854,7 @@ async function main(): Promise<void> {
   const attributionQuery = window.matchMedia("(max-width: 760px)");
   const applyAttribution = (): void => {
     attributionEl.textContent = attributionQuery.matches
-      ? "© OpenStreetMap contributors (ODbL) · PE3D/APAC — LiDAR (MDT e MDE-MDT) · Terrain Tiles (SRTM/GMTED2010/ETOPO1)"
+      ? "© OpenStreetMap contributors (ODbL) · PE3D (MDT/MDE): Governo de Pernambuco e Secretaria de Desenvolvimento Econômico"
       : fullAttribution;
   };
   applyAttribution();
@@ -857,7 +940,9 @@ async function main(): Promise<void> {
       "active",
       mode === "carro" ? carCam !== "externa" : footCam === "primeira",
     );
-    if (mode === "carro") {
+    if (mode === "voar") {
+      modeButton.textContent = "Modo: vista aérea";
+    } else if (mode === "carro") {
       modeButton.textContent = `Modo: carro · ${CAR_CAM_LABEL[carCam]}`;
     } else if (mode === "andar") {
       modeButton.textContent = `Modo: andar · ${FOOT_CAM_LABEL[footCam]}`;
@@ -1042,8 +1127,10 @@ async function main(): Promise<void> {
     if (inside) exitInterior();
     if (mode === "carro") exitCar();
     mode = "andar";
-    modeButton.textContent = "Modo: andar";
     controls.enabled = false;
+    document.body.classList.remove("aerial-mode");
+    aerialButton.classList.remove("active");
+    aerialButton.setAttribute("aria-pressed", "false");
     const enterable = enterableForPlace(place);
     if (enterable) {
       // Na calçada, de frente para a porta; câmera atrás, para fora.
@@ -1134,11 +1221,7 @@ async function main(): Promise<void> {
 
   modeButton.addEventListener("click", () => toggleFly());
   document.querySelector<HTMLButtonElement>("#top")!
-    .addEventListener("click", () => {
-      if (mode !== "voar") toggleFly();
-      controls.target.copy(player.position);
-      camera.position.set(player.position.x, player.position.y + 900, player.position.z + 1);
-    });
+    .addEventListener("click", () => enterAerial(true));
   const labelsButton = document.querySelector<HTMLButtonElement>("#labels-toggle")!;
   labelsButton.addEventListener("click", () => {
     showLabels = !showLabels;
@@ -1454,23 +1537,114 @@ async function main(): Promise<void> {
     updateCameraButtons();
     updateCockpitArms();
   }
-  function toggleFly(): void {
-    if (mode === "voar") {
-      mode = "andar";
-      controls.enabled = false;
-      syncPlayerVisibility();
-      applyCameraProjection();
-      updateCameraButtons();
-    } else {
-      if (mode === "carro") exitCar();
-      mode = "voar";
-      document.body.classList.remove("car-mode");
-      syncPlayerVisibility();
-      controls.enabled = true;
-      controls.target.copy(player.position).y += 3;
-      modeButton.textContent = "Modo: voar";
-    }
+  // ---- Vista aérea (Fase 4.0) ------------------------------------
+  // Botão sempre visível no HUD + F. Entrar enquadra o MAPA INTEIRO
+  // (bbox do terreno), não o avatar; arrastar desliza, pinça/roda
+  // aproxima até a rua, "Descer aqui" pousa o avatar no centro.
+  const aerialButton = document.querySelector<HTMLButtonElement>("#btn-aerial")!;
+  const frameWholeMap = (): void => {
+    const cx = (t.minX + t.maxX) / 2;
+    const cz = (t.minZ + t.maxZ) / 2;
+    const width = t.maxX - t.minX;
+    const depth = t.maxZ - t.minZ;
+    // Distância para caber o bbox inteiro no FOV (vertical e
+    // horizontal), com margem; vista inclinada legível (não topo
+    // chapado): câmera ao sul, olhando para o norte/mar à direita.
+    const fovV = THREE.MathUtils.degToRad(camera.fov);
+    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * camera.aspect);
+    const distForDepth = (depth / 2) / Math.tan(fovV / 2);
+    const distForWidth = (width / 2) / Math.tan(fovH / 2);
+    const dist = Math.max(distForDepth, distForWidth) * 1.08;
+    const tilt = 0.92; // rad a partir da vertical (~53°)
+    controls.target.set(cx, heightAt(cx, cz), cz);
+    camera.position.set(
+      cx,
+      controls.target.y + Math.cos(tilt) * dist,
+      cz + Math.sin(tilt) * dist,
+    );
+    controls.update();
+  };
+  function enterAerial(frameAll = true): void {
+    if (mode === "carro") exitCar();
+    if (inside) exitInterior();
+    mode = "voar";
+    document.body.classList.remove("car-mode");
+    document.body.classList.add("aerial-mode");
+    aerialButton.classList.add("active");
+    aerialButton.setAttribute("aria-pressed", "true");
+    if (smallScreen.matches) setPanelOpen(false);
+    syncPlayerVisibility();
+    camera.fov = 55;
+    camera.near = 2;
+    camera.updateProjectionMatrix();
+    controls.enabled = true;
+    if (frameAll) frameWholeMap();
+    updateCameraButtons();
+    drawMinimap(world, player, car.group, showPins, controls.target);
   }
+  function exitAerial(): void {
+    if (mode !== "voar") return;
+    mode = "andar";
+    controls.enabled = false;
+    document.body.classList.remove("aerial-mode");
+    aerialButton.classList.remove("active");
+    aerialButton.setAttribute("aria-pressed", "false");
+    // Volta para trás do avatar (câmera de 3ª pessoa reassume).
+    camDist = Math.max(camDist, 11);
+    syncPlayerVisibility();
+    applyCameraProjection();
+    updateCameraButtons();
+    drawMinimap(world, player, car.group, showPins);
+  }
+  function toggleFly(): void {
+    if (mode === "voar") exitAerial();
+    else enterAerial(true);
+  }
+  /** Desce e coloca o avatar no ponto (centro da vista ou clique). */
+  const dropAvatarAt = (x: number, z: number): void => {
+    const px = THREE.MathUtils.clamp(x, t.minX + 6, t.maxX - 6);
+    const pz = THREE.MathUtils.clamp(z, t.minZ + 6, t.maxZ - 6);
+    flyTo(
+      { name: "Ponto no mapa", x: px, y: heightAt(px, pz), z: pz, lat: 0, lon: 0 },
+      14,
+    );
+  };
+  aerialButton.addEventListener("click", () => toggleFly());
+  document.querySelector<HTMLButtonElement>("#aerial-all")!
+    .addEventListener("click", () => frameWholeMap());
+  document.querySelector<HTMLButtonElement>("#aerial-drop")!
+    .addEventListener("click", () => {
+      dropAvatarAt(controls.target.x, controls.target.z);
+    });
+  document.querySelector<HTMLButtonElement>("#aerial-north")!
+    .addEventListener("click", () => {
+      // Mantém distância/inclinação, gira para norte no topo.
+      const offset = camera.position.clone().sub(controls.target);
+      const dist = offset.length();
+      const polar = Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1));
+      camera.position.set(
+        controls.target.x,
+        controls.target.y + Math.cos(polar) * dist,
+        controls.target.z + Math.sin(polar) * dist,
+      );
+      controls.update();
+    });
+  document.querySelector<HTMLButtonElement>("#aerial-exit")!
+    .addEventListener("click", () => exitAerial());
+  // Clique duplo / toque duplo na vista aérea: desce naquele ponto.
+  renderer.domElement.addEventListener("dblclick", (event) => {
+    if (mode !== "voar") return;
+    const ndc = new THREE.Vector2(
+      (event.clientX / window.innerWidth) * 2 - 1,
+      -(event.clientY / window.innerHeight) * 2 + 1,
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    // Intersecta o plano do alvo e refina pela altura do terreno.
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -controls.target.y);
+    const hit = new THREE.Vector3();
+    if (ray.ray.intersectPlane(plane, hit)) dropAvatarAt(hit.x, hit.z);
+  });
   function interact(): void {
     if (mode === "carro") { exitCar(); return; }
     if (mode !== "andar") return;
@@ -1607,7 +1781,17 @@ async function main(): Promise<void> {
     const z = THREE.MathUtils.clamp(
       t.minZ + (py - offsetY) / scale, t.minZ + 6, t.maxZ - 6,
     );
-    flyTo({ name: "Ponto no mapa", x, y: heightAt(x, z), z, lat: 0, lon: 0 }, 220, 150);
+    if (mode === "voar") {
+      // Vista aérea: minimapa navega a câmera até o ponto,
+      // mantendo distância/inclinação atuais.
+      const offset = camera.position.clone().sub(controls.target);
+      controls.target.set(x, heightAt(x, z), z);
+      camera.position.copy(controls.target).add(offset);
+      controls.update();
+      drawMinimap(world, player, car.group, showPins, controls.target);
+    } else {
+      flyTo({ name: "Ponto no mapa", x, y: heightAt(x, z), z, lat: 0, lon: 0 }, 220, 150);
+    }
   });
 
   const keys = new Set<string>();
@@ -1622,8 +1806,19 @@ async function main(): Promise<void> {
         queueJump();
       }
     }
-    if (key === "e" && !event.repeat) interact();
+    if (key === "e" && mode !== "voar" && !event.repeat) interact();
     if (key === "f" && !event.repeat) toggleFly();
+    if (key === "escape" && mode === "voar") exitAerial();
+    if (mode === "voar" && (key === "+" || key === "=" || key === "-")) {
+      const offset = camera.position.clone().sub(controls.target);
+      const factor = key === "-" ? 1.25 : 0.8;
+      const dist = THREE.MathUtils.clamp(
+        offset.length() * factor, controls.minDistance, controls.maxDistance,
+      );
+      camera.position.copy(controls.target)
+        .addScaledVector(offset.normalize(), dist);
+      controls.update();
+    }
     if (key === "c" && !event.repeat) cycleCamera();
     keys.add(key);
   });
@@ -1698,7 +1893,10 @@ async function main(): Promise<void> {
       player.position.x / (111320 * Math.cos(world.meta.origin.lat * Math.PI / 180));
     coordsEl.textContent =
       `${lat.toFixed(5)}, ${lon.toFixed(5)} · altitude ${player.position.y.toFixed(0)} m`;
-    drawMinimap(world, player, car.group, showPins);
+    drawMinimap(
+      world, player, car.group, showPins,
+      mode === "voar" ? controls.target : undefined,
+    );
   };
 
   // Deep-links de conferência visual:
@@ -1792,16 +1990,31 @@ async function main(): Promise<void> {
     }
   }
   const wantedMode = params.get("mode");
-  if (wantedMode === "fly") {
-    toggleFly();
-    const dist = Number(params.get("dist")) || 230;
-    const height = Number(params.get("height")) || 150;
-    const yaw = THREE.MathUtils.degToRad(Number(params.get("yaw")) || 135);
-    controls.target.set(initial.x, initial.y + 4, initial.z);
-    camera.position.set(
-      initial.x + Math.cos(yaw) * dist, initial.y + height,
-      initial.z + Math.sin(yaw) * dist,
-    );
+  if (wantedMode === "aerea" || wantedMode === "aerial" || wantedMode === "fly") {
+    // ?mode=aerea enquadra o mapa inteiro; com &x=&z=&dist= abre
+    // já aproximado naquele ponto (conferência/captura). ?mode=fly
+    // antigo continua valendo, com dist/height/yaw se vierem.
+    enterAerial(wantedMode !== "fly" || !params.has("dist"));
+    if (params.has("x") && params.has("z")) {
+      const ax = Number(params.get("x"));
+      const az = Number(params.get("z"));
+      const dist = Number(params.get("dist")) || 320;
+      controls.target.set(ax, heightAt(ax, az), az);
+      camera.position.set(
+        ax, controls.target.y + dist * 0.72, az + dist * 0.69,
+      );
+      controls.update();
+    } else if (wantedMode === "fly" && params.has("dist")) {
+      const dist = Number(params.get("dist")) || 230;
+      const height = Number(params.get("height")) || 150;
+      const yaw = THREE.MathUtils.degToRad(Number(params.get("yaw")) || 135);
+      controls.target.set(initial.x, initial.y + 4, initial.z);
+      camera.position.set(
+        initial.x + Math.cos(yaw) * dist, initial.y + height,
+        initial.z + Math.sin(yaw) * dist,
+      );
+      controls.update();
+    }
   } else if (wantedMode === "car") {
     player.position.copy(car.group.position);
     enterCar();
@@ -1836,6 +2049,13 @@ async function main(): Promise<void> {
   }
   loadingEl.classList.add("done");
 
+  let fpsEma = 60;
+  let qualityTimer = 0;
+  let qualityStep = 0;
+  const tilesDebugEl = params.has("tiles")
+    ? document.querySelector<HTMLDivElement>("#tiles-debug")
+    : null;
+  if (tilesDebugEl) tilesDebugEl.hidden = false;
   const clock = new THREE.Clock();
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -1864,9 +2084,14 @@ async function main(): Promise<void> {
     const running = keys.has("shift") || runToggle;
 
     if (mode === "voar") {
-      const speed = (running ? 150 : 55) * dt;
+      // Vista aérea: WASD/setas deslizam o enquadramento (pan),
+      // velocidade proporcional ao zoom — perto anda devagar,
+      // mapa inteiro atravessa rápido. Q/E sobe/desce o alvo.
+      const aerialDist = camera.position.distanceTo(controls.target);
+      const speed = Math.max(28, aerialDist * 0.55) * (running ? 2.2 : 1) * dt;
       camera.getWorldDirection(forward);
       forward.y = 0;
+      if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
       forward.normalize();
       right.crossVectors(forward, new THREE.Vector3(0, 1, 0)).negate();
       movement.set(0, 0, 0)
@@ -1882,6 +2107,23 @@ async function main(): Promise<void> {
         camera.position.y += dy;
         controls.target.y += dy;
       }
+      // Limites suaves: alvo dentro do mundo (com margem), câmera
+      // nunca abaixo do terreno.
+      const clampedX = THREE.MathUtils.clamp(
+        controls.target.x, t.minX - 120, t.maxX + 120,
+      );
+      const clampedZ = THREE.MathUtils.clamp(
+        controls.target.z, t.minZ - 120, t.maxZ + 120,
+      );
+      camera.position.x += clampedX - controls.target.x;
+      camera.position.z += clampedZ - controls.target.z;
+      controls.target.x = clampedX;
+      controls.target.z = clampedZ;
+      controls.target.y = THREE.MathUtils.clamp(
+        controls.target.y, heightAt(clampedX, clampedZ), 900,
+      );
+      const camFloor = heightAt(camera.position.x, camera.position.z) + 6;
+      if (camera.position.y < camFloor) camera.position.y = camFloor;
       controls.update();
     } else if (mode === "carro") {
       // Dirigir: modelo bicicleta (entre-eixos 2,45 m) + velocidade
@@ -2221,7 +2463,11 @@ async function main(): Promise<void> {
 
     // Prompt de interação + placa do carro.
     let prompt = "";
-    if (mode === "carro") {
+    if (mode === "voar") {
+      prompt = "Vista aérea · arraste navega · pinça aproxima · " +
+        "Descer aqui pousa o avatar";
+      interactButton.textContent = "Entrar";
+    } else if (mode === "carro") {
       prompt = `Câmera ${CAR_CAM_LABEL[carCam]} · C/botão troca · ` +
         "W acelera · S freia/ré · Espaço freio de mão · E sair";
       interactButton.textContent = "Sair";
@@ -2290,11 +2536,17 @@ async function main(): Promise<void> {
     if (showLabels) {
       for (const { place, el, labelY } of labelItems) {
         const vector = new THREE.Vector3(place.x, labelY, place.z).project(camera);
-        // Fade por distância: cheio até 260 m, some aos 950 m.
+        // Fade por distância: cheio até 260 m, some aos 950 m no
+        // chão; na vista aérea o rótulo é a referência do mapa e
+        // continua legível com o mapa inteiro enquadrado.
         const dist = camera.position.distanceTo(
           new THREE.Vector3(place.x, labelY, place.z),
         );
-        const opacity = THREE.MathUtils.clamp((950 - dist) / (950 - 260), 0, 1);
+        const fadeFar = mode === "voar" ? 5200 : 950;
+        const fadeNear = mode === "voar" ? 2600 : 260;
+        const opacity = THREE.MathUtils.clamp(
+          (fadeFar - dist) / (fadeFar - fadeNear), 0, 1,
+        );
         const visible = opacity > 0.02 && vector.z < 1 &&
           Math.abs(vector.x) < 1.05 && Math.abs(vector.y) < 1.05;
         el.style.display = visible ? "block" : "none";
@@ -2317,9 +2569,67 @@ async function main(): Promise<void> {
     }
 
     updateStreet(performance.now());
-    life.update(dt, player.position.x, player.position.z);
+    // Névoa acompanha a altitude: no chão é o haze litoral; na
+    // vista aérea ela recua para o mapa inteiro não sumir.
+    const fog = scene.fog as THREE.Fog;
+    if (mode === "voar") {
+      const aerialDist = camera.position.distanceTo(controls.target);
+      fog.near = Math.max(520, aerialDist * 1.1);
+      fog.far = Math.max(3400, aerialDist * 3.2);
+    } else {
+      fog.near = 520;
+      fog.far = 3400;
+    }
+    // Tiles/LOD: foco é o avatar/carro no chão e o centro do
+    // enquadramento na vista aérea.
+    const tileFocus = mode === "voar"
+      ? controls.target
+      : mode === "carro" ? car.group.position : player.position;
+    tileWorld.update(
+      tileFocus,
+      mode === "voar" ? camera.position.distanceTo(controls.target) : 0,
+    );
+    // Rua viva (NPCs/carros parados do piloto) só perto do jogador
+    // ou com a vista aérea aproximada — de longe é sub-pixel.
+    const lifeFocusDist = Math.hypot(
+      tileFocus.x - (-33), tileFocus.z - 78,
+    );
+    life.group.visible = mode === "voar"
+      ? camera.position.distanceTo(controls.target) < 900 && lifeFocusDist < 700
+      : Math.hypot(player.position.x - (-33), player.position.z - 78) < 700;
+    if (life.group.visible) {
+      life.update(dt, player.position.x, player.position.z);
+    }
     if (oceanUniforms) oceanUniforms.uTime.value += dt;
+    // Qualidade adaptativa simples: se o FPS sustentado cair, baixa
+    // o pixelRatio em degraus (nunca sobe de volta na sessão, para
+    // não oscilar). Protege o A56 sem esconder o problema: o degrau
+    // atual vai para __olindaStats e para o debug ?tiles=1.
+    fpsEma = fpsEma * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
+    qualityTimer += dt;
+    if (qualityTimer > 4 && fpsEma < 27 && qualityStep < 2 && !shotMode) {
+      qualityStep += 1;
+      qualityTimer = 0;
+      const ratios = [
+        Math.min(window.devicePixelRatio, coarsePointer ? 1.5 : 1.75),
+        1.25,
+        1,
+      ];
+      renderer.setPixelRatio(Math.min(ratios[qualityStep], ratios[0]));
+    }
     renderer.render(scene, camera);
+    if (tilesDebugEl) {
+      tilesDebugEl.textContent =
+        `tiles ${tileWorld.visibleTiles}/${tileManifest.length}` +
+        ` · objetos ${tileWorld.visibleObjects}/${tileWorld.totalObjects}` +
+        `\ndraws ${renderer.info.render.calls}` +
+        ` · tri ${(renderer.info.render.triangles / 1000).toFixed(0)}k` +
+        ` · fps~${fpsEma.toFixed(0)} · qualidade ${qualityStep}` +
+        `\nmodo ${mode}` +
+        (mode === "voar"
+          ? ` · dist ${camera.position.distanceTo(controls.target).toFixed(0)}m`
+          : "");
+    }
     (window as unknown as { __olindaStats?: object }).__olindaStats = {
       triangles: renderer.info.render.triangles,
       calls: renderer.info.render.calls,
@@ -2335,6 +2645,19 @@ async function main(): Promise<void> {
       footCam,
       grounded,
       playerSpeed: Math.round(Math.hypot(playerVel.x, playerVel.z) * 100) / 100,
+      tiles: {
+        total: tileManifest.length,
+        visible: tileWorld.visibleTiles,
+        objects: tileWorld.totalObjects,
+        visibleObjects: tileWorld.visibleObjects,
+      },
+      aerial: mode === "voar"
+        ? {
+            target: [controls.target.x, controls.target.y, controls.target.z],
+            dist: Math.round(camera.position.distanceTo(controls.target)),
+          }
+        : null,
+      qualityStep,
     };
   };
   animate();
@@ -2362,7 +2685,8 @@ function minimapTransform(
 }
 
 function drawMinimap(
-  world: World, player: THREE.Group, carGroup?: THREE.Group, showPins = true,
+  world: World, player: THREE.Group, carGroup?: THREE.Group,
+  showPins = true, aerialTarget?: THREE.Vector3,
 ): void {
   const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
   if (!canvasEl) return;
@@ -2442,6 +2766,19 @@ function drawMinimap(
     ctx.beginPath();
     ctx.arc(cx, cz, 2.4, 0, Math.PI * 2);
     ctx.fill();
+  }
+  if (aerialTarget) {
+    // Alvo da vista aérea: retículo azul no minimapa.
+    const ax = sx(aerialTarget.x), az = sz(aerialTarget.z);
+    ctx.strokeStyle = "#1c6dd9";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ax, az, 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(ax - 12, az); ctx.lineTo(ax + 12, az);
+    ctx.moveTo(ax, az - 12); ctx.lineTo(ax, az + 12);
+    ctx.stroke();
   }
   ctx.fillStyle = "#e4572e";
   ctx.beginPath();

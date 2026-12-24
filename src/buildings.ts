@@ -1008,33 +1008,42 @@ export function buildBuildings(
         roughnessMap: stucco.bump, envMapIntensity: 0.32,
       }),
     );
+    walls.name = "walls";
     walls.castShadow = true;
     walls.receiveShadow = true;
     group.add(walls);
   }
   const tile = tileTexture();
-  group.add(roofs.build(new THREE.MeshStandardMaterial({
+  const roofsMesh = roofs.build(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.9,
     map: tile.map, bumpMap: tile.bump, bumpScale: 0.85,
     roughnessMap: tile.bump, envMapIntensity: 0.38,
     side: THREE.DoubleSide,
-  })));
-  group.add(details.build(new THREE.MeshStandardMaterial({
+  }));
+  roofsMesh.name = "roofs";
+  group.add(roofsMesh);
+  const detailsMesh = details.build(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.82, side: THREE.DoubleSide,
-  })));
+  }));
+  detailsMesh.name = "details";
+  group.add(detailsMesh);
   // Vidro fundido separado: reflexo de céu (env) e roughness
   // baixa, sem contaminar os detalhes foscos.
-  group.add(glazing.build(new THREE.MeshPhysicalMaterial({
+  const glazingMesh = glazing.build(new THREE.MeshPhysicalMaterial({
     vertexColors: true, roughness: 0.06, metalness: 0,
     clearcoat: 1, clearcoatRoughness: 0.08,
     envMapIntensity: 1.7, side: THREE.DoubleSide,
-  })));
+  }));
+  glazingMesh.name = "glazing";
+  group.add(glazingMesh);
   const joineryTex = joineryTexture();
-  group.add(joinery.build(new THREE.MeshStandardMaterial({
+  const joineryMesh = joinery.build(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.66, side: THREE.DoubleSide,
     map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.4,
     roughnessMap: joineryTex.bump, envMapIntensity: 0.45,
-  })));
+  }));
+  joineryMesh.name = "joinery";
+  group.add(joineryMesh);
   return group;
 }
 
