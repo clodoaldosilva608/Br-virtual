@@ -466,6 +466,53 @@ async function main(): Promise<void> {
   const response = await fetch("/data/olinda-sitio-historico.json");
   if (!response.ok) throw new Error(`Dados do mundo: HTTP ${response.status}`);
   const world = (await response.json()) as World;
+
+  // Fase 4.1 — eixo Salgadinho + orla de Olinda (dados PE3D novos +
+  // OSM, gerados por tools/pe3d_tiles.py; manifesto de tiles 256 m em
+  // /data/tiles-4-1-manifest.json). O trecho novo entra como camada
+  // sobre o mundo atual: prédios/vias deduplicados por id OSM,
+  // terreno substituído pela grade expandida do MDT. Se os arquivos
+  // da expansão faltarem, o mundo atual abre igual (fallback).
+  try {
+    const [expRes, terRes] = await Promise.all([
+      fetch("/data/olinda-orla-salgadinho.json"),
+      fetch("/data/terrain-4-1.json"),
+    ]);
+    if (expRes.ok && terRes.ok) {
+      const exp = (await expRes.json()) as World;
+      const buildingIds = new Set(world.buildings.map((b) => b.id));
+      world.buildings.push(
+        ...exp.buildings.filter((b) => !buildingIds.has(b.id)),
+      );
+      const roadIds = new Set(world.roads.map((r) => r.id));
+      world.roads.push(...exp.roads.filter((r) => !roadIds.has(r.id)));
+      world.areas.push(...exp.areas);
+      const poiIds = new Set(world.pois.map((p) => p.id));
+      world.pois.push(...exp.pois.filter((p) => !poiIds.has(p.id)));
+      const landmarkNames = new Set(world.landmarks.map((l) => l.name));
+      world.landmarks.push(
+        ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)),
+      );
+      world.terrain = (await terRes.json()) as World["terrain"];
+      world.meta.bbox = exp.meta.bbox;
+      world.meta.stats = {
+        buildings: world.buildings.length,
+        roads: world.roads.length,
+        areas: world.areas.length,
+        pois: world.pois.length,
+        namedRoads: world.roads.filter((r) => r.name).length,
+      };
+      // Citação obrigatória dos termos PE3D, visível nos créditos.
+      const pe3dCredit =
+        "PE3D — Pernambuco Tridimensional (MDT/MDE): Governo do " +
+        "Estado de Pernambuco e Secretaria de Desenvolvimento Econômico";
+      if (!world.meta.attribution.some((a) => a.includes("Secretaria de Desenvolvimento"))) {
+        world.meta.attribution.push(pe3dCredit);
+      }
+    }
+  } catch {
+    // Expansão indisponível: segue só com o Sítio Histórico.
+  }
   const t = world.terrain;
 
   const heightAt = (x: number, z: number): number => {
@@ -807,7 +854,7 @@ async function main(): Promise<void> {
   const attributionQuery = window.matchMedia("(max-width: 760px)");
   const applyAttribution = (): void => {
     attributionEl.textContent = attributionQuery.matches
-      ? "© OpenStreetMap contributors (ODbL) · PE3D/APAC — LiDAR (MDT e MDE-MDT) · Terrain Tiles (SRTM/GMTED2010/ETOPO1)"
+      ? "© OpenStreetMap contributors (ODbL) · PE3D (MDT/MDE): Governo de Pernambuco e Secretaria de Desenvolvimento Econômico"
       : fullAttribution;
   };
   applyAttribution();
