@@ -1,0 +1,4336 @@
+{
+  "descricao": "Registro de pontos comerciais e públicos do recorte para contato e ativação futura no jogo. Dados públicos do OpenStreetMap (ODbL 1.0); contato ausente = não consta no OSM. Fluxo em docs/PARCEIROS.md.",
+  "statusPossiveis": [
+    "nao_contatado",
+    "contatado",
+    "em_negociacao",
+    "ativado",
+    "recusado",
+    "sem_contato"
+  ],
+  "atendimentoPossivel": [
+    "ia",
+    "humano",
+    "a_definir"
+  ],
+  "total": 239,
+  "porGrupo": {
+    "alimentacao": 66,
+    "comercio": 40,
+    "cultura_turismo": 32,
+    "hospedagem": 18,
+    "lazer": 21,
+    "publico": 32,
+    "religiao": 21,
+    "saude": 1,
+    "servicos": 8
+  },
+  "comTelefone": 28,
+  "comSite": 12,
+  "semNomeOsm": 28,
+  "partners": [
+    {
+      "id": "osm-node-12521542394",
+      "nome": "Almare Casa do vinho",
+      "nomeExibicao": "Almare Casa do vinho",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0206855,
+      "lon": -34.8502772,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-11623363969",
+      "nome": "Ateliê Art Machê",
+      "nomeExibicao": "Ateliê Art Machê",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0185366,
+      "lon": -34.8521305,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua de São Bento, 90",
+      "horarioFuncionamento": "Mo-Su 14:00-19:00"
+    },
+    {
+      "id": "osm-node-4381814390",
+      "nome": null,
+      "nomeExibicao": "Bar (sem nome no OSM)",
+      "categoria": "bar",
+      "grupo": "alimentacao",
+      "lat": -8.0127712,
+      "lon": -34.8531958,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua do Ampara",
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382250597",
+      "nome": null,
+      "nomeExibicao": "Bar (sem nome no OSM)",
+      "categoria": "bar",
+      "grupo": "alimentacao",
+      "lat": -8.0174649,
+      "lon": -34.8522553,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382250598",
+      "nome": null,
+      "nomeExibicao": "Bar (sem nome no OSM)",
+      "categoria": "bar",
+      "grupo": "alimentacao",
+      "lat": -8.0167152,
+      "lon": -34.847993,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-1175976996",
+      "nome": "Bar do Amparo",
+      "nomeExibicao": "Bar do Amparo",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0145302,
+      "lon": -34.8531057,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua do Amparo, 3 — Carmo"
+    },
+    {
+      "id": "osm-node-860639794",
+      "nome": "Bar do Déo",
+      "nomeExibicao": "Bar do Déo",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.011119,
+      "lon": -34.854256,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4381393992",
+      "nome": "Bar do Peneira",
+      "nomeExibicao": "Bar do Peneira",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0147176,
+      "lon": -34.8528868,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12521559276",
+      "nome": "Bar do Rôxo",
+      "nomeExibicao": "Bar do Rôxo",
+      "categoria": "outdoor_seating",
+      "grupo": "alimentacao",
+      "lat": -8.0222972,
+      "lon": -34.8538003,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4382273792",
+      "nome": "Bar e Restaurante Cantinho da Sé",
+      "nomeExibicao": "Bar e Restaurante Cantinho da Sé",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0140999,
+      "lon": -34.8496989,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12521536354",
+      "nome": "Bar Macaxeira da Bete",
+      "nomeExibicao": "Bar Macaxeira da Bete",
+      "categoria": "bbq",
+      "grupo": "alimentacao",
+      "lat": -8.0222379,
+      "lon": -34.8530549,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598760049",
+      "nome": "Bar xxx",
+      "nomeExibicao": "Bar xxx",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0160362,
+      "lon": -34.8544443,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598774515",
+      "nome": "Bar xxx",
+      "nomeExibicao": "Bar xxx",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0169155,
+      "lon": -34.8518168,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-5607474728",
+      "nome": "Barraca de Seu Joca",
+      "nomeExibicao": "Barraca de Seu Joca",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0138398,
+      "lon": -34.8503458,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua Bispo Coutinho, 669"
+    },
+    {
+      "id": "osm-node-12563599095",
+      "nome": "BARRIO café e bar",
+      "nomeExibicao": "BARRIO café e bar",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.01945,
+      "lon": -34.8539644,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598776275",
+      "nome": "Burger",
+      "nomeExibicao": "Burger",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0173524,
+      "lon": -34.8522632,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4382273794",
+      "nome": "Cafe do Carmo",
+      "nomeExibicao": "Cafe do Carmo",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0166383,
+      "lon": -34.8482727,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-11186532037",
+      "nome": "Cafeteria Alto da Sé",
+      "nomeExibicao": "Cafeteria Alto da Sé",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0131274,
+      "lon": -34.8511364,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4381393690",
+      "nome": null,
+      "nomeExibicao": "Café (sem nome no OSM)",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0143928,
+      "lon": -34.8526,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-12598770305",
+      "nome": "Café 246 olinda",
+      "nomeExibicao": "Café 246 olinda",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0171703,
+      "lon": -34.8523027,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "telefone": "+55 81 98373-9230"
+    },
+    {
+      "id": "osm-node-5256840976",
+      "nome": "Caldinho do Dogão",
+      "nomeExibicao": "Caldinho do Dogão",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0145126,
+      "lon": -34.8452572,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua do sol, 27 — Carmo",
+      "telefone": "+55 81 3439-4499"
+    },
+    {
+      "id": "osm-node-12521503679",
+      "nome": "Cantinho da praza pizza",
+      "nomeExibicao": "Cantinho da praza pizza",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0226971,
+      "lon": -34.8601048,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598769790",
+      "nome": "Cantinho da villa",
+      "nomeExibicao": "Cantinho da villa",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0184301,
+      "lon": -34.8542955,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-way-583720623",
+      "nome": "Casa de Noca",
+      "nomeExibicao": "Casa de Noca",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.013845,
+      "lon": -34.8518677,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua da Bertioga, 243 — Carmo",
+      "telefone": "+55 81 3439-1040"
+    },
+    {
+      "id": "osm-node-7254274285",
+      "nome": "Casa do Pastel",
+      "nomeExibicao": "Casa do Pastel",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0095666,
+      "lon": -34.856545,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-9820145717",
+      "nome": "Casa Estação da Luz",
+      "nomeExibicao": "Casa Estação da Luz",
+      "categoria": "nightclub",
+      "grupo": "alimentacao",
+      "lat": -8.0156868,
+      "lon": -34.8518217,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua Prudente de Morais, 313"
+    },
+    {
+      "id": "osm-node-12630364734",
+      "nome": "Catinha do flavo",
+      "nomeExibicao": "Catinha do flavo",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0093731,
+      "lon": -34.8518178,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598771766",
+      "nome": "Cavalote",
+      "nomeExibicao": "Cavalote",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0172585,
+      "lon": -34.8523936,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12630355894",
+      "nome": "Conveniência do pedro",
+      "nomeExibicao": "Conveniência do pedro",
+      "categoria": "pub",
+      "grupo": "alimentacao",
+      "lat": -8.0073261,
+      "lon": -34.8509626,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12563621886",
+      "nome": "Coxinha de batata",
+      "nomeExibicao": "Coxinha de batata",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0178156,
+      "lon": -34.8482531,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "738"
+    },
+    {
+      "id": "osm-node-4929564723",
+      "nome": "Creperia",
+      "nomeExibicao": "Creperia",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0164544,
+      "lon": -34.8507839,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua Prudente de Morais, 168",
+      "telefone": "+55 81 3429-2935",
+      "site": "https://www.facebook.com/creperiaolinda",
+      "horarioFuncionamento": "Mo-Su 11:00-23:00"
+    },
+    {
+      "id": "osm-node-12630361533",
+      "nome": "Delli gelato",
+      "nomeExibicao": "Delli gelato",
+      "categoria": "ice_cream",
+      "grupo": "alimentacao",
+      "lat": -8.009071,
+      "lon": -34.8512176,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-7237818285",
+      "nome": "Donana Pizzaria e Restaurante",
+      "nomeExibicao": "Donana Pizzaria e Restaurante",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0089322,
+      "lon": -34.8564054,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4381424989",
+      "nome": "Estaçao Cafe",
+      "nomeExibicao": "Estaçao Cafe",
+      "categoria": "cafe",
+      "grupo": "alimentacao",
+      "lat": -8.0147372,
+      "lon": -34.8526011,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12630341487",
+      "nome": "Fifo",
+      "nomeExibicao": "Fifo",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0114259,
+      "lon": -34.853778,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598781766",
+      "nome": "Jacaré self service",
+      "nomeExibicao": "Jacaré self service",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0192076,
+      "lon": -34.8499927,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598774514",
+      "nome": "La tesh comida oriental",
+      "nomeExibicao": "La tesh comida oriental",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0169514,
+      "lon": -34.8516526,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-4381425290",
+      "nome": null,
+      "nomeExibicao": "Lanchonete (sem nome no OSM)",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.013508,
+      "lon": -34.8504486,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382250899",
+      "nome": null,
+      "nomeExibicao": "Lanchonete (sem nome no OSM)",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0164536,
+      "lon": -34.8491648,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-7514004286",
+      "nome": "Luar de prata",
+      "nomeExibicao": "Luar de prata",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0120847,
+      "lon": -34.8424404,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-5965189087",
+      "nome": "Mario’s",
+      "nomeExibicao": "Mario’s",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0139324,
+      "lon": -34.8441316,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12630368767",
+      "nome": "Meu temaki",
+      "nomeExibicao": "Meu temaki",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0091799,
+      "lon": -34.8512426,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598770308",
+      "nome": "Padaria Globo et cafe",
+      "nomeExibicao": "Padaria Globo et cafe",
+      "categoria": "bakery",
+      "grupo": "alimentacao",
+      "lat": -8.0208482,
+      "lon": -34.8534601,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-11309731669",
+      "nome": "Padaria Rio Branco",
+      "nomeExibicao": "Padaria Rio Branco",
+      "categoria": "bakery",
+      "grupo": "alimentacao",
+      "lat": -8.0189238,
+      "lon": -34.854017,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco, 75",
+      "telefone": "+55 81 3053-8133",
+      "horarioFuncionamento": "Mo-Sa 06:30-20:30; Su 06:30-13:00"
+    },
+    {
+      "id": "osm-way-575558627",
+      "nome": null,
+      "nomeExibicao": "Praça de alimentação (sem nome no OSM)",
+      "categoria": "food_court",
+      "grupo": "alimentacao",
+      "lat": -8.0123867,
+      "lon": -34.8518126,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-12598758152",
+      "nome": "Prudente",
+      "nomeExibicao": "Prudente",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0160346,
+      "lon": -34.851309,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "telefone": "+55 81 98846-5131",
+      "horarioFuncionamento": "Fr-Su 11:45-16:00"
+    },
+    {
+      "id": "osm-node-4382302690",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0160118,
+      "lon": -34.8513363,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rue Prudente de Moraes, 249",
+      "telefone": "+55 81 99929-1556",
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382250897",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.011812,
+      "lon": -34.853823,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua do Amparo",
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382273291",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0171056,
+      "lon": -34.852412,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua Treze de Maio, 3",
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4381393892",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0165833,
+      "lon": -34.8507627,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382260396",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0131269,
+      "lon": -34.8530137,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382273393",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0129776,
+      "lon": -34.8532705,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382273492",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0155739,
+      "lon": -34.8528604,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382273793",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0159875,
+      "lon": -34.8493651,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-792148933",
+      "nome": null,
+      "nomeExibicao": "Restaurante (sem nome no OSM)",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.017088,
+      "lon": -34.850406,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-10863745886",
+      "nome": "Sabor Da Ladeira",
+      "nomeExibicao": "Sabor Da Ladeira",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0121332,
+      "lon": -34.8535893,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-5025312677",
+      "nome": "Sargação Lanches",
+      "nomeExibicao": "Sargação Lanches",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0179093,
+      "lon": -34.8483132,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12563631650",
+      "nome": "Sertanzjo hamburgueria",
+      "nomeExibicao": "Sertanzjo hamburgueria",
+      "categoria": "fast_food",
+      "grupo": "alimentacao",
+      "lat": -8.0178695,
+      "lon": -34.8483388,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598780903",
+      "nome": "Sorveteira olinda on",
+      "nomeExibicao": "Sorveteira olinda on",
+      "categoria": "ice_cream",
+      "grupo": "alimentacao",
+      "lat": -8.0187822,
+      "lon": -34.8529413,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "horarioFuncionamento": "Tu-Su 12:00-19:00"
+    },
+    {
+      "id": "osm-node-5531992586",
+      "nome": "Sorveteria Bacana",
+      "nomeExibicao": "Sorveteria Bacana",
+      "categoria": "ice_cream",
+      "grupo": "alimentacao",
+      "lat": -8.0101398,
+      "lon": -34.8424922,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Avenida Getúlio Vargas, 166 — Bairro Novo",
+      "telefone": "+55 81 3429-2110"
+    },
+    {
+      "id": "osm-node-12598770307",
+      "nome": "Tango de mãe",
+      "nomeExibicao": "Tango de mãe",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0171692,
+      "lon": -34.8513936,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-7198892185",
+      "nome": "Ted's Bar Self-Service",
+      "nomeExibicao": "Ted's Bar Self-Service",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0182583,
+      "lon": -34.8542876,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-5813785158",
+      "nome": "Tia Dulce self-service",
+      "nomeExibicao": "Tia Dulce self-service",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0136292,
+      "lon": -34.8448217,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-12598777711",
+      "nome": "Toi João churrasceria and self",
+      "nomeExibicao": "Toi João churrasceria and self",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0193411,
+      "lon": -34.8500898,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "telefone": "3494.5892"
+    },
+    {
+      "id": "osm-node-4437214591",
+      "nome": "Trattoria Don Francesco",
+      "nomeExibicao": "Trattoria Don Francesco",
+      "categoria": "restaurant",
+      "grupo": "alimentacao",
+      "lat": -8.0153174,
+      "lon": -34.852001,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ],
+      "endereco": "Rua Prudente de Morais, 358"
+    },
+    {
+      "id": "osm-way-514351460",
+      "nome": "Xinxim da Baiana",
+      "nomeExibicao": "Xinxim da Baiana",
+      "categoria": "bar",
+      "grupo": "alimentacao",
+      "lat": -8.0178494,
+      "lon": -34.8481876,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "cardápio",
+        "pedido para retirada",
+        "delivery",
+        "reserva de mesa"
+      ]
+    },
+    {
+      "id": "osm-node-8808866549",
+      "nome": "A Poderosa",
+      "nomeExibicao": "A Poderosa",
+      "categoria": "lottery",
+      "grupo": "comercio",
+      "lat": -8.0201297,
+      "lon": -34.8548251,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "pagamento de boletos (via parceiro oficial)",
+        "jogos (via parceiro oficial)"
+      ]
+    },
+    {
+      "id": "osm-node-4385225092",
+      "nome": "A xxx",
+      "nomeExibicao": "A xxx",
+      "categoria": "clothes",
+      "grupo": "comercio",
+      "lat": -8.0173193,
+      "lon": -34.8523851,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Rua São Bento, 233"
+    },
+    {
+      "id": "osm-node-12598770306",
+      "nome": "APPeal",
+      "nomeExibicao": "APPeal",
+      "categoria": "furniture",
+      "grupo": "comercio",
+      "lat": -8.0196203,
+      "lon": -34.8499697,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-way-143714464",
+      "nome": "Atacadão",
+      "nomeExibicao": "Atacadão",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0111004,
+      "lon": -34.8577611,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Pan Nordestina — Vila Popular",
+      "marca": "Atacadão"
+    },
+    {
+      "id": "osm-node-12630356315",
+      "nome": "Barbeiria Jacksonn",
+      "nomeExibicao": "Barbeiria Jacksonn",
+      "categoria": "hairdresser",
+      "grupo": "comercio",
+      "lat": -8.0076164,
+      "lon": -34.8509643,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-5515865985",
+      "nome": "Barracas de Artesanato",
+      "nomeExibicao": "Barracas de Artesanato",
+      "categoria": "handicraft",
+      "grupo": "comercio",
+      "lat": -8.0137584,
+      "lon": -34.849917,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Rua Bispo Coutinho — Carmo"
+    },
+    {
+      "id": "osm-way-722670592",
+      "nome": "BR",
+      "nomeExibicao": "BR",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.0201364,
+      "lon": -34.856048,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "marca": "BR"
+    },
+    {
+      "id": "osm-node-12598773940",
+      "nome": "CEPE librairie historique",
+      "nomeExibicao": "CEPE librairie historique",
+      "categoria": "books",
+      "grupo": "comercio",
+      "lat": -8.0200768,
+      "lon": -34.8535153,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-8726011569",
+      "nome": "Closet de Mulher",
+      "nomeExibicao": "Closet de Mulher",
+      "categoria": "clothes",
+      "grupo": "comercio",
+      "lat": -8.0161315,
+      "lon": -34.8618792,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-11309724769",
+      "nome": "Cordão Umbilical",
+      "nomeExibicao": "Cordão Umbilical",
+      "categoria": "pet",
+      "grupo": "comercio",
+      "lat": -8.0190114,
+      "lon": -34.8539934,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco, 61",
+      "telefone": "+55 81 3429-4289",
+      "horarioFuncionamento": "Mo-Fr 08:00-18:30; Sa 08:00-18:00"
+    },
+    {
+      "id": "osm-way-627213583",
+      "nome": "Dislub",
+      "nomeExibicao": "Dislub",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.013962,
+      "lon": -34.8555798,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ]
+    },
+    {
+      "id": "osm-node-12598773760",
+      "nome": "Kiosque coco",
+      "nomeExibicao": "Kiosque coco",
+      "categoria": "kiosk",
+      "grupo": "comercio",
+      "lat": -8.0191477,
+      "lon": -34.8532541,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-12616473311",
+      "nome": "Lagioia lavandaria",
+      "nomeExibicao": "Lagioia lavandaria",
+      "categoria": "dry_cleaning",
+      "grupo": "comercio",
+      "lat": -8.0186563,
+      "lon": -34.8536972,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "telefone": "+55 81 98885-1420"
+    },
+    {
+      "id": "osm-way-580584400",
+      "nome": null,
+      "nomeExibicao": "Loja (sem nome no OSM)",
+      "categoria": "yes",
+      "grupo": "comercio",
+      "lat": -8.0136619,
+      "lon": -34.8501478,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-5048107641",
+      "nome": "Loja Azul",
+      "nomeExibicao": "Loja Azul",
+      "categoria": "hardware",
+      "grupo": "comercio",
+      "lat": -8.0145584,
+      "lon": -34.8529622,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Rua do Amparo, 4"
+    },
+    {
+      "id": "osm-node-8808866553",
+      "nome": "Loteria Hiper Sorte",
+      "nomeExibicao": "Loteria Hiper Sorte",
+      "categoria": "lottery",
+      "grupo": "comercio",
+      "lat": -8.009342,
+      "lon": -34.8424742,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "pagamento de boletos (via parceiro oficial)",
+        "jogos (via parceiro oficial)"
+      ]
+    },
+    {
+      "id": "osm-node-11309741869",
+      "nome": "Mercadinho Bom Barato",
+      "nomeExibicao": "Mercadinho Bom Barato",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0190765,
+      "lon": -34.8539811,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco, 49",
+      "telefone": "+55 81 99521-2325",
+      "horarioFuncionamento": "Mo-Sa 08:00-20:00; Su 08:00-13:00"
+    },
+    {
+      "id": "osm-node-12630338732",
+      "nome": "Mercado do pedro",
+      "nomeExibicao": "Mercado do pedro",
+      "categoria": "yes",
+      "grupo": "comercio",
+      "lat": -8.0074347,
+      "lon": -34.850788,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-way-128145900",
+      "nome": "Mercado Eufrasio Barbosa",
+      "nomeExibicao": "Mercado Eufrasio Barbosa",
+      "categoria": "yes",
+      "grupo": "comercio",
+      "lat": -8.0199859,
+      "lon": -34.853274,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-7204299977",
+      "nome": "Mercado Eufrásio Barbosa",
+      "nomeExibicao": "Mercado Eufrásio Barbosa",
+      "categoria": "bicycle_rental",
+      "grupo": "comercio",
+      "lat": -8.0203374,
+      "lon": -34.8537242,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "aluguel de bicicleta"
+      ],
+      "operador": "Tembici"
+    },
+    {
+      "id": "osm-way-816364149",
+      "nome": "Mercado Extra",
+      "nomeExibicao": "Mercado Extra",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0077959,
+      "lon": -34.8422502,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Getúlio Vargas, 411 — Bairro Novo",
+      "telefone": "0800 11 5060",
+      "site": "https://www.extra.com.br/",
+      "marca": "Extra"
+    },
+    {
+      "id": "osm-node-12598755793",
+      "nome": "Naipe barbeiria",
+      "nomeExibicao": "Naipe barbeiria",
+      "categoria": "hairdresser",
+      "grupo": "comercio",
+      "lat": -8.0174856,
+      "lon": -34.8523592,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-12630356316",
+      "nome": "Nom sucesso",
+      "nomeExibicao": "Nom sucesso",
+      "categoria": "yes",
+      "grupo": "comercio",
+      "lat": -8.0090753,
+      "lon": -34.8510486,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-way-574705242",
+      "nome": null,
+      "nomeExibicao": "Oficina/serviço (sem nome no OSM)",
+      "categoria": "craft",
+      "grupo": "comercio",
+      "lat": -8.0131778,
+      "lon": -34.8509839,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Rua Bispo Coutinho — Carmo",
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-11309747369",
+      "nome": "Padaria e Mercadinho Chaves",
+      "nomeExibicao": "Padaria e Mercadinho Chaves",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0193615,
+      "lon": -34.8539152,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco"
+    },
+    {
+      "id": "osm-node-5004618125",
+      "nome": "Petrobras",
+      "nomeExibicao": "Petrobras",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.0201424,
+      "lon": -34.855839,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "marca": "BR"
+    },
+    {
+      "id": "osm-node-5004638921",
+      "nome": "Petrobras",
+      "nomeExibicao": "Petrobras",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.0231633,
+      "lon": -34.8598471,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "marca": "BR"
+    },
+    {
+      "id": "osm-node-12598774512",
+      "nome": "Porto da Pesca",
+      "nomeExibicao": "Porto da Pesca",
+      "categoria": "fishing",
+      "grupo": "comercio",
+      "lat": -8.0193768,
+      "lon": -34.8502165,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "telefone": "+55 81 3429-4868",
+      "site": "w.portodapesca.com.br"
+    },
+    {
+      "id": "osm-node-1572705465",
+      "nome": null,
+      "nomeExibicao": "Posto de combustível (sem nome no OSM)",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.0057962,
+      "lon": -34.8568953,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-722670593",
+      "nome": null,
+      "nomeExibicao": "Posto de combustível (sem nome no OSM)",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.0201477,
+      "lon": -34.8563104,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-722670594",
+      "nome": null,
+      "nomeExibicao": "Posto de combustível (sem nome no OSM)",
+      "categoria": "fuel",
+      "grupo": "comercio",
+      "lat": -8.020155,
+      "lon": -34.855932,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "preços de combustível",
+        "loja de conveniência"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-7204299978",
+      "nome": "Praça do Carmo",
+      "nomeExibicao": "Praça do Carmo",
+      "categoria": "bicycle_rental",
+      "grupo": "comercio",
+      "lat": -8.0169892,
+      "lon": -34.8485236,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "aluguel de bicicleta"
+      ],
+      "operador": "Tembici"
+    },
+    {
+      "id": "osm-node-7204299975",
+      "nome": "Praça Doze de Março",
+      "nomeExibicao": "Praça Doze de Março",
+      "categoria": "bicycle_rental",
+      "grupo": "comercio",
+      "lat": -8.0098717,
+      "lon": -34.8423464,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "aluguel de bicicleta"
+      ],
+      "operador": "Tembici"
+    },
+    {
+      "id": "osm-node-12598771765",
+      "nome": "Période fertil",
+      "nomeExibicao": "Période fertil",
+      "categoria": "clothes",
+      "grupo": "comercio",
+      "lat": -8.0190456,
+      "lon": -34.8530533,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-11309716469",
+      "nome": "Relâmpago Mult-Serviços",
+      "nomeExibicao": "Relâmpago Mult-Serviços",
+      "categoria": "watches",
+      "grupo": "comercio",
+      "lat": -8.0192964,
+      "lon": -34.8539356,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco, 23",
+      "telefone": "+55 81 99867 1592; +55 81 99908 3929",
+      "horarioFuncionamento": "Mo-Fr 08:00-17:30; Sa 08:00-13:00"
+    },
+    {
+      "id": "osm-node-4381416190",
+      "nome": null,
+      "nomeExibicao": "Supermercado (sem nome no OSM)",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0148221,
+      "lon": -34.8527579,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-4382260397",
+      "nome": null,
+      "nomeExibicao": "Supermercado (sem nome no OSM)",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0112565,
+      "lon": -34.8539591,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-13434377101",
+      "nome": "Supermercado KANELA",
+      "nomeExibicao": "Supermercado KANELA",
+      "categoria": "supermarket",
+      "grupo": "comercio",
+      "lat": -8.0107678,
+      "lon": -34.8570024,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco"
+    },
+    {
+      "id": "osm-node-12630340774",
+      "nome": "Verde Mais",
+      "nomeExibicao": "Verde Mais",
+      "categoria": "department_store",
+      "grupo": "comercio",
+      "lat": -8.0081875,
+      "lon": -34.8495526,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-node-12598770085",
+      "nome": "Xxxx",
+      "nomeExibicao": "Xxxx",
+      "categoria": "gift",
+      "grupo": "comercio",
+      "lat": -8.0157849,
+      "lon": -34.8526665,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "catálogo de produtos",
+        "pedido para retirada",
+        "delivery",
+        "consulta de estoque"
+      ]
+    },
+    {
+      "id": "osm-way-574202820",
+      "nome": "Alto da Sé",
+      "nomeExibicao": "Alto da Sé",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.0135571,
+      "lon": -34.8503095,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-10761317607",
+      "nome": "Bica do Rosário",
+      "nomeExibicao": "Bica do Rosário",
+      "categoria": "monument",
+      "grupo": "cultura_turismo",
+      "lat": -8.0099822,
+      "lon": -34.853238,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-7330429385",
+      "nome": "Bica dos Quatro Cantos",
+      "nomeExibicao": "Bica dos Quatro Cantos",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.0138661,
+      "lon": -34.8532961,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-way-287086534",
+      "nome": "Caixa D'Agua",
+      "nomeExibicao": "Caixa D'Agua",
+      "categoria": "viewpoint",
+      "grupo": "cultura_turismo",
+      "lat": -8.0134848,
+      "lon": -34.8499892,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-way-516761557",
+      "nome": "Casa Criatura",
+      "nomeExibicao": "Casa Criatura",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.0161947,
+      "lon": -34.852406,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua de São Bento, 344 — Varadouro",
+      "site": "https://casacriatura.com/"
+    },
+    {
+      "id": "osm-node-7633842616",
+      "nome": "Centro Cultural Coco de Umbigada",
+      "nomeExibicao": "Centro Cultural Coco de Umbigada",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.0079664,
+      "lon": -34.855873,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Beco da Macaíba — Guadalupe"
+    },
+    {
+      "id": "osm-node-9863865267",
+      "nome": "Centro de Cultura Luiz Freire",
+      "nomeExibicao": "Centro de Cultura Luiz Freire",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.017809,
+      "lon": -34.8518451,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua 27 de Janeiro, 181 — Carmo",
+      "telefone": "+55 81 3301-5241",
+      "site": "https://www.cclf.org.br/"
+    },
+    {
+      "id": "osm-node-10863731428",
+      "nome": "Coco do Pneu",
+      "nomeExibicao": "Coco do Pneu",
+      "categoria": "dance",
+      "grupo": "cultura_turismo",
+      "lat": -8.010486,
+      "lon": -34.8458247,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-5032288635",
+      "nome": "Com Dominio.art",
+      "nomeExibicao": "Com Dominio.art",
+      "categoria": "gallery",
+      "grupo": "cultura_turismo",
+      "lat": -8.0163346,
+      "lon": -34.847448,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua do sol, 82"
+    },
+    {
+      "id": "osm-way-801365671",
+      "nome": "Cruz da igreja do carmo",
+      "nomeExibicao": "Cruz da igreja do carmo",
+      "categoria": "monument",
+      "grupo": "cultura_turismo",
+      "lat": -8.017046,
+      "lon": -34.8492388,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-8438769154",
+      "nome": "Cruzeiro de São Francisco",
+      "nomeExibicao": "Cruzeiro de São Francisco",
+      "categoria": "wayside_cross",
+      "grupo": "cultura_turismo",
+      "lat": -8.0138608,
+      "lon": -34.8479837,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-5048047513",
+      "nome": "Elevador panorâmico",
+      "nomeExibicao": "Elevador panorâmico",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.0134818,
+      "lon": -34.8499895,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-12598776273",
+      "nome": "Espace cultural phénix de olinda",
+      "nomeExibicao": "Espace cultural phénix de olinda",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.0159969,
+      "lon": -34.8513529,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-12598782717",
+      "nome": "Espace de travail free",
+      "nomeExibicao": "Espace de travail free",
+      "categoria": "coworking_space",
+      "grupo": "cultura_turismo",
+      "lat": -8.0200358,
+      "lon": -34.8535396,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "horarioFuncionamento": "Tu-Su 09:00-17:00"
+    },
+    {
+      "id": "osm-way-791861557",
+      "nome": "Espaço Oswaldo Sérgio",
+      "nomeExibicao": "Espaço Oswaldo Sérgio",
+      "categoria": "gallery",
+      "grupo": "cultura_turismo",
+      "lat": -8.0164292,
+      "lon": -34.848298,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua de São Francisco, 26 — Carmo"
+    },
+    {
+      "id": "osm-way-514778951",
+      "nome": "Fortim de São Francisco de Olinda",
+      "nomeExibicao": "Fortim de São Francisco de Olinda",
+      "categoria": "castle",
+      "grupo": "cultura_turismo",
+      "lat": -8.0158335,
+      "lon": -34.8463199,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Av. do Farol — Bairro Novo"
+    },
+    {
+      "id": "osm-node-11309739270",
+      "nome": "Igreja São Sebastião",
+      "nomeExibicao": "Igreja São Sebastião",
+      "categoria": "castle",
+      "grupo": "cultura_turismo",
+      "lat": -8.0192758,
+      "lon": -34.853755,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua Quinze de Novembro",
+      "telefone": "+55 81 3493-1874",
+      "horarioFuncionamento": "Sa 15:00-18:00"
+    },
+    {
+      "id": "osm-node-12598774513",
+      "nome": "Ivone mendes",
+      "nomeExibicao": "Ivone mendes",
+      "categoria": "gallery",
+      "grupo": "cultura_turismo",
+      "lat": -8.0159876,
+      "lon": -34.8513628,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-5607534521",
+      "nome": "Mercado da Ribeira",
+      "nomeExibicao": "Mercado da Ribeira",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.0156244,
+      "lon": -34.8526358,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-12598758155",
+      "nome": "Mercado Eufrásio Barbosa",
+      "nomeExibicao": "Mercado Eufrásio Barbosa",
+      "categoria": "museum",
+      "grupo": "cultura_turismo",
+      "lat": -8.0201195,
+      "lon": -34.8535022,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Largo do Varadouro — Varadouro",
+      "horarioFuncionamento": "Mo-Fr 09:00-17:00",
+      "operador": "Prefeitura de Olinda"
+    },
+    {
+      "id": "osm-way-786287470",
+      "nome": "Museu de Arte Contemporânea de Pernambuco",
+      "nomeExibicao": "Museu de Arte Contemporânea de Pernambuco",
+      "categoria": "museum",
+      "grupo": "cultura_turismo",
+      "lat": -8.0161979,
+      "lon": -34.8534604,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua Treze de Maio, 149"
+    },
+    {
+      "id": "osm-way-574202821",
+      "nome": "Museu de Arte Sacra de Pernambuco",
+      "nomeExibicao": "Museu de Arte Sacra de Pernambuco",
+      "categoria": "museum",
+      "grupo": "cultura_turismo",
+      "lat": -8.0133346,
+      "lon": -34.8502571,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-4382250898",
+      "nome": "Museu do Mamulengo Espaço Tiridá",
+      "nomeExibicao": "Museu do Mamulengo Espaço Tiridá",
+      "categoria": "museum",
+      "grupo": "cultura_turismo",
+      "lat": -8.0163148,
+      "lon": -34.8524029,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua São Bento, 344"
+    },
+    {
+      "id": "osm-way-471309833",
+      "nome": "Museu Regional de Olinda",
+      "nomeExibicao": "Museu Regional de Olinda",
+      "categoria": "museum",
+      "grupo": "cultura_turismo",
+      "lat": -8.013294,
+      "lon": -34.8529647,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua do Amparo, 128",
+      "operador": "cultura.pe.gov.br"
+    },
+    {
+      "id": "osm-node-5353042630",
+      "nome": "Observatório da Sé",
+      "nomeExibicao": "Observatório da Sé",
+      "categoria": "viewpoint",
+      "grupo": "cultura_turismo",
+      "lat": -8.0133926,
+      "lon": -34.8508711,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-12598758153",
+      "nome": "Patua shop",
+      "nomeExibicao": "Patua shop",
+      "categoria": "gallery",
+      "grupo": "cultura_turismo",
+      "lat": -8.0155892,
+      "lon": -34.8528586,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-5025279063",
+      "nome": "Praça do Jacaré",
+      "nomeExibicao": "Praça do Jacaré",
+      "categoria": "artwork",
+      "grupo": "cultura_turismo",
+      "lat": -8.0202192,
+      "lon": -34.8504149,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-1206731874",
+      "nome": "Quatro Cantos",
+      "nomeExibicao": "Quatro Cantos",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.0147051,
+      "lon": -34.8527961,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-6401526185",
+      "nome": "Serenata de Olinda",
+      "nomeExibicao": "Serenata de Olinda",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.016624,
+      "lon": -34.8510884,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-way-790449705",
+      "nome": "Solar da Marquesa",
+      "nomeExibicao": "Solar da Marquesa",
+      "categoria": "attraction",
+      "grupo": "cultura_turismo",
+      "lat": -8.019492,
+      "lon": -34.8540843,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-7633724296",
+      "nome": "Tear Audiovisual",
+      "nomeExibicao": "Tear Audiovisual",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.0166077,
+      "lon": -34.8529588,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ],
+      "endereco": "Rua Treze de Maio — Varadouro",
+      "site": "tear.art.br"
+    },
+    {
+      "id": "osm-node-12598780672",
+      "nome": "Ze Som",
+      "nomeExibicao": "Ze Som",
+      "categoria": "arts_centre",
+      "grupo": "cultura_turismo",
+      "lat": -8.0171966,
+      "lon": -34.8514406,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "ingressos",
+        "visita guiada",
+        "agenda de eventos"
+      ]
+    },
+    {
+      "id": "osm-node-5813784558",
+      "nome": "AirBnb Casa de Artistas",
+      "nomeExibicao": "AirBnb Casa de Artistas",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0133326,
+      "lon": -34.8439279,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-10856036081",
+      "nome": "Casa das Mangueiras",
+      "nomeExibicao": "Casa das Mangueiras",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0099861,
+      "lon": -34.8530751,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "telefone": "+55 81 99858-0685"
+    },
+    {
+      "id": "osm-way-791861586",
+      "nome": "Casa de Hilton",
+      "nomeExibicao": "Casa de Hilton",
+      "categoria": "guest_house",
+      "grupo": "hospedagem",
+      "lat": -8.0162203,
+      "lon": -34.8476844,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua do Sol, 77 — Carmo",
+      "telefone": "+55 81 3494-2379"
+    },
+    {
+      "id": "osm-node-13432693301",
+      "nome": "Casa Prudente",
+      "nomeExibicao": "Casa Prudente",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0160922,
+      "lon": -34.8514728,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua Prudente de Morais, 249"
+    },
+    {
+      "id": "osm-way-543798765",
+      "nome": "Fidji Motel",
+      "nomeExibicao": "Fidji Motel",
+      "categoria": "hotel",
+      "grupo": "hospedagem",
+      "lat": -8.009273,
+      "lon": -34.859072,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Avenida Pan Nordestina — Vila Popular"
+    },
+    {
+      "id": "osm-node-7286471835",
+      "nome": "Napraia Hostel Casa Zen",
+      "nomeExibicao": "Napraia Hostel Casa Zen",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0133807,
+      "lon": -34.8434262,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua José Soriano, 1481 — Carmo"
+    },
+    {
+      "id": "osm-node-4196127201",
+      "nome": null,
+      "nomeExibicao": "Pousada (sem nome no OSM)",
+      "categoria": "guest_house",
+      "grupo": "hospedagem",
+      "lat": -8.0177187,
+      "lon": -34.8522524,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-5048107642",
+      "nome": "Pousada Alto Astral",
+      "nomeExibicao": "Pousada Alto Astral",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0148473,
+      "lon": -34.8533559,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua Treze de Maio, 305",
+      "site": "http://www.pousadaaltoastral.com.br"
+    },
+    {
+      "id": "osm-node-4517237889",
+      "nome": "Pousada d'Olinda",
+      "nomeExibicao": "Pousada d'Olinda",
+      "categoria": "guest_house",
+      "grupo": "hospedagem",
+      "lat": -8.0161003,
+      "lon": -34.8510759,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua Prudente de Morais, 178",
+      "telefone": "+55 81 3493-6011"
+    },
+    {
+      "id": "osm-way-574713541",
+      "nome": "Pousada dos Quatro Cantos",
+      "nomeExibicao": "Pousada dos Quatro Cantos",
+      "categoria": "hotel",
+      "grupo": "hospedagem",
+      "lat": -8.0149629,
+      "lon": -34.8527012,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "site": "https://www.pousada4cantos.com.br/"
+    },
+    {
+      "id": "osm-node-12075690284",
+      "nome": "Pousada Flor D’Olinda",
+      "nomeExibicao": "Pousada Flor D’Olinda",
+      "categoria": "hotel",
+      "grupo": "hospedagem",
+      "lat": -8.0136225,
+      "lon": -34.8517027,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-way-471309834",
+      "nome": "Pousada Villa Olinda",
+      "nomeExibicao": "Pousada Villa Olinda",
+      "categoria": "guest_house",
+      "grupo": "hospedagem",
+      "lat": -8.0131114,
+      "lon": -34.8532597,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ],
+      "endereco": "Rua do Amparo, 183"
+    },
+    {
+      "id": "osm-node-12598759983",
+      "nome": "Poussada Alquimia",
+      "nomeExibicao": "Poussada Alquimia",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.015683,
+      "lon": -34.8517026,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-12598776274",
+      "nome": "Poussada e Hostel da 13",
+      "nomeExibicao": "Poussada e Hostel da 13",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.015124,
+      "lon": -34.8534149,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-12598770304",
+      "nome": "Poussada Ladeiras",
+      "nomeExibicao": "Poussada Ladeiras",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0194175,
+      "lon": -34.8535334,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-12598759573",
+      "nome": "Poussadasao pedro",
+      "nomeExibicao": "Poussadasao pedro",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0171439,
+      "lon": -34.8513398,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-12433995999",
+      "nome": "Rosario temporada hostel",
+      "nomeExibicao": "Rosario temporada hostel",
+      "categoria": "hostel",
+      "grupo": "hospedagem",
+      "lat": -8.0092851,
+      "lon": -34.8532668,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-node-12521534302",
+      "nome": "Vila Mar",
+      "nomeExibicao": "Vila Mar",
+      "categoria": "hotel",
+      "grupo": "hospedagem",
+      "lat": -8.0213432,
+      "lon": -34.8507989,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "consulta de quartos",
+        "reserva",
+        "check-in"
+      ]
+    },
+    {
+      "id": "osm-way-792558347",
+      "nome": "Coreto da praça da abolição",
+      "nomeExibicao": "Coreto da praça da abolição",
+      "categoria": "bandstand",
+      "grupo": "lazer",
+      "lat": -8.0168961,
+      "lon": -34.8498399,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-128145848",
+      "nome": "Largo do Varadouro",
+      "nomeExibicao": "Largo do Varadouro",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0200768,
+      "lon": -34.8540179,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-252994961",
+      "nome": "Praça Barão do Rio Branco",
+      "nomeExibicao": "Praça Barão do Rio Branco",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0202501,
+      "lon": -34.8504241,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-129897364",
+      "nome": "Praça Coronel Cornélio Padilha",
+      "nomeExibicao": "Praça Coronel Cornélio Padilha",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0061166,
+      "lon": -34.8423203,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-627213579",
+      "nome": "Praça Coronel João Lapa",
+      "nomeExibicao": "Praça Coronel João Lapa",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0186848,
+      "lon": -34.8538749,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-104589665",
+      "nome": "Praça da Abolição (Preguiça)",
+      "nomeExibicao": "Praça da Abolição (Preguiça)",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0175973,
+      "lon": -34.8496775,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-655083895",
+      "nome": "Praça da Maxambomba",
+      "nomeExibicao": "Praça da Maxambomba",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0169878,
+      "lon": -34.8478955,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-707458686",
+      "nome": "Praça da Silva",
+      "nomeExibicao": "Praça da Silva",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0083171,
+      "lon": -34.8463914,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-866463933",
+      "nome": "Praça Dantas Barreto",
+      "nomeExibicao": "Praça Dantas Barreto",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0133398,
+      "lon": -34.8447395,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-172492480",
+      "nome": "Praça do Carmo",
+      "nomeExibicao": "Praça do Carmo",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.017037,
+      "lon": -34.8485269,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-relation-11826468",
+      "nome": "Praça do Fortim",
+      "nomeExibicao": "Praça do Fortim",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0156724,
+      "lon": -34.8465954,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-129078854",
+      "nome": "Praça dos Milagres",
+      "nomeExibicao": "Praça dos Milagres",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0218297,
+      "lon": -34.8516776,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-627213625",
+      "nome": "Praça Doze de Março",
+      "nomeExibicao": "Praça Doze de Março",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0097866,
+      "lon": -34.8425289,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-609588567",
+      "nome": "Praça Duarte Coelho",
+      "nomeExibicao": "Praça Duarte Coelho",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0231986,
+      "lon": -34.8606207,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-relation-11826467",
+      "nome": "Praça Forte São Francisco",
+      "nomeExibicao": "Praça Forte São Francisco",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0156851,
+      "lon": -34.8459359,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-node-10863732767",
+      "nome": "Praça Félix da Silva",
+      "nomeExibicao": "Praça Félix da Silva",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0107721,
+      "lon": -34.8460783,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-relation-11826466",
+      "nome": "Praça João pessoa",
+      "nomeExibicao": "Praça João pessoa",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0170548,
+      "lon": -34.8473712,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-516761555",
+      "nome": "Praça Laura Nigro",
+      "nomeExibicao": "Praça Laura Nigro",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0163391,
+      "lon": -34.8526201,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-129080564",
+      "nome": "Praça Monsenhor Fabrício",
+      "nomeExibicao": "Praça Monsenhor Fabrício",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0182108,
+      "lon": -34.8521279,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-543813230",
+      "nome": "Praça Promotor Marinho Falcão",
+      "nomeExibicao": "Praça Promotor Marinho Falcão",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0067176,
+      "lon": -34.8451372,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-way-627213621",
+      "nome": "Praça São José de Ribamar",
+      "nomeExibicao": "Praça São José de Ribamar",
+      "categoria": "park",
+      "grupo": "lazer",
+      "lat": -8.0147925,
+      "lon": -34.8456046,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "agenda de eventos",
+        "informações do espaço"
+      ]
+    },
+    {
+      "id": "osm-node-12057979687",
+      "nome": "Alto da Sé",
+      "nomeExibicao": "Alto da Sé",
+      "categoria": "information",
+      "grupo": "publico",
+      "lat": -8.0129859,
+      "lon": -34.8519795,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-node-12688049490",
+      "nome": "Biblioteca",
+      "nomeExibicao": "Biblioteca",
+      "categoria": "public_bookcase",
+      "grupo": "publico",
+      "lat": -8.0225034,
+      "lon": -34.8524766,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-way-575558628",
+      "nome": null,
+      "nomeExibicao": "Biblioteca (sem nome no OSM)",
+      "categoria": "library",
+      "grupo": "publico",
+      "lat": -8.0122954,
+      "lon": -34.85195,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-516761556",
+      "nome": "Bloco Eu Acho é Pouco",
+      "nomeExibicao": "Bloco Eu Acho é Pouco",
+      "categoria": "community_centre",
+      "grupo": "publico",
+      "lat": -8.0161349,
+      "lon": -34.8524549,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua São Bento, 358",
+      "site": "http://www.euachoepouco.com.br"
+    },
+    {
+      "id": "osm-node-12598773759",
+      "nome": "Caméra municipal anexo vereador",
+      "nomeExibicao": "Caméra municipal anexo vereador",
+      "categoria": "townhall",
+      "grupo": "publico",
+      "lat": -8.0192941,
+      "lon": -34.8534221,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-node-14374290401",
+      "nome": "CAPSi Valério Maciel",
+      "nomeExibicao": "CAPSi Valério Maciel",
+      "categoria": "social_facility",
+      "grupo": "publico",
+      "lat": -8.0047179,
+      "lon": -34.8441652,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Pereira Simões, 72"
+    },
+    {
+      "id": "osm-node-14374290501",
+      "nome": "CAPSI Valério Maciel Leitão",
+      "nomeExibicao": "CAPSI Valério Maciel Leitão",
+      "categoria": "social_facility",
+      "grupo": "publico",
+      "lat": -8.0046935,
+      "lon": -34.8443421,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Pereira Simões, 72"
+    },
+    {
+      "id": "osm-node-5025312678",
+      "nome": "Casa Do Turista",
+      "nomeExibicao": "Casa Do Turista",
+      "categoria": "information",
+      "grupo": "publico",
+      "lat": -8.0145969,
+      "lon": -34.8528401,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Prudente de Morais, 472"
+    },
+    {
+      "id": "osm-way-529585274",
+      "nome": "Centro Histórico da Cidade de Olinda",
+      "nomeExibicao": "Centro Histórico da Cidade de Olinda",
+      "categoria": "district",
+      "grupo": "publico",
+      "lat": -8.0124948,
+      "lon": -34.8506504,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "site": "https://whc.unesco.org/en/list/189/"
+    },
+    {
+      "id": "osm-way-505471830",
+      "nome": "Consulado do Uruguai",
+      "nomeExibicao": "Consulado do Uruguai",
+      "categoria": "diplomatic",
+      "grupo": "publico",
+      "lat": -8.0159471,
+      "lon": -34.8516473,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Prudente de Morais, 281 — Carmo"
+    },
+    {
+      "id": "osm-way-1300971056",
+      "nome": null,
+      "nomeExibicao": "Corpo de Bombeiros (sem nome no OSM)",
+      "categoria": "fire_station",
+      "grupo": "publico",
+      "lat": -8.0200263,
+      "lon": -34.8569412,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-514351456",
+      "nome": "Correios",
+      "nomeExibicao": "Correios",
+      "categoria": "post_office",
+      "grupo": "publico",
+      "lat": -8.0170926,
+      "lon": -34.8475105,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "rastreio de encomenda",
+        "serviços postais"
+      ],
+      "endereco": "Praça João pessoa — Carmo",
+      "telefone": "+55 81 2121-1064"
+    },
+    {
+      "id": "osm-node-8238358901",
+      "nome": "CRAM - Centro de Referência de Atendimento a Mulher",
+      "nomeExibicao": "CRAM - Centro de Referência de Atendimento a Mulher",
+      "categoria": "government",
+      "grupo": "publico",
+      "lat": -8.0050918,
+      "lon": -34.8438181,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Maria Ramos, 131 — Bairro Novo",
+      "telefone": "+55 81 3429-2707"
+    },
+    {
+      "id": "osm-node-8237742502",
+      "nome": "Cras 8",
+      "nomeExibicao": "Cras 8",
+      "categoria": "government",
+      "grupo": "publico",
+      "lat": -8.0126244,
+      "lon": -34.8560571,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco, 774 — Varadouro",
+      "telefone": "+55 81 93439-3170"
+    },
+    {
+      "id": "osm-node-8238330091",
+      "nome": "CREAS Olinda",
+      "nomeExibicao": "CREAS Olinda",
+      "categoria": "social_facility",
+      "grupo": "publico",
+      "lat": -8.0184793,
+      "lon": -34.8486966,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Avenida Sigismundo Gonçalves, 654 — Carmo",
+      "telefone": "+55 81 93429-2021"
+    },
+    {
+      "id": "osm-node-11309737769",
+      "nome": "Câmara municipal de Olinda",
+      "nomeExibicao": "Câmara municipal de Olinda",
+      "categoria": "townhall",
+      "grupo": "publico",
+      "lat": -8.0191354,
+      "lon": -34.8535543,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Quinze de Novembro, 94",
+      "telefone": "+55 81 3439-1966",
+      "site": "https://www.olinda.pe.leg.br/",
+      "horarioFuncionamento": "Mo-Th 07:00-14:00"
+    },
+    {
+      "id": "osm-node-6577054718",
+      "nome": "DELEGACIA DE POLÍCIA DA 024ª CIRCUNSCRIÇÃO - VARADOURO",
+      "nomeExibicao": "DELEGACIA DE POLÍCIA DA 024ª CIRCUNSCRIÇÃO - VARADOURO",
+      "categoria": "police",
+      "grupo": "publico",
+      "lat": -8.0203291,
+      "lon": -34.8561205,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "telefones úteis",
+        "registro de ocorrência (link oficial)"
+      ],
+      "operador": "Polícia Militar de Pernambuco"
+    },
+    {
+      "id": "osm-way-792172587",
+      "nome": "Escola Guedes Acoforado",
+      "nomeExibicao": "Escola Guedes Acoforado",
+      "categoria": "school",
+      "grupo": "publico",
+      "lat": -8.0129943,
+      "lon": -34.8556101,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações de matrícula",
+        "calendário escolar"
+      ],
+      "endereco": "Avenida Doutor Joaquim Nabuco"
+    },
+    {
+      "id": "osm-way-1007813132",
+      "nome": "Fórum de Olinda",
+      "nomeExibicao": "Fórum de Olinda",
+      "categoria": "courthouse",
+      "grupo": "publico",
+      "lat": -8.0119582,
+      "lon": -34.8602147,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-way-784100728",
+      "nome": "Grupamento de Bombeiros de Atendimento Pré-Hospitalar",
+      "nomeExibicao": "Grupamento de Bombeiros de Atendimento Pré-Hospitalar",
+      "categoria": "fire_station",
+      "grupo": "publico",
+      "lat": -8.0199957,
+      "lon": -34.8567329,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "operador": "CBMPE"
+    },
+    {
+      "id": "osm-node-5044095562",
+      "nome": "Homem da Meia Noite",
+      "nomeExibicao": "Homem da Meia Noite",
+      "categoria": "community_centre",
+      "grupo": "publico",
+      "lat": -8.010603,
+      "lon": -34.852883,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Estrada do Bom Sucesso, 132 — Amparo"
+    },
+    {
+      "id": "osm-way-593537120",
+      "nome": "Matias de Albuquerque",
+      "nomeExibicao": "Matias de Albuquerque",
+      "categoria": "bus_station",
+      "grupo": "publico",
+      "lat": -8.0106675,
+      "lon": -34.8587715,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-node-5044095578",
+      "nome": "Pitombeira dos Quatro Cantos",
+      "nomeExibicao": "Pitombeira dos Quatro Cantos",
+      "categoria": "community_centre",
+      "grupo": "publico",
+      "lat": -8.0171662,
+      "lon": -34.8516656,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua Vinte e sete de Janeiro, 128"
+    },
+    {
+      "id": "osm-way-1007813133",
+      "nome": "Polícia Civil de Pernambuco",
+      "nomeExibicao": "Polícia Civil de Pernambuco",
+      "categoria": "police",
+      "grupo": "publico",
+      "lat": -8.0233625,
+      "lon": -34.8591481,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "telefones úteis",
+        "registro de ocorrência (link oficial)"
+      ]
+    },
+    {
+      "id": "osm-node-1206731801",
+      "nome": null,
+      "nomeExibicao": "Ponto de informação (sem nome no OSM)",
+      "categoria": "information",
+      "grupo": "publico",
+      "lat": -8.016359,
+      "lon": -34.8484005,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-way-514347982",
+      "nome": "Prefeitura Municipal de Olinda",
+      "nomeExibicao": "Prefeitura Municipal de Olinda",
+      "categoria": "townhall",
+      "grupo": "publico",
+      "lat": -8.0183561,
+      "lon": -34.852374,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Rua São Bento, 123 — Varadouro",
+      "telefone": "+55 81 3429-0001",
+      "site": "https://www.olinda.pe.gov.br/"
+    },
+    {
+      "id": "osm-way-660544887",
+      "nome": "Secretaria da Fazenda e da Administração",
+      "nomeExibicao": "Secretaria da Fazenda e da Administração",
+      "categoria": "government",
+      "grupo": "publico",
+      "lat": -8.0215779,
+      "lon": -34.8532224,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "endereco": "Avenida Santos Dumont, 177 — Varadouro",
+      "horarioFuncionamento": "Mo-Fr 07:30-13:30"
+    },
+    {
+      "id": "osm-node-12439057423",
+      "nome": "Secretaria do medio ambiente",
+      "nomeExibicao": "Secretaria do medio ambiente",
+      "categoria": "government",
+      "grupo": "publico",
+      "lat": -8.0094028,
+      "lon": -34.8515004,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-way-593537121",
+      "nome": "Sítio Histórico",
+      "nomeExibicao": "Sítio Histórico",
+      "categoria": "bus_station",
+      "grupo": "publico",
+      "lat": -8.005956,
+      "lon": -34.8573595,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-node-861729658",
+      "nome": "Tourist Police",
+      "nomeExibicao": "Tourist Police",
+      "categoria": "police",
+      "grupo": "publico",
+      "lat": -8.0155582,
+      "lon": -34.852755,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "telefones úteis",
+        "registro de ocorrência (link oficial)"
+      ]
+    },
+    {
+      "id": "osm-way-516761559",
+      "nome": "Troça Carnavalesca Mista Cariri Olindense",
+      "nomeExibicao": "Troça Carnavalesca Mista Cariri Olindense",
+      "categoria": "community_centre",
+      "grupo": "publico",
+      "lat": -8.0089485,
+      "lon": -34.8571716,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ]
+    },
+    {
+      "id": "osm-way-885983819",
+      "nome": null,
+      "nomeExibicao": "Órgão público (sem nome no OSM)",
+      "categoria": "government",
+      "grupo": "publico",
+      "lat": -8.005002,
+      "lon": -34.8446285,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "informações e horários",
+        "agendamento",
+        "segunda via / protocolo",
+        "atendimento ao cidadão"
+      ],
+      "observacao": "Sem nome no OpenStreetMap: identificar em campo antes de contatar."
+    },
+    {
+      "id": "osm-node-10683958605",
+      "nome": "ARC Afoxé Alafin Oyó",
+      "nomeExibicao": "ARC Afoxé Alafin Oyó",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0150791,
+      "lon": -34.8461713,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Rua do Sol, 284"
+    },
+    {
+      "id": "osm-way-786293346",
+      "nome": "Capela de São Pedro de Advíncula",
+      "nomeExibicao": "Capela de São Pedro de Advíncula",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0162,
+      "lon": -34.8531811,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-relation-8162230",
+      "nome": "Convento e Igreja de São Francisco",
+      "nomeExibicao": "Convento e Igreja de São Francisco",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.013888,
+      "lon": -34.8473673,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-relation-9795484",
+      "nome": "Convento São Bento",
+      "nomeExibicao": "Convento São Bento",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0198895,
+      "lon": -34.8517524,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Rua São Bento"
+    },
+    {
+      "id": "osm-way-574202822",
+      "nome": "Igreja da Misericórdia",
+      "nomeExibicao": "Igreja da Misericórdia",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0130173,
+      "lon": -34.8522461,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-relation-8162231",
+      "nome": "Igreja da Nossa Senhora da Conceição",
+      "nomeExibicao": "Igreja da Nossa Senhora da Conceição",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.01176716,
+      "lon": -34.85156508,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-514449486",
+      "nome": "Igreja de Nossa Senhora da Boa Hora",
+      "nomeExibicao": "Igreja de Nossa Senhora da Boa Hora",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.015786,
+      "lon": -34.8543684,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-relation-8162267",
+      "nome": "Igreja de Nossa Senhora das Graças",
+      "nomeExibicao": "Igreja de Nossa Senhora das Graças",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0126531,
+      "lon": -34.8479506,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-514449485",
+      "nome": "Igreja de Nossa Senhora do Rosário dos Homens Pretos",
+      "nomeExibicao": "Igreja de Nossa Senhora do Rosário dos Homens Pretos",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0100511,
+      "lon": -34.8535239,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-node-2589900020",
+      "nome": "Igreja de Santa tereza",
+      "nomeExibicao": "Igreja de Santa tereza",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0221117,
+      "lon": -34.8594206,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-627213617",
+      "nome": "Igreja de São José dos Pescadores",
+      "nomeExibicao": "Igreja de São José dos Pescadores",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0149907,
+      "lon": -34.8457874,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Rua do sol — Carmo"
+    },
+    {
+      "id": "osm-way-514449487",
+      "nome": "Igreja de São João Batista dos Militares",
+      "nomeExibicao": "Igreja de São João Batista dos Militares",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0102468,
+      "lon": -34.8548943,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-129086743",
+      "nome": "Igreja de São Pedro",
+      "nomeExibicao": "Igreja de São Pedro",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.016917,
+      "lon": -34.85132092,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-104589661",
+      "nome": "Igreja do Carmo",
+      "nomeExibicao": "Igreja do Carmo",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.017394525,
+      "lon": -34.849222041666664,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Rua Bomfim — Carmo",
+      "telefone": "+55 81 3429-2898"
+    },
+    {
+      "id": "osm-way-514766005",
+      "nome": "Igreja Nossa Senhora de Guadalupe",
+      "nomeExibicao": "Igreja Nossa Senhora de Guadalupe",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0084648,
+      "lon": -34.8567659,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Praça Miguel Canuto"
+    },
+    {
+      "id": "osm-way-143716746",
+      "nome": "Igreja Nossa Senhora do Amparo",
+      "nomeExibicao": "Igreja Nossa Senhora do Amparo",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0119197,
+      "lon": -34.853574,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-792712714",
+      "nome": "Igreja Nossa Senhora do Monte",
+      "nomeExibicao": "Igreja Nossa Senhora do Monte",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.004566139130436,
+      "lon": -34.85034510869565,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Avenida Dom Bonifácio Jansen, 174 — Monte"
+    },
+    {
+      "id": "osm-node-2919672502",
+      "nome": "Igreja Nossa Senhora dos Milagres",
+      "nomeExibicao": "Igreja Nossa Senhora dos Milagres",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0221331,
+      "lon": -34.8522632,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-node-1428207404",
+      "nome": "Igreja São Salvador do Mundo",
+      "nomeExibicao": "Igreja São Salvador do Mundo",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0138273,
+      "lon": -34.8491044,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-660544889",
+      "nome": "Igreja Universal do Reino de Deus",
+      "nomeExibicao": "Igreja Universal do Reino de Deus",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.020979,
+      "lon": -34.8535359,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ],
+      "endereco": "Avenida Santos Dumont — Varadouro"
+    },
+    {
+      "id": "osm-way-707459452",
+      "nome": "Paróquia Nossa Senhora de Fátima",
+      "nomeExibicao": "Paróquia Nossa Senhora de Fátima",
+      "categoria": "place_of_worship",
+      "grupo": "religiao",
+      "lat": -8.0059119,
+      "lon": -34.8447295,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "ia",
+      "servicosSugeridos": [
+        "horários de missa/culto",
+        "visitas",
+        "eventos"
+      ]
+    },
+    {
+      "id": "osm-way-792148932",
+      "nome": "Policlínica Barros Barreto",
+      "nomeExibicao": "Policlínica Barros Barreto",
+      "categoria": "clinic",
+      "grupo": "saude",
+      "lat": -8.017577,
+      "lon": -34.8498408,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "humano",
+      "servicosSugeridos": [
+        "agendamento de consulta",
+        "vacinação"
+      ]
+    },
+    {
+      "id": "osm-way-574202823",
+      "nome": "Academia Sta. Gertrudes",
+      "nomeExibicao": "Academia Sta. Gertrudes",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.012734275,
+      "lon": -34.8520048375,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-way-574705243",
+      "nome": "Casa dos Bonecos Gigantes de Olinda",
+      "nomeExibicao": "Casa dos Bonecos Gigantes de Olinda",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.012843142857143,
+      "lon": -34.850886257142854,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-way-1173480023",
+      "nome": "CIATUR",
+      "nomeExibicao": "CIATUR",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.018987346666666,
+      "lon": -34.849827219999995,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-way-866463926",
+      "nome": "Cine Olinda",
+      "nomeExibicao": "Cine Olinda",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.017468677777778,
+      "lon": -34.84778905555556,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-way-866463927",
+      "nome": "Clube Atlantico",
+      "nomeExibicao": "Clube Atlantico",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.017695692857142,
+      "lon": -34.847896307142854,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-node-12598774357",
+      "nome": "Da Paulo Sales",
+      "nomeExibicao": "Da Paulo Sales",
+      "categoria": "lawyer",
+      "grupo": "servicos",
+      "lat": -8.0190446,
+      "lon": -34.8501062,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-way-648596586",
+      "nome": "Estação Elevatória de Esgoto (EEJ-23)",
+      "nomeExibicao": "Estação Elevatória de Esgoto (EEJ-23)",
+      "categoria": "building",
+      "grupo": "servicos",
+      "lat": -8.008781840000001,
+      "lon": -34.85859722,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ]
+    },
+    {
+      "id": "osm-node-12563630610",
+      "nome": "Josué de Lima advogados",
+      "nomeExibicao": "Josué de Lima advogados",
+      "categoria": "lawyer",
+      "grupo": "servicos",
+      "lat": -8.0178421,
+      "lon": -34.8482707,
+      "status": "nao_contatado",
+      "atendimento": "a_definir",
+      "atendimentoSugerido": "a_definir",
+      "servicosSugeridos": [
+        "orçamento",
+        "agendamento",
+        "atendimento"
+      ],
+      "endereco": "724",
+      "telefone": "+55 81 98287-8498"
+    }
+  ]
+}

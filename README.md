@@ -14,10 +14,10 @@
 | **Versão atual** | `0.2.0` — mapa real + arquitetura colonial |
 | **Primeira cidade** | Olinda (PE) — Sítio Histórico e entorno |
 | **Escala** | 1:1 (1 unidade do mundo = 1 metro real) |
-| **Construções reais** | 7.222 plantas do OpenStreetMap |
+| **Construções reais** | 7.222 plantas do OpenStreetMap · 6.633 com altura medida por LiDAR (PE3D) |
 | **Vias reais** | 854 trechos · 340 ruas nomeadas |
-| **Pontos reais** | 189 (igrejas, mercados, lojas, órgãos…) |
-| **Relevo** | Elevação real (as ladeiras de Olinda de verdade) |
+| **Pontos reais** | 239 comerciais e públicos (restaurantes, lojas, igrejas, Prefeitura, polícia, Correios…) — registro em [`data/partners.json`](data/partners.json) |
+| **Relevo** | Terreno real do LiDAR PE3D/MDT (as ladeiras de Olinda de verdade) |
 | **Status** | Protótipo navegável em desenvolvimento ativo |
 
 ---
@@ -146,6 +146,57 @@ refinar a fidelidade local de cada lugar.
 
 ## Estado atual — o que já existe
 
+### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (na `develop`, em teste)
+- **Todos os pontos comerciais e públicos do recorte: 239** (antes
+  189), extraídos do OSM como nó, via ou relação — alimentação 66,
+  comércio 40, cultura/turismo 32, público 32, lazer 21, religião 21,
+  hospedagem 18, serviços 8, saúde 1. Contato público do OSM quando
+  existe (28 com telefone, 12 com site, 13 com horário); 28 sem nome
+  no OSM entram identificados como tal, sem nome inventado.
+- **Registro de parceiros** [`data/partners.json`](data/partners.json)
+  (gerado por `tools/build_partners.py`, preserva o funil ao
+  regenerar): id estável, nome, categoria/grupo, lat/lon,
+  endereço/telefone/site públicos, status `nao_contatado`,
+  atendimento sugerido (IA ou humano) e serviços sugeridos por
+  categoria. Fluxo contatar → ativar → catálogo → atendente →
+  pedidos/Pix em [`docs/PARCEIROS.md`](docs/PARCEIROS.md).
+- **No jogo**: pinos coloridos por grupo (ligável/desligável, legenda
+  com contagens, só no entorno para não poluir), busca cobrindo os
+  239 pontos, 189 com porta/interior e **atendente virtual atrás do
+  balcão** (uniforme por tipo de ponto, idle de respiração) — o
+  futuro agente de IA ou humano em home office. Painel do ponto com
+  status "ainda não ativado", contato público e botão "Quero ativar
+  meu ponto" (placeholder documentado, não envia nada). Órgãos
+  públicos (Prefeitura, polícia, Correios, fórum, clínica, lotérica)
+  com interior de balcão/guichês/espera.
+- **Avatar e carro conforme os conceitos aprovados**: avatar de
+  proporções humanas reais (~1,75 m), camiseta/jeans/tênis com tecido
+  procedural, rosto com olhos/nariz/boca/orelhas/cabelo, cotovelo e
+  joelho animados; hatch vermelho de perfil extrudado, pintura
+  metálica com verniz, vidros com reflexo, faróis/lanternas, grade,
+  maçanetas, retrovisores, rodas com pneu e aro de liga, placa
+  genérica. Sem asset externo pago.
+
+### Refinamento visual e de alinhamento (na `develop`, em teste)
+- **Rua alinhada com a fachada real**: a largura genérica por classe
+  do OSM punha calçada dentro dos casarões nas ruas estreitas
+  (medido: 5,3% dos pontos de calçada dentro de uma planta). Agora
+  cada trecho mede a distância real até a fachada dos dois lados e
+  pista/calçada são limitadas a esse vão (invasão de calçada: 0%);
+  a fita da rua é subdividida a cada 6 m para seguir a ladeira, e
+  cruzamentos não tremem mais (z-fighting).
+- **Prédio assentado na ladeira**: a parede desce em fundação de
+  pedra até abaixo do terreno mais baixo da planta (antes 225
+  prédios flutuavam mais de 0,5 m na borda de baixo; agora 1, no
+  limite do clamp de 7 m).
+- **Visual menos "desenho"**: texturas procedurais com relevo
+  (bump) de reboco caiado com manchas/escorridos, telha cerâmica
+  peça a peça, paralelepípedo irregular, asfalto gasto com trincas,
+  calçada de concreto com juntas e grão de terreno; paleta colonial
+  dessaturada, vidro escuro nas janelas, oclusão de contato na base
+  dos prédios, copas de árvore irregulares e névoa de maresia.
+  Sem asset pago ou licenciado — tudo gerado em código, 100% Free.
+
 ### v0.2.0 — arquitetura colonial (atual)
 - **Casarões coloniais** sobre as plantas reais: telhado inclinado de telha
   cerâmica com beiral, fachadas nas cores vivas de Olinda (amarelo, azul,
@@ -200,15 +251,17 @@ refinar a fidelidade local de cada lugar.
 ```
 OpenStreetMap (Overpass) ──┐
                            ├─► tools/build_world.py ─► public/data/*.json ─► Three.js
-Elevação real (Terrain     │     projeção em metros 1:1     mundo compacto     mundo 3D
-Tiles / SRTM) ─────────────┘     relevo, plantas, ruas, POIs
+PE3D LiDAR (MDE+MDT 1 m) ──┤     projeção em metros 1:1     mundo compacto     mundo 3D
+Terrain Tiles/SRTM ────────┘     terreno, alturas, ruas, POIs  (fallback fora do PE3D)
 ```
 
 1. **`tools/fetch_osm.py`** baixa do OpenStreetMap (via Overpass API) os
    prédios, vias, áreas e pontos nomeados do recorte da cidade.
 2. **`tools/build_world.py`** projeta latitude/longitude em metros locais
-   (x = leste, z = sul, y = altitude; **1 unidade = 1 metro**), amostra a
-   elevação real, suaviza o terreno, encaixa ruas/prédios/pontos no relevo e
+   (x = leste, z = sul, y = altitude; **1 unidade = 1 metro**), monta o
+   terreno do MDT do PE3D (SRTM só fora da cobertura), deriva a altura
+   medida de cada prédio (`MDE − MDT` sobre a planta, via
+   `tools/pe3d_heights.py`), encaixa ruas/prédios/pontos no relevo e
    gera o JSON compacto do mundo.
 3. **`src/main.ts`** monta a cena Three.js: terreno, mar, áreas, ruas que
    acompanham o relevo, árvores, rótulos, minimapa, busca, avatar e HUD.
@@ -229,7 +282,8 @@ Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 | Dado | Fonte | Licença |
 |---|---|---|
 | Ruas, plantas dos prédios, áreas e pontos | © OpenStreetMap contributors | ODbL 1.0 (atribuição exibida no produto) |
-| Elevação do terreno | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
+| Terreno e altura dos prédios | PE3D — Pernambuco Tridimensional/APAC (LiDAR MDE+MDT 1 m) | Atribuição exibida; rasters não redistribuídos |
+| Elevação fora da cobertura PE3D | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
 | Código e arte originais deste repositório | Autor do projeto | Todos os direitos reservados ([`LICENSE.md`](LICENSE.md)) |
 
 Regras que o projeto segue desde o início:
@@ -275,9 +329,21 @@ Deep-links úteis para conferência visual:
 | Andar | `W A S D` ou setas | Joystick na tela |
 | Olhar | Arrastar o mouse | Arrastar o dedo |
 | Aproximar | Roda do mouse | Pinça |
-| Acelerar | `Shift` | — |
-| Subir/descer (modo voar) | `Q` / `E` | — |
+| Correr | `Shift` | Botão **Correr** |
+| Pular | `Espaço` | Botão **Pular** |
+| Entrar/sair de prédio ou do carro | `E` perto da porta/carro | Botão **Entrar/Sair** |
+| Dirigir | `W/S` acelera/freia, `A/D` vira | Joystick (cima/baixo acelera, lados viram) |
+| Câmera do carro (externa/interior) | `C` dirigindo | Botão **Câmera** |
+| Voar (vista de cima) | `F` ou botão de modo; `Q`/`E` desce/sobe | Botão de modo |
 | Ir a um ponto | Botões de referência, busca ou minimapa | Idem |
+
+O avatar nasce nos **Quatro Cantos** e o carro fica estacionado
+perto dali (quadrado azul no minimapa). Os pinos coloridos são os
+239 pontos comerciais/públicos (botão **Pontos** liga/desliga, com
+legenda por grupo). Ponto com porta na fachada da rua: aproxime-se,
+entre, veja o atendente virtual no balcão e o painel do ponto. Deep-links de conferência:
+`?place=Mercado da Ribeira&mode=inside`, `?mode=car`, `?mode=car&cam=interior`,
+`?place=Igreja do Carmo&mode=fly&dist=90&height=35`.
 
 ## Estrutura do repositório
 
@@ -285,18 +351,25 @@ Deep-links úteis para conferência visual:
 olinda-virtual/
 ├── index.html                  # página e HUD
 ├── src/
-│   ├── main.ts                 # cena, avatar, controles, minimapa, busca
+│   ├── main.ts                 # cena, controles, câmera, HUD, minimapa, busca
+│   ├── gameplay.ts             # avatar, colisão, portas, interiores, carro
 │   ├── buildings.ts            # arquitetura: casarões, igrejas, telhados
+│   ├── streets.ts              # ruas, calçadas, árvores, postes, céu
 │   └── style.css               # interface
 ├── tools/
 │   ├── fetch_osm.py            # baixa dados reais do OpenStreetMap
-│   └── build_world.py          # gera o mundo em metros 1:1 com relevo
+│   ├── build_world.py          # gera o mundo em metros 1:1 com relevo
+│   └── build_partners.py       # gera o registro de parceiros
 ├── public/data/
 │   └── olinda-sitio-historico.json   # mundo gerado (dados ODbL)
+├── data/
+│   └── partners.json           # registro de pontos p/ contato e ativação
 ├── docs/
 │   ├── ARQUITETURA.md          # decisões técnicas
 │   ├── FONTES_DE_DADOS.md      # fontes, licenças e limites
 │   ├── ROADMAP.md              # fases do projeto
+│   ├── PLANO-REFINAMENTO.md    # diagnóstico, referência e fases de fidelidade
+│   ├── PARCEIROS.md            # fluxo de ativação e atendente virtual
 │   ├── PROCESSO.md             # fluxo main/develop e organização
 │   └── images/                 # capturas do mundo
 ├── CHANGELOG.md                # histórico de versões
@@ -324,8 +397,8 @@ ser apresentado a parceiros e investidores a qualquer momento:
 
 | Branch | Papel |
 |---|---|
-| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. |
-| `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. |
+| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada na **Vercel** (produção): https://olinda-virtual.vercel.app |
+| `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. Publicada na **Netlify** (teste): https://olinda-virtual-preview.netlify.app |
 
 Regras do fluxo:
 
@@ -351,16 +424,18 @@ GitHub** com as notas do que mudou, e entrada no
 
 ## Limitações honestas
 
-- **Altura e cor exatas de cada imóvel ainda são estimadas** pelo padrão
-  colonial (o OpenStreetMap raramente traz `height`/cor nesta área). A cor e
-  a fachada reais, imóvel a imóvel, pedem levantamento fotográfico — fase
-  posterior, começando pelos pontos-chave.
-- Árvores ainda são cones verdes; ruas ainda sem calçada nem paralelepípedo.
+- **Altura medida na maioria dos imóveis**: 6.633 dos 7.222 prédios
+  (91,8%) têm altura do LiDAR do PE3D; os 589 restantes seguem
+  estimados (sem retorno válido do LiDAR na planta). A **cor e a
+  fachada reais**, imóvel a imóvel, ainda são pelo padrão colonial e
+  pedem levantamento fotográfico — próximo passo, começando pelos
+  pontos-chave.
 - Sem colisão com prédios, sem interiores, sem veículos dirigíveis ainda.
 - Sem contas, multijogador, chat, parceiros ou compras reais ainda.
 - O recorte é o Sítio Histórico e entorno — não Olinda inteira.
-- A elevação tem resolução de ~30 m: basta para as ladeiras, não para
-  degraus e calçadas.
+- O terreno vem do MDT de 1 m amostrado numa grade de ~14 m: as
+  ladeiras são reais, mas degraus e meio-fio individuais não aparecem
+  na grade (as calçadas são modeladas pela Fase 1).
 - O nome `olinda-virtual` é provisório, até a marca definitiva do projeto.
 
 ## Segurança, privacidade e regras do mundo
@@ -380,6 +455,10 @@ GitHub** com as notas do que mudou, e entrada no
 - [`docs/FONTES_DE_DADOS.md`](docs/FONTES_DE_DADOS.md) — fontes, licenças,
   atribuições e o que não usar sem autorização.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — fases, checkboxes e próximos passos.
+- [`docs/PLANO-REFINAMENTO.md`](docs/PLANO-REFINAMENTO.md) — diagnóstico
+  honesto do que falta, como a referência (Verdadeiro RJ) é feita, decisão
+  de stack/fontes de dados (PE3D sim, Google Maps não) e fases de
+  refinamento com critérios de aceite visuais.
 - [`docs/PROCESSO.md`](docs/PROCESSO.md) — fluxo main/develop, versões,
   releases e organização do repositório para parceiros e investidores.
 - [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão.

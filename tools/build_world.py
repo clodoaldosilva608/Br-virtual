@@ -10,7 +10,11 @@ A origem é o centro do recorte. Assim, 1 unidade do Three.js = 1 metro.
 
 Fontes:
   - Ruas, construções e pontos: © OpenStreetMap contributors (ODbL 1.0)
-  - Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM
+  - Terreno: MDT do PE3D/APAC (LiDAR 1 m) onde há cobertura;
+    Terrain Tiles/SRTM só como fallback fora do acervo.
+  - Altura real de prédios (onde há cobertura): PE3D/APAC — LiDAR de
+    Pernambuco (MDE-MDT), ver tools/pe3d_heights.py e
+    docs/FONTES_DE_DADOS.md. Sem cobertura, altura estimada por tipo.
 """
 from __future__ import annotations
 
@@ -106,16 +110,31 @@ class Elevation:
         return r * 256 + g + b / 256 - 32768
 
 
-def build_terrain(elevation: Elevation) -> tuple[list[float], callable]:
+def build_terrain(elevation: Elevation, pe3d=None):
+    """Grade do terreno: MDT/PE3D (1 m) onde há cobertura, SRTM fora.
+
+    Devolve (alturas, height_at, stats). O MDT é bare-earth LiDAR;
+    amostramos a mediana numa janela de ~15 m (espaçamento da grade)
+    para muros/degraus de 1 m não virarem pico. Fora do acervo
+    (mar, bordas), cai para o SRTM/Terrain Tiles.
+    """
     south, west, north, east = BBOX
     heights: list[float] = []
+    from_pe3d = 0
     for row in range(GRID):
         lat = north + (south - north) * row / (GRID - 1)
         for col in range(GRID):
             lon = west + (east - west) * col / (GRID - 1)
-            heights.append(max(-2.0, elevation.sample(lat, lon)))
+            value = pe3d.terrain_height(lat, lon) if pe3d else None
+            if value is None:
+                value = elevation.sample(lat, lon)
+            else:
+                from_pe3d += 1
+            heights.append(max(-2.0, value))
+    stats = {"gridPoints": GRID * GRID, "fromPe3d": from_pe3d,
+             "fromSrtm": GRID * GRID - from_pe3d}
 
-    # Suavização leve: o SRTM enxerga telhados e copas de árvore.
+    # Suavização leve: costura MDT/SRTM e amacia degraus da grade.
     smooth = heights[:]
     for row in range(1, GRID - 1):
         for col in range(1, GRID - 1):
@@ -140,7 +159,7 @@ def build_terrain(elevation: Elevation) -> tuple[list[float], callable]:
             + smooth[i + GRID + 1] * dx * dy
         )
 
-    return [round(h, 1) for h in smooth], height_at
+    return [round(h, 1) for h in smooth], height_at, stats
 
 
 # ------------------------------------------------------------------- mundo
@@ -184,42 +203,173 @@ def polygon_area(points: list[list[float]]) -> float:
     return abs(area) / 2
 
 
+# ------------------------------------------------- pontos (comerciais/públicos)
+# Ordem de prioridade: a tag mais específica vence (shop antes de amenity).
+POI_KEYS = ("shop", "amenity", "office", "healthcare", "craft",
+            "tourism", "leisure", "historic", "emergency")
+
+# Mobiliário urbano / privado sem atendimento: fora do registro de pontos.
+POI_EXCLUDE = {
+    "bench", "waste_basket", "swimming_pool", "pitch", "parking",
+    "fountain", "shelter", "fitness_station", "bandstand",
+    "outdoor_seating", "bbq", "wayside_cross", "drinking_water",
+    "toilets", "recycling", "bicycle_parking", "vending_machine",
+}
+
+POI_GROUPS = {
+    "alimentacao": {"restaurant", "cafe", "fast_food", "bar", "pub",
+                    "ice_cream", "food_court", "bakery", "seafood",
+                    "nightclub", "biergarten", "bbq", "outdoor_seating"},
+    "comercio": {"supermarket", "convenience", "clothes", "books",
+                 "gift", "furniture", "hardware", "department_store",
+                 "kiosk", "watches", "pet", "handicraft", "fishing",
+                 "dry_cleaning", "hairdresser", "lottery", "fuel",
+                 "bicycle_rental", "marketplace", "yes"},
+    "hospedagem": {"hostel", "hotel", "guest_house", "apartment",
+                   "chalet", "motel"},
+    "publico": {"townhall", "police", "fire_station", "post_office",
+                "library", "courthouse", "government", "diplomatic",
+                "school", "university", "kindergarten", "bus_station",
+                "community_centre", "social_facility", "district",
+                "public_bookcase", "information"},
+    "saude": {"clinic", "hospital", "pharmacy", "doctors", "dentist",
+              "health_post"},
+    "cultura_turismo": {"museum", "gallery", "arts_centre", "attraction",
+                        "viewpoint", "artwork", "monument", "castle",
+                        "theatre", "cinema", "dance", "coworking_space", "wayside_cross"},
+    "lazer": {"park", "garden", "nature_reserve", "sports_centre",
+              "stadium", "playground", "bandstand", "drinking_water"},
+    "religiao": {"place_of_worship"},
+}
+GROUP_BY_KEY = {"shop": "comercio", "office": "servicos",
+                "healthcare": "saude", "craft": "servicos",
+                "tourism": "cultura_turismo", "leisure": "lazer",
+                "historic": "cultura_turismo", "emergency": "publico",
+                "amenity": "servicos"}
+
+# Sem nome no OSM só entra quem pode virar ponto de atendimento;
+# o nome exibido deixa claro que o OSM não traz o nome real.
+UNNAMED_LABELS = {
+    "restaurant": "Restaurante", "cafe": "Café", "bar": "Bar",
+    "fast_food": "Lanchonete", "supermarket": "Supermercado",
+    "fuel": "Posto de combustível", "guest_house": "Pousada",
+    "library": "Biblioteca", "government": "Órgão público",
+    "fire_station": "Corpo de Bombeiros", "food_court": "Praça de alimentação",
+    "information": "Ponto de informação", "yes": "Loja",
+    "craft": "Oficina/serviço",
+}
+
+
+def poi_group(category: str, key: str | None) -> str:
+    for group, categories in POI_GROUPS.items():
+        if category in categories:
+            return group
+    return GROUP_BY_KEY.get(key or "", "servicos")
+
+
+def poi_extras(tags: dict) -> dict:
+    """Contato público do OSM, só quando existe — nunca inventado."""
+    extras = {}
+    phone = tags.get("phone") or tags.get("contact:phone")
+    website = tags.get("website") or tags.get("contact:website")
+    if phone:
+        extras["phone"] = phone
+    if website:
+        extras["website"] = website
+    if tags.get("opening_hours"):
+        extras["openingHours"] = tags["opening_hours"]
+    street = tags.get("addr:street")
+    if street:
+        address = street
+        if tags.get("addr:housenumber"):
+            address += f", {tags['addr:housenumber']}"
+        if tags.get("addr:suburb"):
+            address += f" — {tags['addr:suburb']}"
+        extras["address"] = address
+    if tags.get("brand"):
+        extras["brand"] = tags["brand"]
+    if tags.get("operator"):
+        extras["operator"] = tags["operator"]
+    return extras
+
+
 def main() -> None:
     if not RAW.exists():
         raise SystemExit("Rode antes: python3 tools/fetch_osm.py")
     data = json.loads(RAW.read_text(encoding="utf-8"))
     elements = data.get("elements", [])
 
+    # LiDAR PE3D (mosaico em data/raw/pe3d/, gitignored): alturas
+    # reais (MDE-MDT) e terreno (MDT). Ausência não quebra o build:
+    # alturas voltam a ser estimadas, terreno volta ao SRTM, e isso
+    # é registrado no meta.
+    pe3d = None
+    try:
+        from pe3d_heights import Pe3dHeights
+
+        pe3d = Pe3dHeights()
+        print(f"PE3D: {len(pe3d.sheets)} folhas no acervo (MDE+MDT, 1 m)")
+    except Exception as error:  # noqa: BLE001 - build segue sem PE3D
+        print(f"PE3D indisponível ({error}); alturas estimadas, terreno SRTM")
+
     elevation = Elevation()
-    terrain, height_at = build_terrain(elevation)
+    terrain, height_at, terrain_stats = build_terrain(elevation, pe3d)
+    print(f"Terreno: {terrain_stats['fromPe3d']}/{terrain_stats['gridPoints']} "
+          f"pontos do MDT/PE3D, {terrain_stats['fromSrtm']} do SRTM")
 
     buildings, roads, areas, pois = [], [], [], []
-    seen_pois: set[tuple[str, int, int]] = set()
+    seen_poi_ids: set[str] = set()
 
-    def add_poi(name: str, category: str, lat: float, lon: float) -> None:
-        x, z = project(lat, lon)
-        key = (name.lower(), round(x / 25), round(z / 25))
-        if key in seen_pois:
+    def add_poi(element: dict, tags: dict, category: str, key: str | None,
+                lat: float, lon: float) -> None:
+        name = (tags.get("name") or "").strip()
+        if category in POI_EXCLUDE and not name:
             return
-        seen_pois.add(key)
-        pois.append({
+        unnamed = not name
+        if unnamed:
+            label = UNNAMED_LABELS.get(category)
+            if not label:
+                return
+            name = f"{label} (sem nome no OSM)"
+        poi_id = f"osm-{element['type']}-{element['id']}"
+        if poi_id in seen_poi_ids:
+            return
+        seen_poi_ids.add(poi_id)
+        x, z = project(lat, lon)
+        poi = {
+            "id": poi_id,
             "name": name, "category": category,
+            "group": poi_group(category, key),
             "x": round(x, 1), "y": round(height_at(lat, lon), 1),
             "z": round(z, 1), "lat": lat, "lon": lon,
-        })
+            **poi_extras(tags),
+        }
+        if unnamed:
+            poi["unnamed"] = True
+        pois.append(poi)
 
     for element in elements:
         tags = element.get("tags", {}) or {}
         name = tags.get("name", "").strip()
 
+        # Ponto comercial/público (nó, via ou relação com centro).
+        # Tag excluída (mobiliário) só vale se não houver outra de ponto:
+        # ex. Bica dos Quatro Cantos é drinking_water + attraction.
+        poi_key = next(
+            (k for k in POI_KEYS if k in tags and tags[k] not in POI_EXCLUDE),
+            next((k for k in POI_KEYS if k in tags), None),
+        )
+        if poi_key:
+            center = element.get("center") or {}
+            lat = element.get("lat", center.get("lat"))
+            lon = element.get("lon", center.get("lon"))
+            if lat is None and element.get("geometry"):
+                geometry = element["geometry"]
+                lat = sum(p["lat"] for p in geometry) / len(geometry)
+                lon = sum(p["lon"] for p in geometry) / len(geometry)
+            if lat is not None:
+                add_poi(element, tags, tags[poi_key], poi_key, lat, lon)
         if element["type"] == "node":
-            category = next(
-                (tags[k] for k in ("amenity", "tourism", "shop", "historic", "leisure")
-                 if k in tags),
-                None,
-            )
-            if name and category and category != "bench":
-                add_poi(name, category, element["lat"], element["lon"])
             continue
 
         geometries: list[list[dict]] = []
@@ -240,17 +390,36 @@ def main() -> None:
             if "building" in tags:
                 polygon = clean_polygon(projected)
                 if len(polygon) >= 3 and polygon_area(polygon) >= 8:
-                    buildings.append({
+                    height = parse_height(tags)
+                    building = {
                         "id": element["id"],
                         "name": name or None,
                         "kind": tags.get("building", "yes"),
-                        "height": parse_height(tags),
+                        "height": height,
                         "base": round(height_at(center_lat, center_lon), 1),
                         "polygon": polygon,
-                    })
-                    if name:
-                        add_poi(name, tags.get("amenity") or tags.get("tourism")
-                                or "building", center_lat, center_lon)
+                    }
+                    if pe3d is not None:
+                        is_church = building["kind"] == "church" or name.startswith(
+                            ("Igreja", "Convento", "Mosteiro", "Catedral",
+                             "Capela", "Santuário")
+                        )
+                        real = pe3d.height_for_polygon(
+                            latlon, percentile=97.0 if is_church else 90.0
+                        )
+                        if real is not None:
+                            building["height"] = real
+                            # Ausência de hSrc = altura estimada.
+                            building["hSrc"] = "pe3d"
+                    buildings.append(building)
+                    if name and not poi_key:
+                        # Prédio nomeado sem tag de ponto (igrejas,
+                        # mercado, cine...): entra como ponto também.
+                        category = ("place_of_worship" if name.startswith(
+                            ("Igreja", "Convento", "Mosteiro", "Catedral",
+                             "Capela", "Santuário")) else "building")
+                        add_poi(element, tags, category, None,
+                                center_lat, center_lon)
             elif "highway" in tags:
                 kind = tags["highway"]
                 roads.append({
@@ -271,8 +440,23 @@ def main() -> None:
                         "base": round(height_at(center_lat, center_lon), 1),
                         "polygon": polygon,
                     })
-                    if name and kind in {"park", "garden"}:
-                        add_poi(name, kind, center_lat, center_lon)
+                    # Áreas nomeadas já entram pela tag leisure acima.
+
+
+    # Dedupe: mesmo nome+categoria a menos de 30 m é o mesmo ponto
+    # mapeado duas vezes (nó + via). Fica o de mais dados; categorias
+    # diferentes no mesmo lugar (ex.: aluguel de bike numa praça) ficam.
+    deduped: list[dict] = []
+    for poi in sorted(pois, key=lambda p: -len(p)):
+        duplicate = any(
+            other["name"].lower() == poi["name"].lower()
+            and other["category"] == poi["category"]
+            and math.hypot(other["x"] - poi["x"], other["z"] - poi["z"]) < 30
+            for other in deduped
+        )
+        if not duplicate:
+            deduped.append(poi)
+    pois = deduped
 
     landmarks = []
     for label, lat, lon in LANDMARKS:
@@ -294,12 +478,32 @@ def main() -> None:
             "osmBaseTimestamp": data.get("osm3s", {}).get("timestamp_osm_base"),
             "attribution": [
                 "© OpenStreetMap contributors — ODbL 1.0 (openstreetmap.org/copyright)",
-                "Elevação: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM/GMTED2010/ETOPO1",
+                "Terreno e altura de prédios (hSrc=pe3d): PE3D — Pernambuco Tridimensional/APAC, LiDAR (MDT e MDE-MDT)",
+                "Elevação fora da cobertura PE3D: Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM/GMTED2010/ETOPO1",
             ],
+            "pe3d": {
+                "sheets": pe3d.sheet_codes if pe3d else [],
+                "terrain": terrain_stats,
+                "note": (
+                    "Mosaico MDE+MDT do acervo local (data/raw/pe3d, "
+                    "gitignored). Altura medida onde hSrc=pe3d; "
+                    "terreno do MDT onde há cobertura, SRTM fora."
+                ) if pe3d else "rasters ausentes em data/raw/pe3d",
+            },
             "stats": {
                 "buildings": len(buildings), "roads": len(roads),
                 "areas": len(areas), "pois": len(pois),
                 "namedRoads": len({r['name'] for r in roads if r['name']}),
+                "heightsPe3d": sum(1 for b in buildings
+                                   if b.get("hSrc") == "pe3d"),
+                "heightsEstimated": sum(1 for b in buildings
+                                        if b.get("hSrc") != "pe3d"),
+                "poisByGroup": dict(Counter(p["group"] for p in pois)),
+                "poisByCategory": dict(Counter(p["category"] for p in pois)),
+                "poisWithPhone": sum(1 for p in pois if p.get("phone")),
+                "poisWithWebsite": sum(1 for p in pois if p.get("website")),
+                "poisWithHours": sum(1 for p in pois if p.get("openingHours")),
+                "poisUnnamed": sum(1 for p in pois if p.get("unnamed")),
             },
         },
         "terrain": {
