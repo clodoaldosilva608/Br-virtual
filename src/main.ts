@@ -725,6 +725,15 @@ async function main(): Promise<void> {
   // e cores reais; ao aproximar, o tile sobe para o build completo.
   const spawn = world.landmarks.find((p) => p.name === "Quatro Cantos") ??
     world.landmarks[0];
+  // Deep-link ?place= nasce lá: o entorno completo é o do destino,
+  // não o dos Quatro Cantos.
+  const wantedPlace = new URLSearchParams(window.location.search)
+    .get("place")?.toLowerCase();
+  const bootFocus = wantedPlace
+    ? [...world.landmarks, ...world.pois].find(
+        (p) => p.name.toLowerCase() === wantedPlace,
+      ) ?? spawn
+    : spawn;
   const buildingStream = new BuildingStream(
     tileWorld, world.roads, heightAt,
     {
@@ -738,7 +747,7 @@ async function main(): Promise<void> {
   buildingStream.addBuildings(world.buildings);
   setLoading(46, "Levantando as construções do entorno…");
   await buildingStream.buildNear(
-    new THREE.Vector3(spawn.x, spawn.y, spawn.z),
+    new THREE.Vector3(bootFocus.x, bootFocus.y, bootFocus.z),
     coarsePointer ? 1100 : 1900,
     (done, total) => setLoading(
       46 + 34 * (total ? done / total : 1),
