@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import "./style.css";
 import { buildBuildings, type Building, type Road } from "./buildings";
 import {
@@ -13,6 +12,7 @@ import {
   type Avatar, type Enterable,
 } from "./gameplay";
 import { loadCarModel, loadHeroModel } from "./models";
+import { buildLife } from "./life";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
@@ -56,21 +56,32 @@ renderer.shadowMap.enabled = !shotMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.04;
+renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xcfeaf2);
-// Ambiente neutro via PMREM só para reflexos (vidros, pintura, cromados):
-// intensidade baixa para não lavar a luz do sol nem a cidade.
+// Reflexo ambiente vindo do céu do próprio mundo (PMREM da cúpula
+// de createSky + disco de chão quente): vidro, pintura do carro e
+// cromados refletem azul de céu e terracota, não um quarto genérico.
+const SUN_DIRECTION = new THREE.Vector3(0.78, 0.82, -0.38).normalize();
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.18;
+  const envScene = new THREE.Scene();
+  envScene.add(createSky(SUN_DIRECTION));
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(4000, 24),
+    new THREE.MeshBasicMaterial({ color: 0x9a7f5e }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -8;
+  envScene.add(ground);
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  scene.environmentIntensity = 0.42;
   pmrem.dispose();
 }
 // Haze litoral leve (dossiê): ar limpo no sítio, azulado só na
 // distância (Recife/horizonte), casado com o horizonte do céu.
-scene.fog = new THREE.Fog(0xc7dee8, 400, 2800);
+scene.fog = new THREE.Fog(0xd3e4ec, 520, 3400);
 
 const camera = new THREE.PerspectiveCamera(
   55, window.innerWidth / window.innerHeight, 0.5, 8000,
@@ -86,11 +97,10 @@ controls.maxDistance = 2600;
 controls.target.set(0, 35, 80);
 
 // Hemisfério contido: sombra azulada sem lavar o contraste do sol.
-scene.add(new THREE.HemisphereLight(0xbfe3f2, 0x8a7a63, 0.75));
+scene.add(new THREE.HemisphereLight(0xbfe3f2, 0x8a7a63, 0.5));
 // Sol da manhã vindo do mar (leste), como em Olinda.
-const SUN_DIRECTION = new THREE.Vector3(0.78, 0.82, -0.38).normalize();
 scene.add(createSky(SUN_DIRECTION));
-const sun = new THREE.DirectionalLight(0xfff1d6, 3.35);
+const sun = new THREE.DirectionalLight(0xfff1d6, 3.6);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
@@ -98,12 +108,13 @@ const shadowSize = coarsePointer ? 1024 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
 // Caixa de ~220 m seguindo o jogador: texel ~4x menor que os
 // 600 m antigos, sombra dura de ladeira sem custo extra.
-sun.shadow.camera.left = -110; sun.shadow.camera.right = 110;
-sun.shadow.camera.top = 110; sun.shadow.camera.bottom = -110;
+sun.shadow.camera.left = -82; sun.shadow.camera.right = 82;
+sun.shadow.camera.top = 82; sun.shadow.camera.bottom = -82;
 sun.shadow.camera.near = 50;
 sun.shadow.camera.far = 1800;
 sun.shadow.bias = -0.0002;
-sun.shadow.normalBias = 0.12;
+sun.shadow.normalBias = 0.06;
+sun.shadow.radius = 2;
 scene.add(sun);
 scene.add(sun.target);
 
@@ -366,14 +377,68 @@ function buildAreas(
     group.add(mesh);
   }
 
-  // Mar a leste. O relevo real define onde a terra termina.
+  // Mar a leste: shader leve — turquesa raso perto da costa virando
+  // azul profundo no horizonte, glitter do sol e faixa de espuma
+  // animada. Um draw call, sem textura externa.
   const ocean = new THREE.Mesh(
     new THREE.PlaneGeometry(7000, 7000),
-    new THREE.MeshStandardMaterial({
-      color: 0x2a7ea6, transparent: true, opacity: 0.9,
-      roughness: 0.12, metalness: 0.05,
+    new THREE.ShaderMaterial({
+      transparent: true,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSun: { value: new THREE.Vector3(0.78, 0.82, -0.38).normalize() },
+      },
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSun;
+        varying vec3 vWorld;
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
+                     mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+        }
+        void main() {
+          float dist = clamp((vWorld.x - 60.0) / 1600.0, 0.0, 1.0);
+          vec3 shallow = vec3(0.16, 0.62, 0.63);
+          vec3 deep = vec3(0.05, 0.32, 0.55);
+          vec3 col = mix(shallow, deep, pow(dist, 0.65));
+          // Ondulação: normal perturbada por ruído em movimento.
+          vec2 p = vWorld.xz * 0.055;
+          float n1 = noise(p + vec2(uTime * 0.22, uTime * 0.13));
+          float n2 = noise(p * 2.7 - vec2(uTime * 0.31, 0.0));
+          vec3 normal = normalize(vec3((n1 - 0.5) * 0.55, 1.0, (n2 - 0.5) * 0.55));
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
+          col = mix(col, vec3(0.62, 0.80, 0.90), fresnel * 0.55);
+          // Glitter do sol sobre a água.
+          vec3 halfDir = normalize(viewDir + uSun);
+          float spec = pow(max(dot(normal, halfDir), 0.0), 240.0);
+          col += vec3(1.0, 0.94, 0.80) * spec * 1.6;
+          // Espuma perto da costa (faixa oeste do plano).
+          float foamBand = smoothstep(320.0, 40.0, vWorld.x);
+          float foam = foamBand * smoothstep(0.55, 0.85,
+            noise(vWorld.xz * 0.35 + vec2(uTime * 0.5, 0.0)));
+          col = mix(col, vec3(0.96, 0.98, 0.97), foam * 0.5);
+          gl_FragColor = vec4(col, 0.94);
+          #include <colorspace_fragment>
+        }
+      `,
     }),
   );
+  ocean.name = "ocean";
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(1800, 0.25, 0);
   group.add(ocean);
@@ -493,10 +558,18 @@ async function main(): Promise<void> {
   scene.add(buildBuildings(world.buildings, world.roads, heightAt));
   scene.add(buildVegetation(world.areas, heightAt, world.buildings, world.roads));
   scene.add(buildStreetLights(world.roads, heightAt, world.buildings));
+  const oceanMesh = scene.getObjectByName("ocean") as THREE.Mesh | undefined;
+  const oceanUniforms = oceanMesh
+    ? (oceanMesh.material as THREE.ShaderMaterial).uniforms
+    : null;
 
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
   const collision = new CollisionWorld(world.buildings);
+  // Etapa 2: pedestres e carros estacionados do piloto (instanciado).
+  const life = buildLife(world.roads, heightAt,
+    (x, z) => collision.buildingAt(x, z) !== null);
+  scene.add(life.group);
   const enterables = buildEnterables(
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
@@ -2244,6 +2317,8 @@ async function main(): Promise<void> {
     }
 
     updateStreet(performance.now());
+    life.update(dt, player.position.x, player.position.z);
+    if (oceanUniforms) oceanUniforms.uTime.value += dt;
     renderer.render(scene, camera);
     (window as unknown as { __olindaStats?: object }).__olindaStats = {
       triangles: renderer.info.render.triangles,

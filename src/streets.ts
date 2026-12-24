@@ -260,6 +260,34 @@ function pathTexture(): SurfaceTexture {
   });
 }
 
+/** Folhagem: milhares de folhinhas elípticas com luz/sombra próprias.
+ * Sobre a copa instanciada quebra a silhueta de esfera chapada. */
+function leafTexture(): SurfaceTexture {
+  return canvasTexture(512, (ctx, size) => {
+    ctx.fillStyle = "#77806e"; // base neutra: a cor vem da instância
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 5200; i++) {
+      const x = seeded(i, 301) * size;
+      const y = seeded(i, 302) * size;
+      const r = 4 + seeded(i, 303) * 9;
+      const tone = 70 + Math.floor(seeded(i, 304) * 130);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(seeded(i, 305) * Math.PI);
+      ctx.fillStyle = `rgb(${Math.floor(tone * 0.82)},${tone},${Math.floor(tone * 0.72)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * 0.42, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,252,230,0.28)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.25, -r * 0.14, r * 0.5, r * 0.18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    blotches(ctx, size, 18, ["rgba(30,42,26,0.30)", "rgba(210,220,170,0.14)"], 3300, 80);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Ruas, calçadas, meio-fio e faixas
 // ---------------------------------------------------------------------------
@@ -680,20 +708,23 @@ export function buildStreets(
   const curbTex = curbTexture();
   const surfaces: [RibbonBuilder, THREE.Material][] = [
     [cobble, new THREE.MeshStandardMaterial({
-      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.85,
-      roughness: 0.88, side: THREE.DoubleSide,
+      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 1.1,
+      roughnessMap: cobbleTex.bump, roughness: 0.82,
+      envMapIntensity: 0.35, side: THREE.DoubleSide,
     })],
     [asphalt, new THREE.MeshStandardMaterial({
-      map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.25,
-      roughness: 0.97, side: THREE.DoubleSide,
+      map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.35,
+      roughnessMap: asphaltTex.bump, roughness: 0.94,
+      envMapIntensity: 0.22, side: THREE.DoubleSide,
     })],
     [path, new THREE.MeshStandardMaterial({
       map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.4,
       roughness: 1, side: THREE.DoubleSide,
     })],
     [walk, new THREE.MeshStandardMaterial({
-      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.35,
-      roughness: 0.96, side: THREE.DoubleSide,
+      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.5,
+      roughnessMap: walkTex.bump, roughness: 0.93,
+      envMapIntensity: 0.25, side: THREE.DoubleSide,
     })],
     [curb, new THREE.MeshStandardMaterial({
       map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.3,
@@ -932,10 +963,14 @@ export function buildVegetation(
       }
       canopyGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
+    const leafTex = leafTexture();
+    leafTex.map.repeat.set(3, 3);
+    leafTex.bump.repeat.set(3, 3);
     const canopies = new THREE.InstancedMesh(
       canopyGeo,
       new THREE.MeshStandardMaterial({
-        roughness: 1, flatShading: true, vertexColors: true,
+        roughness: 0.96, vertexColors: true,
+        map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.9,
       }),
       broadleaf.length,
     );
@@ -964,7 +999,9 @@ export function buildVegetation(
       clusterGeo.scale(1.25, 0.62, 1.25);
       const clusters = new THREE.InstancedMesh(
         clusterGeo,
-        new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+        new THREE.MeshStandardMaterial({
+          roughness: 0.95, map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.7,
+        }),
         flowering.length * 3,
       );
       let ci = 0;
@@ -1034,10 +1071,14 @@ export function buildVegetation(
       }
       frondGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
+    const palmLeaf = leafTexture();
+    palmLeaf.map.repeat.set(2, 5);
+    palmLeaf.bump.repeat.set(2, 5);
     const fronds = new THREE.InstancedMesh(
       frondGeo,
       new THREE.MeshStandardMaterial({
-        roughness: 1, flatShading: true, vertexColors: true,
+        roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
+        map: palmLeaf.map, bumpMap: palmLeaf.bump, bumpScale: 0.6,
       }),
       palms.length,
     );
@@ -1251,9 +1292,9 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
     depthWrite: false,
     fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x3e8fc9) },
-      midColor: { value: new THREE.Color(0x8fc6e2) },
-      horizonColor: { value: new THREE.Color(0xcfeaf2) },
+      topColor: { value: new THREE.Color(0x2f7fc4) },
+      midColor: { value: new THREE.Color(0x7fbde4) },
+      horizonColor: { value: new THREE.Color(0xe6eef0) },
       sunDirection: { value: sunDirection.clone().normalize() },
       sunColor: { value: new THREE.Color(0xfff3d6) },
     },
@@ -1272,11 +1313,17 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
       uniform vec3 sunColor;
       varying vec3 vWorldDirection;
       void main() {
-        float h = clamp(vWorldDirection.y, 0.0, 1.0);
-        vec3 sky = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
-        sky = mix(sky, topColor, smoothstep(0.22, 0.85, h));
+        float h = clamp(vWorldDirection.y, -0.08, 1.0);
+        vec3 sky = mix(horizonColor, midColor, smoothstep(-0.02, 0.30, h));
+        sky = mix(sky, topColor, smoothstep(0.20, 0.80, h));
+        // Haze quente colado no horizonte (litoral, sol da manhã).
+        sky = mix(vec3(0.94, 0.90, 0.82), sky, smoothstep(0.0, 0.14, h));
         float sunAmount = max(dot(vWorldDirection, sunDirection), 0.0);
-        sky += sunColor * (pow(sunAmount, 220.0) * 0.85 + pow(sunAmount, 8.0) * 0.16);
+        // Disco solar + auréola em camadas (foto, não degradê).
+        sky += sunColor * (pow(sunAmount, 1400.0) * 3.2
+          + pow(sunAmount, 220.0) * 0.9
+          + pow(sunAmount, 18.0) * 0.28
+          + pow(sunAmount, 4.0) * 0.10);
         // Cúmulos esparsos e achatados: ruído de valor 3 oitavas
         // projetado no plano do céu, só acima do horizonte.
         vec2 cuv = vWorldDirection.xz / (abs(vWorldDirection.y) + 0.22);
@@ -1297,8 +1344,17 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
         }
         float cover = smoothstep(0.62, 0.86, cloud)
           * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.55);
-        vec3 cloudColor = mix(vec3(0.92, 0.95, 0.98), vec3(1.0), sunAmount);
-        sky = mix(sky, cloudColor, cover * 0.82);
+        // Base da nuvem sombreada azul-cinza, topo branco quente:
+        // volume de cúmulo em vez de mancha chapada.
+        float cloudShade = clamp(cloud * 1.25 - 0.35, 0.0, 1.0);
+        vec3 cloudColor = mix(vec3(0.66, 0.72, 0.80), vec3(1.02, 1.0, 0.97),
+          cloudShade);
+        cloudColor += sunColor * pow(sunAmount, 6.0) * 0.18;
+        sky = mix(sky, cloudColor, cover * 0.88);
+        // Dither fino contra banding do gradiente.
+        float dither = fract(sin(dot(gl_FragCoord.xy,
+          vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        sky += dither * 0.006;
         gl_FragColor = vec4(sky, 1.0);
         #include <colorspace_fragment>
       }

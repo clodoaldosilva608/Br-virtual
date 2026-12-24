@@ -398,6 +398,20 @@ function joineryTexture(): SurfaceTexture {
         ctx.fillRect(px + 10, py + 10, 62, 148);
       }
     }
+    // Veio de madeira: linhas verticais onduladas claras/escuras
+    // sobre veneziana e porta (a cor pintada vem do vértice).
+    for (let i = 0; i < 90; i++) {
+      const x0 = random() * size;
+      ctx.strokeStyle = i % 2
+        ? "rgba(80,64,44,0.20)" : "rgba(255,250,238,0.20)";
+      ctx.lineWidth = 1 + random() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      for (let y = 0; y <= size; y += 42) {
+        ctx.lineTo(x0 + Math.sin(y * 0.02 + i) * 3.5, y);
+      }
+      ctx.stroke();
+    }
     for (let i = 0; i < 6000; i++) {
       const shade = 190 + Math.floor(random() * 55);
       ctx.fillStyle = `rgba(${shade},${shade - 5},${shade - 14},0.4)`;
@@ -613,12 +627,20 @@ export function buildBuildings(
       const fresh = new THREE.Color(
         family.fresh[Math.floor(seeded(building.id, 1) * family.fresh.length)],
       );
-      // 62% desbotada (mistura forte com a variante gasta/cal),
-      // resto fresca com leve gasto — nada de cor chapada limpa.
-      wallColor = seeded(building.id, 2) < 0.62
-        ? fresh.lerp(new THREE.Color(family.faded), 0.72)
-            .lerp(CAL, seeded(building.id, 6) * 0.18)
-        : fresh.lerp(CAL, 0.08 + seeded(building.id, 6) * 0.14);
+      // Piloto Etapa 2 (Quatro Cantos/Amparo/Prudente, raio 240 m):
+      // foto real da rua mostra casarão de esquina mais saturado e
+      // vizinho de outra cor; aqui a maioria nasce fresca com gasto
+      // leve. Fora do piloto segue 62% desbotada. Cor por imóvel
+      // continua paleta amostrada da rua, não medição casa a casa
+      // (fonte livre não cobre imóvel a imóvel — ver doc do piloto).
+      const pilot = Math.hypot(
+        centroid[0] - HISTORIC_CENTER.x, centroid[1] - HISTORIC_CENTER.z,
+      ) < 240;
+      const fadedShare = pilot ? 0.34 : 0.62;
+      wallColor = seeded(building.id, 2) < fadedShare
+        ? fresh.lerp(new THREE.Color(family.faded), pilot ? 0.5 : 0.72)
+            .lerp(CAL, seeded(building.id, 6) * 0.14)
+        : fresh.lerp(CAL, 0.04 + seeded(building.id, 6) * 0.10);
       wallColor.offsetHSL(
         (seeded(building.id, 7) - 0.5) * 0.012,
         (seeded(building.id, 8) - 0.5) * 0.05,
@@ -981,8 +1003,9 @@ export function buildBuildings(
     const walls = new THREE.Mesh(
       mergeGeometries(wallGeometries, false)!,
       new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 0.95,
-        map: stucco.map, bumpMap: stucco.bump, bumpScale: 0.35,
+        vertexColors: true, roughness: 0.94,
+        map: stucco.map, bumpMap: stucco.bump, bumpScale: 0.55,
+        roughnessMap: stucco.bump, envMapIntensity: 0.32,
       }),
     );
     walls.castShadow = true;
@@ -991,8 +1014,9 @@ export function buildBuildings(
   }
   const tile = tileTexture();
   group.add(roofs.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.93,
-    map: tile.map, bumpMap: tile.bump, bumpScale: 0.5,
+    vertexColors: true, roughness: 0.9,
+    map: tile.map, bumpMap: tile.bump, bumpScale: 0.85,
+    roughnessMap: tile.bump, envMapIntensity: 0.38,
     side: THREE.DoubleSide,
   })));
   group.add(details.build(new THREE.MeshStandardMaterial({
@@ -1000,14 +1024,16 @@ export function buildBuildings(
   })));
   // Vidro fundido separado: reflexo de céu (env) e roughness
   // baixa, sem contaminar os detalhes foscos.
-  group.add(glazing.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.12, metalness: 0.15,
-    envMapIntensity: 1.5, side: THREE.DoubleSide,
+  group.add(glazing.build(new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.06, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.08,
+    envMapIntensity: 1.7, side: THREE.DoubleSide,
   })));
   const joineryTex = joineryTexture();
   group.add(joinery.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.72, side: THREE.DoubleSide,
-    map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.25,
+    vertexColors: true, roughness: 0.66, side: THREE.DoubleSide,
+    map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.4,
+    roughnessMap: joineryTex.bump, envMapIntensity: 0.45,
   })));
   return group;
 }

@@ -76,7 +76,7 @@ function seeded(seed: number): () => number {
 function addHairAndBeard(rig: Rig): void {
   const random = seeded(20261222);
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x241c16, roughness: 0.88,
+    color: 0xffffff, roughness: 0.72, envMapIntensity: 0.5,
   });
   const curlGeo = new THREE.IcosahedronGeometry(1, 1);
   const center = new THREE.Vector3(0, 0.145, -0.005); // rel. ao osso head
@@ -115,12 +115,17 @@ function addHairAndBeard(rig: Rig): void {
   }
   const hair = new THREE.InstancedMesh(curlGeo, hairMat, curls.length);
   const dummy = new THREE.Object3D();
+  const curlColor = new THREE.Color();
   curls.forEach(({ pos, scale }, i) => {
     dummy.position.copy(pos);
     dummy.rotation.set(random() * 3, random() * 3, random() * 3);
     dummy.scale.set(scale, scale * (0.7 + random() * 0.35), scale);
     dummy.updateMatrix();
     hair.setMatrixAt(i, dummy.matrix);
+    // Variação de tom fio a fio (preto quente a castanho), sem
+    // massa chapada de uma cor só sob o sol.
+    curlColor.setHex(0x241c16).offsetHSL(0, 0, (random() - 0.35) * 0.07);
+    hair.setColorAt(i, curlColor);
   });
   hair.castShadow = true;
   rig.bones.head.add(hair);
@@ -130,7 +135,7 @@ function addHairAndBeard(rig: Rig): void {
   // livre. Coordenadas rel. ao osso head (y=1,50); elipse rente à
   // malha (maxilar x±0,077, frente z≈0,105).
   const beard: { pos: THREE.Vector3; scale: number }[] = [];
-  for (let i = 0; i < 1400 && beard.length < 150; i++) {
+  for (let i = 0; i < 2600 && beard.length < 260; i++) {
     const angle = (random() - 0.5) * 2.6; // 0 = frente (+z), ±1,3 = laterais
     const t = random(); // 0 = linha da bochecha, 1 = queixo
     const cheekY = 0.051 + Math.abs(angle) * 0.015;
@@ -170,6 +175,40 @@ function addHairAndBeard(rig: Rig): void {
     beardMesh.setMatrixAt(i, dummy.matrix);
   });
   rig.bones.head.add(beardMesh);
+
+  // Olhos e sobrancelhas: a textura do GLB borra o olhar de
+  // perto; íris escura com brilho e sobrancelha desenhada por
+  // cima, presos ao head (olhos y≈1,625 rel. 0,125; frente z≈0,10).
+  const irisMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1c130c, roughness: 0.12, clearcoat: 1,
+    envMapIntensity: 1.4,
+  });
+  const browMat = new THREE.MeshStandardMaterial({
+    color: 0x241c16, roughness: 0.85,
+  });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 14, 10), irisMat);
+    eye.scale.set(1.25, 0.82, 0.55);
+    eye.position.set(side * 0.031, 0.125, 0.096);
+    rig.bones.head.add(eye);
+    const brow = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.0035, 0.026, 2, 6), browMat,
+    );
+    brow.rotation.z = Math.PI / 2 - side * 0.14;
+    brow.rotation.y = side * 0.25;
+    brow.position.set(side * 0.032, 0.148, 0.094);
+    rig.bones.head.add(brow);
+  }
+
+  // Brinco pequeno na orelha esquerda (conceito).
+  const earring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.006, 0.0016, 6, 16),
+    new THREE.MeshStandardMaterial({
+      color: 0xd7dde3, roughness: 0.18, metalness: 0.95, envMapIntensity: 2.8,
+    }),
+  );
+  earring.position.set(0.088, 0.088, -0.004);
+  rig.bones.head.add(earring);
 
   // Orelhas (a malha base quase não as tem): achatadas, tom de pele.
   const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.72 });
@@ -342,7 +381,7 @@ function buildRig(geometry: THREE.BufferGeometry, material: THREE.Material): Rig
  */
 function addAccessories(rig: Rig): void {
   const silver = new THREE.MeshStandardMaterial({
-    color: 0xc9ced4, roughness: 0.25, metalness: 0.92,
+    color: 0xd7dde3, roughness: 0.18, metalness: 0.95, envMapIntensity: 1.35,
   });
   // Cordão: tubo fino descendo do pescoço em V rente à camiseta
   // até a cruz no esterno (y≈1,33), fechando atrás do pescoço.
@@ -387,6 +426,12 @@ function addAccessories(rig: Rig): void {
   watchGlass.position.set(0.054, -0.225, -0.040);
   watchGlass.rotation.z = Math.PI / 2;
   rig.bones.forearmL.add(watch, watchFace, watchGlass);
+  // Anel prateado no dedo da mão esquerda (conceito): aro fino
+  // logo abaixo do pulso, acompanhando o forearm como o relógio.
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0115, 0.0028, 8, 20), silver);
+  ring.position.set(0.038, -0.335, -0.038);
+  ring.rotation.set(Math.PI / 2 - 0.12, 0, -0.08);
+  rig.bones.forearmL.add(ring);
   // Pulseira: dois cordões finos justos no pulso direito.
   for (const dy of [-0.008, 0.008]) {
     const bracelet = new THREE.Mesh(
@@ -487,6 +532,29 @@ async function loadFirstMesh(url: string): Promise<THREE.Mesh> {
   return found;
 }
 
+/** Converte o material do GLB p/ físico preservando atlas/ORM. */
+function physicalFromStandard(
+  source: THREE.MeshStandardMaterial,
+  patch: Partial<THREE.MeshPhysicalMaterial>,
+): THREE.MeshPhysicalMaterial {
+  const material = new THREE.MeshPhysicalMaterial();
+  material.map = source.map;
+  material.normalMap = source.normalMap;
+  material.normalScale.copy(source.normalScale);
+  material.roughnessMap = source.roughnessMap;
+  material.metalnessMap = source.metalnessMap;
+  material.aoMap = source.aoMap;
+  material.emissiveMap = source.emissiveMap;
+  material.emissive.copy(source.emissive);
+  material.alphaMap = source.alphaMap;
+  material.color.copy(source.color);
+  material.transparent = source.transparent;
+  material.alphaTest = source.alphaTest;
+  material.side = source.side;
+  Object.assign(material, patch);
+  return material;
+}
+
 /** Substitui o avatar procedural pelo modelo GLB rigado (hero). */
 export async function loadHeroModel(avatar: Avatar): Promise<void> {
   const source = await loadFirstMesh("models/avatar.glb");
@@ -504,12 +572,22 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
     -((box.min.z + box.max.z) / 2) * scale,
   );
   const smoothGeometry = smoothNormals(geometry);
-  const material = (source.material as THREE.MeshStandardMaterial).clone();
   // ORM por região pintado no GLB (tools/customize_models.py):
-  // fatores em 1 para não atenuar pele/tecido/jeans.
-  material.roughness = 1;
-  material.metalness = 1;
-  material.envMapIntensity = 0.30;
+  // fatores em 1 para não atenuar pele/tecido/jeans. Sheen contido
+  // (material único: pele, camiseta e jeans) simula espalhamento
+  // de pele/tecido sob sol; env compensa o environmentIntensity
+  // global do main.
+  const material = physicalFromStandard(
+    source.material as THREE.MeshStandardMaterial,
+    {
+      roughness: 1, metalness: 1, envMapIntensity: 0.85,
+      sheen: 0.35, sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0xf3e6d4),
+      clearcoat: 0.06, clearcoatRoughness: 0.5,
+    },
+  );
+  if (material.map) material.map.anisotropy = 8;
+  if (material.roughnessMap) material.roughnessMap.anisotropy = 4;
   const rig = buildRig(smoothGeometry, material);
   addAccessories(rig);
   addHairAndBeard(rig);
@@ -688,9 +766,8 @@ function plateTexture(): THREE.CanvasTexture {
   ctx.strokeStyle = "#9aa3ab";
   ctx.lineWidth = 4;
   ctx.strokeRect(3, 3, 250, 78);
-  ctx.fillStyle = "#232a33";
-  ctx.font = "800 40px system-ui, sans-serif";
-  ctx.fillText("OLV·2026", 128, 64);
+  // Placa em branco como no conceito do dono (sem número inventado):
+  // só faixa azul e moldura, campo vazio.
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -751,15 +828,15 @@ function buildCarDetails(): THREE.Group {
   const group = new THREE.Group();
   const trim = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.6 });
   const paint = new THREE.MeshPhysicalMaterial({
-    color: 0xb4141c, roughness: 0.30, metalness: 0.08,
-    clearcoat: 1, clearcoatRoughness: 0.18, envMapIntensity: 0.95,
+    color: 0xc0161e, roughness: 0.26, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 2.2,
   });
   const chrome = new THREE.MeshStandardMaterial({
-    color: 0xd7dde3, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.2,
+    color: 0xd7dde3, roughness: 0.16, metalness: 0.92, envMapIntensity: 2.8,
   });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0xe8f0f4, roughness: 0.05, metalness: 0, transparent: true,
-    opacity: 0.30, clearcoat: 1, envMapIntensity: 1.25, depthWrite: false,
+    opacity: 0.22, clearcoat: 1, envMapIntensity: 2.6, depthWrite: false,
   });
   const bulbMat = new THREE.MeshStandardMaterial({
     color: 0xf2ead2, emissive: 0xffe9a8, emissiveIntensity: 0.35, roughness: 0.35,
@@ -769,7 +846,7 @@ function buildCarDetails(): THREE.Group {
   });
   const tailMat = new THREE.MeshPhysicalMaterial({
     color: 0x8c1510, emissive: 0xa81c12, emissiveIntensity: 0.28,
-    roughness: 0.18, clearcoat: 1, envMapIntensity: 1.1,
+    roughness: 0.16, clearcoat: 1, envMapIntensity: 2.2,
   });
   const amberMat = new THREE.MeshStandardMaterial({
     color: 0xc47e28, emissive: 0xb96a14, emissiveIntensity: 0.25, roughness: 0.35,
@@ -1004,8 +1081,8 @@ function buildCarDetails(): THREE.Group {
   // Vidros com formato certo e reflexo de ambiente.
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e303e, roughness: 0.06, metalness: 0,
-    transparent: true, opacity: 0.58, depthWrite: false,
-    side: THREE.DoubleSide, clearcoat: 1, envMapIntensity: 1.3,
+    transparent: true, opacity: 0.44, depthWrite: false,
+    side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 2.6,
   });
   // Para-brisa rente à superfície: base (y1,06 z0,98) -> topo
   // (y1,50 z0,22); sem moldura em caixa (a vedação já está na
@@ -1056,7 +1133,10 @@ function buildCarDetails(): THREE.Group {
   group.add(rearArm, rearBlade);
 
   group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) obj.castShadow = true;
+    if (obj instanceof THREE.Mesh) {
+      const material = obj.material as THREE.Material;
+      obj.castShadow = !material.transparent;
+    }
   });
   return group;
 }
@@ -1091,12 +1171,18 @@ export async function loadCarModel(car: Car): Promise<void> {
     throw new Error(`GLB do carro: escala/recentro fora do esperado (${fittedSize.x.toFixed(2)}x${fittedSize.y.toFixed(2)}x${fittedSize.z.toFixed(2)})`);
   }
   const smoothGeometry = smoothNormals(geometry);
-  const material = (source.material as THREE.MeshStandardMaterial).clone();
   // ORM por região (pintura/plástico/lente) já vem no GLB.
-  material.roughness = 1;
-  material.metalness = 1;
-  material.envMapIntensity = 0.95;
-  material.alphaTest = 0.5; // vidros recortados no alpha da textura
+  // Clearcoat 0,7 dá o verniz da pintura vermelha do conceito sem
+  // envernizar plástico/lente; env compensa o global do main.
+  const material = physicalFromStandard(
+    source.material as THREE.MeshStandardMaterial,
+    {
+      roughness: 1, metalness: 1, envMapIntensity: 2.1,
+      alphaTest: 0.5, // vidros recortados no alpha da textura
+      clearcoat: 0.7, clearcoatRoughness: 0.12,
+    },
+  );
+  if (material.map) material.map.anisotropy = 8;
   const body = new THREE.Mesh(smoothGeometry, material);
   body.castShadow = true;
 

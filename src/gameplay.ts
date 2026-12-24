@@ -823,15 +823,15 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
   const skinColor = style.skin ?? 0x8a5638;
   const shirtColor = style.shirt ?? 0xefe9dd;
   const pantsColor = style.pants ?? 0x4a6f96;
-  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.58 });
+  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62, envMapIntensity: 0.45 });
   const tattooSkin = new THREE.MeshStandardMaterial({
-    map: tattooTexture(hex(skinColor)), roughness: 0.58,
+    map: tattooTexture(hex(skinColor)), roughness: 0.62, envMapIntensity: 0.45,
   });
   const shirt = new THREE.MeshStandardMaterial({
-    map: fabricTexture(hex(shirtColor), "rgba(0,0,0,0)"), roughness: 0.94,
+    map: fabricTexture(hex(shirtColor), "rgba(0,0,0,0)"), roughness: 0.92, envMapIntensity: 0.35,
   });
   const pants = hero
-    ? new THREE.MeshStandardMaterial({ map: denimTexture(), roughness: 0.95 })
+    ? new THREE.MeshStandardMaterial({ map: denimTexture(), roughness: 0.93, envMapIntensity: 0.35 })
     : new THREE.MeshStandardMaterial({
         map: fabricTexture(hex(pantsColor), "rgba(240,200,120,0.55)"), roughness: 0.95,
       });
@@ -839,7 +839,7 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
   const hairMat = mat(style.hair ?? 0x17110d, 0.92);
   const dark = mat(0x17110c, 0.45);
   const silver = new THREE.MeshStandardMaterial({
-    color: 0xc9ced4, roughness: 0.28, metalness: 0.9,
+    color: 0xd6dbe1, roughness: 0.22, metalness: 0.92, envMapIntensity: 2.8,
   });
 
   // Tronco: camiseta solta, ombros, barra na altura do quadril.
@@ -948,7 +948,7 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
     const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.014, 0.016), hairMat);
     mustache.position.set(0, 0.082, 0.104);
     const earring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0035, 6, 14), silver);
-    earring.position.set(-0.104, 0.104, 0.004);
+    earring.position.set(0.104, 0.104, 0.004);
     earring.rotation.y = Math.PI / 2;
     headGroup.add(beard, beardCut, mustache, earring);
     headGroup.add(lips); // lábios por cima da barba
@@ -986,7 +986,10 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
 
   // Membro em dois segmentos (ombro/cotovelo, quadril/joelho).
   const makeArm = (side: number) => {
-    const isRight = side > 0;
+    // Frente +z, sistema destro: direita anatômica = -x (igual ao
+    // GLB em models.ts e ao cockpit). Antes side>0 punha tatuagem
+    // no braço esquerdo e relógio/anel no direito.
+    const isRight = side < 0;
     const armSkin = hero && isRight ? tattooSkin : skin;
     const shoulder = new THREE.Group();
     shoulder.position.set(side * 0.238, 1.455, 0);
@@ -1309,7 +1312,7 @@ function clusterTexture(): THREE.CanvasTexture {
   ctx.fillText("42 318 km", 256, 150);
   ctx.fillStyle = "#8fa3b0";
   ctx.font = "500 16px system-ui, sans-serif";
-  ctx.fillText("OLV·2026", 256, 178);
+  // placa em branco (conceito do dono, sem número inventado)
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -1609,7 +1612,7 @@ export function buildCockpit(): {
   // (steeringWheel.rotation.z) sem o main precisar fazer nada; o
   // trecho restante do braço fica fixo, com esfera de articulação
   // cobrindo a emenda na posição neutra.
-  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.58 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.62, envMapIntensity: 0.45 });
   const tattooSkin = new THREE.MeshStandardMaterial({
     map: tattooTexture("#8a5638"), roughness: 0.58,
   });
@@ -1872,7 +1875,7 @@ function plateTexture(): THREE.CanvasTexture {
   ctx.fillStyle = "#3c4652";
   ctx.font = "800 42px system-ui, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("OLV·2026", 128, 58);
+  // placa em branco (conceito do dono, sem número inventado)
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
