@@ -24,6 +24,9 @@
           <strong id="street">Sítio Histórico</strong>
           <span id="coords"></span>
         </div>
+        <button id="btn-aerial" type="button" aria-pressed="false">
+          Vista aérea
+        </button>
         <button
           id="panel-toggle"
           type="button"
@@ -49,7 +52,7 @@
         </label>
         <div class="row">
           <button id="mode" type="button">Modo: andar</button>
-          <button id="top" type="button">Vista de cima</button>
+          <button id="top" type="button">Vista aérea — mapa inteiro</button>
           <button id="labels-toggle" type="button">Rótulos: sim</button>
           <button id="pins-toggle" type="button">Pontos: sim</button>
           <button id="camera-toggle" type="button">Câmera: 3ª pessoa longe</button>
@@ -62,7 +65,10 @@
             <b>Espaço</b> pula (segurar pula mais alto) · arraste para olhar ·
             roda do mouse aproxima · <b>C</b> troca a câmera (3ª pessoa perto →
             ombro → 1ª pessoa → 3ª pessoa longe) · <b>E</b> entra/sai de prédio
-            e do carro · <b>F</b> voa (Q/E desce/sobe).<br />
+            e do carro · <b>F</b> ou botão <b>Vista aérea</b> abre o mapa
+            inteiro de cima: arraste para navegar, pinça/roda aproxima até a
+            rua, <b>Descer aqui</b> pousa o avatar no centro da vista,
+            <b>Esc</b>/<b>F</b> volta.<br />
             <b>Dirigindo:</b> <b>W</b> acelera · <b>S</b> freia e depois engata a
             ré · <b>A/D</b> vira · <b>Espaço</b> freio de mão · <b>C</b> troca a
             câmera (externa → interior → capô) · <b>E</b> sai do carro.<br />
@@ -76,6 +82,13 @@
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
       </section>
 
+      <div id="aerial-bar" aria-label="Vista aérea">
+        <button id="aerial-all" type="button">Mapa inteiro</button>
+        <button id="aerial-drop" type="button">Descer aqui</button>
+        <button id="aerial-north" type="button">Norte ↑</button>
+        <button id="aerial-exit" type="button">Voltar ao avatar</button>
+      </div>
+      <div id="tiles-debug" hidden></div>
       <div id="joystick" aria-label="Joystick para andar"><div id="joystick-knob"></div></div>
       <div id="touch-actions" aria-label="Ações">
         <button id="btn-interact" type="button">Entrar</button>

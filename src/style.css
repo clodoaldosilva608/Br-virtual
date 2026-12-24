@@ -151,7 +151,7 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
     left: 8px; right: 8px; gap: 8px;
   }
   #hud > div { padding: 10px 12px; border-radius: 14px; }
-  #hud > div:first-child { max-width: calc(100vw - 80px); }
+  #hud > div:first-child { max-width: calc(100vw - 230px); }
   .eyebrow { font-size: 9px; }
   h1 { font-size: 24px; }
   #stats { font-size: 11px; }
@@ -353,4 +353,42 @@ button:hover { background: #fff2e9; border-color: #f0a17d; }
 }
 @media (pointer: coarse) and (max-width: 760px) {
   body.car-mode #speed { bottom: calc(252px + env(safe-area-inset-bottom)); }
+}
+
+/* Fase 4.0 — vista aérea: botão sempre visível no HUD (fora do
+   painel, que no celular nasce fechado) + barra de ações aérea. */
+#btn-aerial {
+  pointer-events: auto; flex: none; min-height: 48px;
+  padding: 10px 18px; font-size: 15px;
+  background: rgba(23,54,93,.92); color: white; border-color: transparent;
+}
+#btn-aerial.active { background: #d94f26; }
+#aerial-bar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 8;
+  display: none; gap: 8px; flex-wrap: wrap; justify-content: center;
+  max-width: calc(100vw - 16px);
+}
+body.aerial-mode #aerial-bar { display: flex; }
+#aerial-bar button {
+  min-height: 48px; padding: 10px 16px; font-size: 14px;
+  background: rgba(255,255,255,.94);
+}
+#aerial-drop { background: #17365d; color: white; border-color: transparent; }
+body.aerial-mode #joystick,
+body.aerial-mode #touch-actions,
+body.aerial-mode #car-controls,
+body.aerial-mode #landmarks,
+body.aerial-mode #car-chip { display: none !important; }
+#tiles-debug {
+  position: fixed; left: 8px; top: calc(128px + env(safe-area-inset-top));
+  z-index: 9; padding: 8px 10px; border-radius: 10px;
+  background: rgba(10,20,35,.85); color: #cfe8ff;
+  font: 12px/1.5 ui-monospace, monospace; white-space: pre;
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  #btn-aerial { min-height: 48px; padding: 10px 14px; font-size: 14px; }
+  #aerial-bar { bottom: calc(58px + env(safe-area-inset-bottom)); }
+  #aerial-bar button { min-height: 48px; padding: 10px 12px; font-size: 13px; }
 }
