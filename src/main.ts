@@ -30,7 +30,8 @@ interface World {
     title: string; bbox: number[];
     origin: { lat: number; lon: number };
     attribution: string[];
-    stats: { buildings: number; roads: number; areas: number; pois: number; namedRoads: number };
+    stats: { buildings: number; roads: number; areas: number; pois: number; namedRoads: number;
+      refino1?: { derivedFiles?: string[] } };
   };
   terrain: {
     grid: number; minX: number; maxX: number; minZ: number; maxZ: number;
@@ -493,6 +494,20 @@ async function main(): Promise<void> {
       world.landmarks.push(
         ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)),
       );
+      // Refino 1: edificações derivadas do nDSM PE3D, em arquivos
+      // fatiados listados nos stats da expansão (fallback: sem eles
+      // o mundo abre só com planta OSM).
+      const derivedFiles = exp.meta.stats.refino1?.derivedFiles ?? [];
+      const derivedRes = await Promise.all(
+        derivedFiles.map((f) => fetch(`/data/${f}`)),
+      );
+      for (const res of derivedRes) {
+        if (!res.ok) continue;
+        const part = (await res.json()) as { buildings: Building[] };
+        world.buildings.push(
+          ...part.buildings.filter((b) => !buildingIds.has(b.id)),
+        );
+      }
       world.terrain = (await terRes.json()) as World["terrain"];
       world.meta.bbox = exp.meta.bbox;
       world.meta.stats = {
@@ -1146,6 +1161,29 @@ async function main(): Promise<void> {
       player.position.set(place.x, 0, place.z);
       camDist = THREE.MathUtils.clamp(distance, 5, 60);
     }
+    // Ponto de landmark/POI pode cair dentro de edificação derivada
+    // do LiDAR (Refino 1: centroide de bairro sobre casa real).
+    // Procura em espiral o ponto livre mais perto antes de pousar.
+    if (collision.buildingAt(player.position.x, player.position.z)) {
+      const ox = player.position.x, oz = player.position.z;
+      outer: for (let r = 2; r <= 42; r += 2) {
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
+          const nx = ox + Math.cos(a) * r, nz = oz + Math.sin(a) * r;
+          // livre com folga de 3 m (não pousar no beco entre casas)
+          const clear = !collision.buildingAt(nx, nz) &&
+            [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
+              const aa = (k / 8) * Math.PI * 2;
+              return !collision.buildingAt(
+                nx + Math.cos(aa) * 3, nz + Math.sin(aa) * 3);
+            });
+          if (clear) {
+            player.position.x = nx; player.position.z = nz;
+            break outer;
+          }
+        }
+      }
+    }
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
     player.position.y = surfaceY(player.position.x, player.position.z);
@@ -1523,6 +1561,29 @@ async function main(): Promise<void> {
     const side = new THREE.Vector3(1, 0, 0)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), car.group.rotation.y);
     player.position.copy(car.group.position).addScaledVector(side, 2.2);
+    // Ponto de landmark/POI pode cair dentro de edificação derivada
+    // do LiDAR (Refino 1: centroide de bairro sobre casa real).
+    // Procura em espiral o ponto livre mais perto antes de pousar.
+    if (collision.buildingAt(player.position.x, player.position.z)) {
+      const ox = player.position.x, oz = player.position.z;
+      outer: for (let r = 2; r <= 42; r += 2) {
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
+          const nx = ox + Math.cos(a) * r, nz = oz + Math.sin(a) * r;
+          // livre com folga de 3 m (não pousar no beco entre casas)
+          const clear = !collision.buildingAt(nx, nz) &&
+            [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
+              const aa = (k / 8) * Math.PI * 2;
+              return !collision.buildingAt(
+                nx + Math.cos(aa) * 3, nz + Math.sin(aa) * 3);
+            });
+          if (clear) {
+            player.position.x = nx; player.position.z = nz;
+            break outer;
+          }
+        }
+      }
+    }
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
     player.position.y = surfaceY(player.position.x, player.position.z);
