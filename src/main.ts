@@ -802,12 +802,21 @@ async function main(): Promise<void> {
     car.cockpit.visible = visible;
     for (const arm of cockpitArmCache.arms) arm.visible = visible;
   };
+  // FOV do interior mais aberto (62° desktop, 70° retrato):
+  // com 55° o volante/mãos caíam na borda inferior, atrás dos
+  // chips do HUD, e os mostradores não cabiam na abertura do aro.
+  const applyCarCamProjection = (): void => {
+    camera.near = carCam === "interior" ? 0.08 : 0.5;
+    camera.fov = carCam === "interior"
+      ? (camera.aspect < 1 ? 70 : 62)
+      : 55;
+    camera.updateProjectionMatrix();
+  };
   const toggleCarCam = (): void => {
     if (mode !== "carro") return;
     carCam = carCam === "interior" ? "externa" : "interior";
     // Painel/volante ficam a menos de 0,5 m do olho do motorista.
-    camera.near = carCam === "interior" ? 0.08 : 0.5;
-    camera.updateProjectionMatrix();
+    applyCarCamProjection();
     lookYaw = 0;
     lookPitch = 0;
     updateCameraButtons();
@@ -870,6 +879,7 @@ async function main(): Promise<void> {
   // câmera nascer dentro do telhado no spawn/teleporte.
   const safeCameraDist = (
     focus: THREE.Vector3, dir: THREE.Vector3, wanted: number,
+    margin = 0.9,
   ): number => {
     const step = 0.35;
     const sideX = -dir.z, sideZ = dir.x;
@@ -881,7 +891,10 @@ async function main(): Promise<void> {
       if (py < surfaceY(px, pz) + 0.45) {
         return Math.max(1.1, d - step - 0.3);
       }
-      for (const lateral of [0, -0.45, 0.45]) {
+      // Margem lateral padrão 0,9 m (era 0,45): com 0,45 o eixo
+      // passava livre mas a parede da esquina, colada ao frustum,
+      // ocupava o terço esquerdo da tela no spawn.
+      for (const lateral of [0, -margin / 2, margin / 2, -margin, margin]) {
         const hit = collision.buildingAt(
           px + (sideX / sideLen) * lateral,
           pz + (sideZ / sideLen) * lateral,
@@ -1291,8 +1304,7 @@ async function main(): Promise<void> {
     player.visible = true;
     carSpeed = 0;
     carCam = "externa";
-    camera.near = 0.5;
-    camera.updateProjectionMatrix();
+    applyCarCamProjection(); // restaura near e FOV externos
     modeButton.textContent = "Modo: andar";
     speedEl.style.display = "none";
     updateCameraButtons();
@@ -1507,6 +1519,72 @@ async function main(): Promise<void> {
     0,
     params.get("yaw") ? Number(params.get("yaw")) : undefined,
   );
+  // Enquadramento do spawn: o yaw alinhado ao carro punha a
+  // câmera colada à esquina de um prédio e a parede ocupava o
+  // terço esquerdo. Busca yaw/pitch/distância próximos que
+  // mantenham avatar+carro no quadro (limite menor no retrato,
+  // FOV horizontal estreito) maximizando a folga da câmera e do
+  // segmento até prédios; o resultado vira camYaw/camPitch/
+  // camDist para a câmera de terceira pessoa continuar dali.
+  if (!params.has("place") && !params.has("yaw") && !params.has("mode")) {
+    const focus = player.position.clone();
+    focus.y += 1.75;
+    const maxCarAngle = camera.aspect < 1 ? 0.20 : 0.55;
+    const clearanceAt = (pos: THREE.Vector3): number => {
+      for (let r = 0.5; r <= 3.01; r += 0.5) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const hit = collision.buildingAt(
+            pos.x + Math.cos(a) * r, pos.z + Math.sin(a) * r,
+          );
+          if (hit && pos.y < hit.base + hit.height + 0.6) return r - 0.5;
+        }
+      }
+      return 3;
+    };
+    let best: { yaw: number; pitch: number; dist: number; score: number } | null = null;
+    for (const yawOff of [0, -0.12, 0.12, -0.24, 0.24, -0.36, 0.36, -0.5, 0.5]) {
+      for (const pitch of [0.34, 0.44, 0.54]) {
+        for (const wanted of [13, 16, 19]) {
+          const yaw = camYaw + yawOff;
+          const dir = new THREE.Vector3(
+            Math.sin(yaw) * Math.cos(pitch),
+            Math.sin(pitch),
+            Math.cos(yaw) * Math.cos(pitch),
+          );
+          const dist = safeCameraDist(focus, dir, wanted, 1.3);
+          if (dist < 7) continue;
+          const pos = focus.clone().addScaledVector(dir, dist);
+          const toAvatar = player.position.clone().sub(pos);
+          const toCar = car.group.position.clone().sub(pos);
+          toAvatar.y = 0; toCar.y = 0;
+          if (toAvatar.angleTo(toCar) > maxCarAngle) continue;
+          const score = clearanceAt(pos) * 2
+            + Math.min(dist, 16) * 0.25
+            - Math.abs(yawOff) * 3 - pitch * 1.5
+            - (dist < wanted ? 1.5 : 0);
+          if (!best || score > best.score) {
+            best = { yaw, pitch, dist, score };
+          }
+        }
+      }
+    }
+    if (best) {
+      camYaw = best.yaw;
+      camPitch = best.pitch;
+      camDist = best.dist;
+      const dir = new THREE.Vector3(
+        Math.sin(camYaw) * Math.cos(camPitch),
+        Math.sin(camPitch),
+        Math.cos(camYaw) * Math.cos(camPitch),
+      );
+      camera.position.copy(focus).addScaledVector(dir, camDist);
+      const floor = surfaceY(camera.position.x, camera.position.z) + 0.7;
+      if (camera.position.y < floor) camera.position.y = floor;
+      camera.lookAt(focus);
+      player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+    }
+  }
   const wantedMode = params.get("mode");
   if (wantedMode === "fly") {
     toggleFly();
@@ -1523,8 +1601,7 @@ async function main(): Promise<void> {
     enterCar();
     if (params.get("cam") === "interior") {
       carCam = "interior";
-      camera.near = 0.08;
-      camera.updateProjectionMatrix();
+      applyCarCamProjection();
       updateCameraButtons();
       updateCockpitArms();
     }
@@ -1697,18 +1774,26 @@ async function main(): Promise<void> {
     }
 
     if (mode === "carro" && carCam === "interior") {
+      // Resize pode cruzar o limiar retrato/paisagem do FOV.
+      const wantedFov = camera.aspect < 1 ? 70 : 62;
+      if (camera.fov !== wantedFov) {
+        camera.fov = wantedFov;
+        camera.updateProjectionMatrix();
+      }
       car.group.updateMatrixWorld();
-      // Olho um pouco mais alto e olhar levemente mais para baixo:
-      // o quadro de instrumentos (subido em buildCockpit) aparece
-      // pela abertura superior do volante, sem esconder a rua.
-      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.31, -0.20));
+      // Olho recuado (z=-0,30) e olhar ~7° para baixo, casados
+      // com cluster/volante de buildCockpit (contando o offset
+      // -0,038 do cockpit no GLB): velocímetro e conta-giros
+      // inteiros pela abertura do aro, mãos dentro do quadro
+      // acima dos chips do HUD e rua visível sobre a capela.
+      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.29, -0.30));
       // Sinal do lookYaw: arrastar para a direita olha para a
       // direita (-x local; motorista fica em +x). Com -sin o olhar
       // ia para o lado contrário do arrasto.
       const target = car.group.localToWorld(new THREE.Vector3(
         0.38 + Math.sin(lookYaw) * 9,
-        1.32 + Math.tan(lookPitch) * 9 - 0.55,
-        -0.20 + Math.cos(lookYaw) * 9,
+        1.29 + Math.tan(lookPitch) * 9 - 1.15,
+        -0.30 + Math.cos(lookYaw) * 9,
       ));
       camera.position.copy(eye);
       camera.lookAt(target);
