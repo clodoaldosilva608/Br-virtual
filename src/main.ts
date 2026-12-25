@@ -33,12 +33,14 @@ interface World {
     origin: { lat: number; lon: number };
     attribution: string[];
     stats: { buildings: number; roads: number; areas: number; pois: number; namedRoads: number;
-      refino1?: { derivedFiles?: string[] } };
+      refino1?: { derivedFiles?: string[] };
+      eixo?: { derivedFiles?: string[] } };
   };
   terrain: {
-    grid: number; minX: number; maxX: number; minZ: number; maxZ: number;
+    grid: number; gridX?: number; gridY?: number;
+    minX: number; maxX: number; minZ: number; maxZ: number;
     heights: number[];
-  };
+  } | null;
   buildings: Building[]; roads: Road[]; areas: Area[];
   pois: Place[]; landmarks: Place[];
 }
@@ -177,7 +179,7 @@ scene.add(sun);
 scene.add(sun.target);
 
 function buildTerrain(world: World): THREE.Mesh {
-  const t = world.terrain;
+  const t = world.terrain!;
   const width = t.maxX - t.minX;
   const depth = t.maxZ - t.minZ;
   // Refino 3: malha cheia tambem no celular. A metade da
@@ -189,8 +191,11 @@ function buildTerrain(world: World): THREE.Mesh {
   // camada base e ~5 MB de atributos; a qualidade adaptativa
   // protege o FPS baixando pixelRatio/sombra antes.
   const step = 1;
-  const segments = Math.floor((t.grid - 1) / step);
-  const geometry = new THREE.PlaneGeometry(width, depth, segments, segments);
+  const gridX = t.gridX ?? t.grid;
+  const gridY = t.gridY ?? t.grid;
+  const segmentsX = Math.floor((gridX - 1) / step);
+  const segmentsY = Math.floor((gridY - 1) / step);
+  const geometry = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsY);
   geometry.rotateX(-Math.PI / 2);
   const position = geometry.attributes.position;
   const colors = new Float32Array(position.count * 3);
@@ -231,13 +236,13 @@ function buildTerrain(world: World): THREE.Mesh {
       hash2(ix + 1, iz + 1) * ux * uz;
   };
 
-  const rowVerts = segments + 1;
-  const cellX = (t.maxX - t.minX) / (t.grid - 1);
-  const cellZ = (t.maxZ - t.minZ) / (t.grid - 1);
+  const rowVerts = segmentsX + 1;
+  const cellX = (t.maxX - t.minX) / (gridX - 1);
+  const cellZ = (t.maxZ - t.minZ) / (gridY - 1);
   for (let i = 0; i < position.count; i++) {
     const row = Math.floor(i / rowVerts);
     const col = i % rowVerts;
-    const h = t.heights[(row * step) * t.grid + col * step];
+    const h = t.heights[(row * step) * gridX + col * step];
     const wx = position.getX(i) + centerX;
     const wz = position.getZ(i) + centerZ;
     // Leito visual: celula de estuario/mar do MDT oscila entre
@@ -248,12 +253,12 @@ function buildTerrain(world: World): THREE.Mesh {
     position.setXYZ(i, wx,
       h < 0.35 ? Math.min(h, 0.12) : h, wz);
     // Declive local (vizinhos da grade) para rocha/terra exposta.
-    const gx = Math.min(t.grid - 2, Math.max(1, col * step));
-    const gz = Math.min(t.grid - 2, Math.max(1, row * step));
+    const gx = Math.min(gridX - 2, Math.max(1, col * step));
+    const gz = Math.min(gridY - 2, Math.max(1, row * step));
     const slope = Math.hypot(
-      (t.heights[gz * t.grid + gx + 1] - t.heights[gz * t.grid + gx - 1]) /
+      (t.heights[gz * gridX + gx + 1] - t.heights[gz * gridX + gx - 1]) /
         (2 * cellX),
-      (t.heights[(gz + 1) * t.grid + gx] - t.heights[(gz - 1) * t.grid + gx]) /
+      (t.heights[(gz + 1) * gridX + gx] - t.heights[(gz - 1) * gridX + gx]) /
         (2 * cellZ),
     );
     const patch = noise2(wx, wz, 180) * 0.65 + noise2(wx, wz, 45) * 0.35;
@@ -578,18 +583,20 @@ function buildAreas(
   // terra firme, profundidade real tinge o raso, espuma nasce na
   // cota zero da costa de verdade e a borda do plano desbota na
   // neblina. Um draw call, sem textura externa.
-  const t = world.terrain;
+  const t = world.terrain!;
   // Altura codificada em byte na faixa [-3, 9] m (passo de 4,7 cm,
   // filtro linear em qualquer GPU; acima de 9 m e terra firme e o
   // valor exato nao importa para o mar).
-  const heightData = new Uint8Array(t.grid * t.grid);
+  const gridX = t.gridX ?? t.grid;
+  const gridY = t.gridY ?? t.grid;
+  const heightData = new Uint8Array(gridX * gridY);
   for (let i = 0; i < t.heights.length; i++) {
     heightData[i] = Math.round(
       (THREE.MathUtils.clamp(t.heights[i], -3, 9) + 3) / 12 * 255,
     );
   }
   const heightTex = new THREE.DataTexture(
-    heightData, t.grid, t.grid, THREE.RedFormat, THREE.UnsignedByteType,
+    heightData, gridX, gridY, THREE.RedFormat, THREE.UnsignedByteType,
   );
   heightTex.magFilter = THREE.LinearFilter;
   heightTex.minFilter = THREE.LinearFilter;
@@ -722,69 +729,124 @@ async function main(): Promise<void> {
   let derivedFiles: string[] = [];
   const knownBuildingIds = new Set<number>();
 
-  // Fase 4.1 — eixo Salgadinho + orla de Olinda (dados PE3D novos +
-  // OSM, gerados por tools/pe3d_tiles.py; manifesto de tiles 256 m em
-  // /data/tiles-4-1-manifest.json). O trecho novo entra como camada
-  // sobre o mundo atual: prédios/vias deduplicados por id OSM,
-  // terreno substituído pela grade expandida do MDT. Se os arquivos
-  // da expansão faltarem, o mundo atual abre igual (fallback).
-  try {
-    const [expRes, terRes] = await Promise.all([
-      fetch("/data/olinda-orla-salgadinho.json"),
-      fetch("/data/terrain-4-1.json"),
-    ]);
-    if (expRes.ok && terRes.ok) {
+  // Camadas de expansão em lista, da mais antiga para a mais nova:
+  // Fase 4.1 (Salgadinho/orla) e eixo Encruzilhada/Campo Grande/
+  // Arruda/Aflitos. Cada camada é opcional: se faltar ou falhar, o
+  // mundo já carregado abre igual (fallback por camada). O terreno
+  // válido é o da última camada que trouxer terreno (bbox maior).
+  // Dedupe por id+geometria: objeto cortado na costura entre camadas
+  // mantém os dois trechos (mesmo id OSM, geometria diferente), sem
+  // duplicar o objeto idêntico já publicado.
+  const centroid2 = (poly: [number, number][]): [number, number] => [
+    poly.reduce((sum, p) => sum + p[0], 0) / poly.length,
+    poly.reduce((sum, p) => sum + p[1], 0) / poly.length,
+  ];
+  const sameGeometry = (
+    poly: [number, number][],
+    existing: Map<number, [number, number][][]>,
+    id: number,
+  ): boolean => {
+    const list = existing.get(id);
+    if (!list) return false;
+    const [cx, cz] = centroid2(poly);
+    return list.some((other) => {
+      const [ox, oz] = centroid2(other);
+      return Math.hypot(cx - ox, cz - oz) < 2;
+    });
+  };
+  const expansions = [
+    { data: "/data/olinda-orla-salgadinho.json",
+      terrain: "/data/terrain-4-1.json" },
+    { data: "/data/recife-eixo-encruzilhada-arruda.json",
+      terrain: "/data/terrain-eixo.json" },
+  ];
+  for (const layer of expansions) {
+    try {
+      const [expRes, terRes] = await Promise.all([
+        fetch(layer.data), fetch(layer.terrain),
+      ]);
+      if (!expRes.ok) continue;
       const exp = (await expRes.json()) as World;
-      const buildingIds = new Set(world.buildings.map((b) => b.id));
-      world.buildings.push(
-        ...exp.buildings.filter((b) => !buildingIds.has(b.id)),
-      );
-      const roadIds = new Set(world.roads.map((r) => r.id));
-      world.roads.push(...exp.roads.filter((r) => !roadIds.has(r.id)));
-      world.areas.push(...exp.areas);
+      const buildingGeoms = new Map<number, [number, number][][]>();
+      for (const b of world.buildings) {
+        const list = buildingGeoms.get(b.id) ?? [];
+        list.push(b.polygon);
+        buildingGeoms.set(b.id, list);
+      }
+      world.buildings.push(...exp.buildings.filter(
+        (b) => !sameGeometry(b.polygon, buildingGeoms, b.id)));
+      const roadGeoms = new Map<number, [number, number][][]>();
+      for (const r of world.roads) {
+        const list = roadGeoms.get(r.id) ?? [];
+        list.push(r.points.map((p) => [p[0], p[2]] as [number, number]));
+        roadGeoms.set(r.id, list);
+      }
+      world.roads.push(...exp.roads.filter((r) => !sameGeometry(
+        r.points.map((p) => [p[0], p[2]] as [number, number]),
+        roadGeoms, r.id)));
+      const areaKeys = new Set(world.areas.map((a) => {
+        const [cx, cz] = centroid2(a.polygon);
+        return `${a.kind}|${a.name}|${Math.round(cx / 25)}|${Math.round(cz / 25)}`;
+      }));
+      world.areas.push(...exp.areas.filter((a) => {
+        const [cx, cz] = centroid2(a.polygon);
+        const key = `${a.kind}|${a.name}|${Math.round(cx / 25)}|${Math.round(cz / 25)}`;
+        if (areaKeys.has(key)) return false;
+        areaKeys.add(key);
+        return true;
+      }));
       const poiIds = new Set(world.pois.map((p) => p.id));
       world.pois.push(...exp.pois.filter((p) => !poiIds.has(p.id)));
       const landmarkNames = new Set(world.landmarks.map((l) => l.name));
       world.landmarks.push(
-        ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)),
-      );
-      // Refino 1: só registra os arquivos dos derivados aqui; o
-      // download/parse acontece depois do primeiro frame
-      // (loadDerivedBuildings), sem travar a abertura.
-      derivedFiles = exp.meta.stats.refino1?.derivedFiles ?? [];
-      for (const b of world.buildings) knownBuildingIds.add(b.id);
-      world.terrain = (await terRes.json()) as World["terrain"];
-      world.meta.bbox = exp.meta.bbox;
-      world.meta.stats = {
-        buildings: world.buildings.length,
-        roads: world.roads.length,
-        areas: world.areas.length,
-        pois: world.pois.length,
-        namedRoads: world.roads.filter((r) => r.name).length,
-      };
-      // Citação obrigatória dos termos PE3D, visível nos créditos.
+        ...exp.landmarks.filter((l) => !landmarkNames.has(l.name)));
+      // Derivados (Refino 1 e eixo) só registram os arquivos aqui;
+      // download/parse depois do primeiro frame, em segundo plano.
+      for (const file of [
+        ...(exp.meta.stats.refino1?.derivedFiles ?? []),
+        ...(exp.meta.stats.eixo?.derivedFiles ?? []),
+      ]) {
+        if (!derivedFiles.includes(file)) derivedFiles.push(file);
+      }
+      if (terRes.ok) {
+        world.terrain = (await terRes.json()) as World["terrain"];
+        world.meta.bbox = exp.meta.bbox;
+      }
       const pe3dCredit =
         "PE3D — Pernambuco Tridimensional (MDT/MDE): Governo do " +
         "Estado de Pernambuco e Secretaria de Desenvolvimento Econômico";
-      if (!world.meta.attribution.some((a) => a.includes("Secretaria de Desenvolvimento"))) {
+      if (!world.meta.attribution.some(
+        (a) => a.includes("Secretaria de Desenvolvimento"))) {
         world.meta.attribution.push(pe3dCredit);
       }
+      await yieldFrame();
+    } catch {
+      // Camada indisponível: segue com o mundo já carregado.
     }
-  } catch {
-    // Expansão indisponível: segue só com o Sítio Histórico.
   }
-  const t = world.terrain;
+  for (const b of world.buildings) knownBuildingIds.add(b.id);
+  world.meta.stats = {
+    buildings: world.buildings.length,
+    roads: world.roads.length,
+    areas: world.areas.length,
+    pois: world.pois.length,
+    namedRoads: world.roads.filter((r) => r.name).length,
+  };
+  const t = world.terrain!;
+  const terrainGridX = t.gridX ?? t.grid;
+  const terrainGridY = t.gridY ?? t.grid;
 
   const heightAt = (x: number, z: number): number => {
-    const fx = THREE.MathUtils.clamp((x - t.minX) / (t.maxX - t.minX), 0, 1) * (t.grid - 1);
-    const fy = THREE.MathUtils.clamp((z - t.minZ) / (t.maxZ - t.minZ), 0, 1) * (t.grid - 1);
-    const x0 = Math.min(t.grid - 2, Math.floor(fx));
-    const y0 = Math.min(t.grid - 2, Math.floor(fy));
+    const fx = THREE.MathUtils.clamp((x - t.minX) / (t.maxX - t.minX), 0, 1) * (terrainGridX - 1);
+    const fy = THREE.MathUtils.clamp((z - t.minZ) / (t.maxZ - t.minZ), 0, 1) * (terrainGridY - 1);
+    const x0 = Math.min(terrainGridX - 2, Math.floor(fx));
+    const y0 = Math.min(terrainGridY - 2, Math.floor(fy));
     const dx = fx - x0, dy = fy - y0;
-    const i = y0 * t.grid + x0;
+    const i = y0 * terrainGridX + x0;
     return (
       t.heights[i] * (1 - dx) * (1 - dy) + t.heights[i + 1] * dx * (1 - dy) +
-      t.heights[i + t.grid] * (1 - dx) * dy + t.heights[i + t.grid + 1] * dx * dy
+      t.heights[i + terrainGridX] * (1 - dx) * dy +
+      t.heights[i + terrainGridX + 1] * dx * dy
     );
   };
 
@@ -2574,30 +2636,33 @@ async function main(): Promise<void> {
   let derivedLoaded = derivedFiles.length === 0;
   const loadDerivedBuildings = async (): Promise<void> => {
     if (!derivedFiles.length) return;
-    const derived: Building[] = [];
+    // Chunk a chunk, cedendo a thread entre eles: os derivados do
+    // eixo são 9 arquivos; juntar tudo e indexar de uma vez no fim
+    // criava um bloco síncrono grande no celular.
     for (const file of derivedFiles) {
       try {
         const res = await fetch(`/data/${file}`);
         if (!res.ok) continue;
         const part = (await res.json()) as { buildings: Building[] };
+        const fresh: Building[] = [];
         for (const b of part.buildings) {
           if (!knownBuildingIds.has(b.id)) {
             knownBuildingIds.add(b.id);
-            derived.push(b);
+            fresh.push(b);
           }
+        }
+        if (fresh.length) {
+          reseatBases(fresh);
+          world.buildings.push(...fresh);
+          collision.addBuildings(fresh);
+          buildingStream.addBuildings(fresh);
+          world.meta.stats.buildings = world.buildings.length;
+          updateStatsText();
         }
       } catch {
         // Sem um arquivo de derivados o mundo segue com o restante.
       }
       await yieldFrame();
-    }
-    if (derived.length) {
-      reseatBases(derived);
-      world.buildings.push(...derived);
-      collision.addBuildings(derived);
-      buildingStream.addBuildings(derived);
-      world.meta.stats.buildings = world.buildings.length;
-      updateStatsText();
     }
     derivedLoaded = true;
   };
@@ -3312,7 +3377,7 @@ async function main(): Promise<void> {
 function minimapTransform(
   world: World, canvasEl: HTMLCanvasElement,
 ): { scale: number; offsetX: number; offsetY: number } {
-  const t = world.terrain;
+  const t = world.terrain!;
   const scale = Math.min(
     canvasEl.width / (t.maxX - t.minX),
     canvasEl.height / (t.maxZ - t.minZ),
@@ -3331,7 +3396,7 @@ function drawMinimap(
   const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
   if (!canvasEl) return;
   const ctx = canvasEl.getContext("2d")!;
-  const t = world.terrain;
+  const t = world.terrain!;
   const { scale, offsetX, offsetY } = minimapTransform(world, canvasEl);
   const sx = (x: number) => offsetX + (x - t.minX) * scale;
   const sz = (z: number) => offsetY + (z - t.minZ) * scale;
@@ -3346,8 +3411,10 @@ function drawMinimap(
   // Cada ponto da grade cai em minX+col*dx (dx = largura/(grid-1)):
   // usar canvas/grid deslocava o mar para oeste conforme a coluna.
   ctx.fillStyle = "#9fd0e8";
-  const dxWorld = (t.maxX - t.minX) / (t.grid - 1);
-  const dzWorld = (t.maxZ - t.minZ) / (t.grid - 1);
+  const gridX = t.gridX ?? t.grid;
+  const gridY = t.gridY ?? t.grid;
+  const dxWorld = (t.maxX - t.minX) / (gridX - 1);
+  const dzWorld = (t.maxZ - t.minZ) / (gridY - 1);
   const cellW = dxWorld * scale;
   const cellH = dzWorld * scale;
   ctx.save();
@@ -3356,9 +3423,9 @@ function drawMinimap(
     offsetX, offsetY, (t.maxX - t.minX) * scale, (t.maxZ - t.minZ) * scale,
   );
   ctx.clip();
-  for (let row = 0; row < t.grid; row++) {
-    for (let col = 0; col < t.grid; col++) {
-      if (t.heights[row * t.grid + col] <= 0.5) {
+  for (let row = 0; row < gridY; row++) {
+    for (let col = 0; col < gridX; col++) {
+      if (t.heights[row * gridX + col] <= 0.5) {
         ctx.fillRect(
           sx(t.minX + col * dxWorld) - cellW / 2,
           sz(t.minZ + row * dzWorld) - cellH / 2,
