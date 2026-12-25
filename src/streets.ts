@@ -117,7 +117,9 @@ function blotches(
   }
 }
 
-/** Paralelepípedo irregular das ladeiras (tile ≈ 3,4 m). */
+/** Paralelepípedo irregular das ladeiras (tile ≈ 2,7 m: pedra de
+ * ~19 cm de altura de fiada, escala real — Refino 3; no tile de
+ * 3,4 m a pedra lia com ~24 cm e a rua parecia de brinquedo). */
 function cobblestoneTexture(): SurfaceTexture {
   return cachedTexture("cobblestoneTexture", () => cobblestoneTextureUncached());
 }
@@ -125,8 +127,9 @@ function cobblestoneTextureUncached(): SurfaceTexture {
   return canvasTexture(1024, (ctx, size) => {
     ctx.fillStyle = "#3a3733"; // rejunte de terra/areia escura, bem marcado
     ctx.fillRect(0, 0, size, size);
-    // Pedra cinza-azulada do dossiê + algumas marrons.
-    const tones = ["#4e5157", "#5a5e63", "#6b6e73", "#565a60", "#61656b", "#6e6257", "#4a4d52"];
+    // Pedra cinza-azulada do dossiê; marrom é exceção (antes o
+    // conjunto lia marrom/areia sob o sol e confundia com o chão).
+    const tones = ["#4b4f55", "#565b61", "#666b71", "#52575e", "#5d6268", "#454a50", "#6a6e72"];
     const rows = 14;
     const rowH = size / rows;
     for (let row = 0; row < rows; row++) {
@@ -195,18 +198,21 @@ function asphaltTextureUncached(): SurfaceTexture {
   });
 }
 
-/** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m). */
+/** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m).
+ * Refino 3: cinza de cimento (antes bege-areia, indistinguível do
+ * terreno e da praça no screenshot do dono) e placa de tijoleira
+ * como exceção, não 1 em cada 4. */
 function sidewalkTexture(): SurfaceTexture {
   return cachedTexture("sidewalkTexture", () => sidewalkTextureUncached());
 }
 function sidewalkTextureUncached(): SurfaceTexture {
   return canvasTexture(1024, (ctx, size) => {
-    ctx.fillStyle = "#7e7768"; // junta escura entre placas
+    ctx.fillStyle = "#5f5c55"; // junta escura entre placas
     ctx.fillRect(0, 0, size, size);
     const slab = size / 2;
     for (let i = 0; i < 2; i++) {
       for (let j = 0; j < 2; j++) {
-        const tone = ["#a79e8e", "#9b9484", "#a79f90", "#9c6b52"][(i * 2 + j) % 4]; // cimento gasto + tijoleira
+        const tone = ["#a8a49b", "#9d9990", "#aaa69d", "#a29d94"][(i * 2 + j) % 4];
         ctx.fillStyle = tone;
         ctx.fillRect(i * slab + 3, j * slab + 3, slab - 6, slab - 6);
       }
@@ -775,8 +781,17 @@ export function buildStreets(
       // sem fita de pista/calçada atravessando o prédio.
       if (a.insidePlant || b.insidePlant) continue;
       const historic = inHistoric((a.x + b.x) / 2, (a.z + b.z) / 2);
-      const tile = 3.4;
-      const target = pedestrian ? path : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
+      const tile = 2.7;
+      // Refino 3 — material fiel por tipo de via/area:
+      // pedestre no Sitio Historico e pedra (3,78 km de beco/
+      // calcadao liam como trilha de terra areia); escada e
+      // concreto; trilha (track) e terra; ciclofaixa e asfalto
+      // com tintura no material; resto como antes.
+      const target = road.kind === "track" ? path
+        : road.kind === "steps" ? walk
+        : pedestrian
+          ? (historic ? cobble : road.kind === "cycleway" ? asphalt : path)
+          : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
       const widthA = a.halfPlus + a.halfMinus;
       const widthB = b.halfPlus + b.halfMinus;
       quad(target, [
@@ -860,6 +875,24 @@ export function buildStreets(
           corner(end, -1, 0.14, roadY + 0.045),
         ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
       }
+      // Faixas de borda continuas (Refino 3): sem elas a pista
+      // maior fundia com a calcada/terra da vista aerea.
+      for (let i = 0; i < vertices.length - 1; i++) {
+        const a = vertices[i];
+        const b = vertices[i + 1];
+        if (inHistoric(a.x, a.z) || a.insidePlant || b.insidePlant) continue;
+        for (const side of [1, -1] as const) {
+          const halfA = side > 0 ? a.halfPlus : a.halfMinus;
+          const halfB = side > 0 ? b.halfPlus : b.halfMinus;
+          if (halfA < 1.2 || halfB < 1.2) continue;
+          quad(markings, [
+            corner(a, side, halfA - 0.42, roadY + 0.04),
+            corner(a, side, halfA - 0.28, roadY + 0.04),
+            corner(b, side, halfB - 0.42, roadY + 0.04),
+            corner(b, side, halfB - 0.28, roadY + 0.04),
+          ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
+        }
+      }
     }
   }
 
@@ -894,9 +927,12 @@ export function buildStreets(
       map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.3,
       roughness: 0.95, side: THREE.DoubleSide,
     })],
+    // Saia/talude e terra com mato, nao placa de calcada (antes
+    // usava a textura da calcada e a borda da rua lia como
+    // calcada larga de areia).
     [apron, new THREE.MeshStandardMaterial({
-      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.5,
-      roughness: 1, side: THREE.DoubleSide,
+      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.5,
+      color: 0x9aa07e, roughness: 1, side: THREE.DoubleSide,
     })],
     [markings, new THREE.MeshStandardMaterial({
       color: 0xe9e4d4, roughness: 0.9, side: THREE.DoubleSide,
@@ -1056,7 +1092,10 @@ function treeSpots(
     if (found.length) perArea.push(found);
   }
   const spots: TreeSpot[] = [];
-  const cap = 1300;
+  // Refino 3: 1.300 arvores para 1,28 km2 de area verde era copa
+  // rala sobre verde chapado. Instanciado: o custo e triangulo da
+  // copa (~140) so nos tiles de detalhe visiveis.
+  const cap = 2400;
   for (let round = 0; spots.length < cap; round++) {
     let added = false;
     for (const list of perArea) {
@@ -1079,6 +1118,52 @@ export function buildVegetation(
   const roadGrid = new RoadGrid(roads);
   const spots = treeSpots(areas, heightAt, (x, z) =>
     grid.contains(x, z) || roadGrid.onRoad(x, z, 0.35));
+  // Refino 3 — arvores de calcada fora do nucleo historico (la a
+  // rua estreita nao comporta; a arvore mora na praca). A cada
+  // ~30 m alternando o lado, na borda externa da calcada nominal,
+  // rejeitando planta de predio e pista/calcada de outra via.
+  // Sem fonte de posicao real: e arborizacao tipica declarada,
+  // nao inventario (ver docs/REFINO-3.md).
+  {
+    let streetTrees = 0;
+    for (const road of roads) {
+      if (streetTrees >= 1000) break;
+      if (PEDESTRIAN.has(road.kind) || road.kind === "service") continue;
+      const walk = walkDesiredFor(road.kind);
+      if (walk <= 0) continue;
+      const half = road.width / 2;
+      let travelled = seeded(road.id, 71) * 30;
+      let side = seeded(road.id, 72) > 0.5 ? 1 : -1;
+      for (let i = 0; i < road.points.length - 1 && streetTrees < 1000; i++) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        const dx = b[0] - a[0], dz = b[2] - a[2];
+        const length = Math.hypot(dx, dz);
+        if (length < 0.05) continue;
+        const ux = dx / length, uz = dz / length;
+        const nx = -uz, nz = ux;
+        let d = 30 - (travelled % 30);
+        for (; d <= length && streetTrees < 1000; d += 30) {
+          side = -side;
+          const axisX = a[0] + ux * d;
+          const axisZ = a[2] + uz * d;
+          if (inHistoric(axisX, axisZ)) continue;
+          const offset = half + walk - 0.5;
+          const x = axisX + nx * side * offset;
+          const z = axisZ + nz * side * offset;
+          if (grid.contains(x, z)) continue;
+          if (roadGrid.onRoad(x, z, -0.15, road.id)) continue;
+          const groundY = heightAt(x, z);
+          spots.push({
+            x, y: groundY + 0.42, z,
+            palm: groundY < 3 && x > 180,
+          });
+          streetTrees++;
+        }
+        travelled += length;
+      }
+    }
+  }
   const broadleaf = spots.filter((s) => !s.palm);
   const palms = spots.filter((s) => s.palm);
 
@@ -1441,16 +1526,20 @@ export function buildStreetLights(
       const topA = a.y + a.baseLift + (a.historic ? 4.9 : 6.25);
       const topB = b.y + b.baseLift + (b.historic ? 4.9 : 6.25);
       const sag = Math.min(1.6, dist * 0.035);
-      let prev: [number, number, number] = [a.x, topA, a.z];
-      for (let step = 1; step <= 4; step++) {
-        const t = step / 4;
-        const point: [number, number, number] = [
-          a.x + (b.x - a.x) * t,
-          topA + (topB - topA) * t - Math.sin(t * Math.PI) * sag,
-          a.z + (b.z - a.z) * t,
-        ];
-        wirePositions.push(...prev, ...point);
-        prev = point;
+      // Refino 3: feixe de 3 fios (energia + telefonia) em vez de
+      // um fio solitario — e o que a rua brasileira mostra.
+      for (const drop of [0, 0.38, 0.72]) {
+        let prev: [number, number, number] = [a.x, topA - drop, a.z];
+        for (let step = 1; step <= 4; step++) {
+          const t = step / 4;
+          const point: [number, number, number] = [
+            a.x + (b.x - a.x) * t,
+            topA + (topB - topA) * t - Math.sin(t * Math.PI) * sag - drop,
+            a.z + (b.z - a.z) * t,
+          ];
+          wirePositions.push(...prev, ...point);
+          prev = point;
+        }
       }
     }
   }

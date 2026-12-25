@@ -242,8 +242,18 @@ export class TileWorld {
         // Shader/material especial (mar): não fatiar.
         const material = leaf.material as THREE.Material;
         if ((material as THREE.ShaderMaterial).isShaderMaterial) {
+          // Refino 3: o clone ja nasce com posicao/rotacao da
+          // folha; applyMatrix4(matrixWorld) aplicava a
+          // transformacao DUAS vezes e jogava o plano do mar para
+          // fora do lugar — o oceano nao renderizava e a vista
+          // aerea mostrava o terreno cor de areia no lugar do mar
+          // (screenshot do dono, 24/12/2026). O certo e adotar a
+          // matriz de mundo como a transformacao local do clone.
           const clone = leaf.clone();
-          clone.applyMatrix4(leaf.matrixWorld);
+          clone.matrix.copy(leaf.matrixWorld);
+          clone.matrix.decompose(
+            clone.position, clone.quaternion, clone.scale,
+          );
           this.register("always", clone, "base", 2);
           this.bucket("always").always = true;
           continue;

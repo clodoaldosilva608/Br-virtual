@@ -920,7 +920,56 @@ export function buildBuildings(
       }
     }
 
-    if (building.src === "pe3d-ndsm") continue;
+    if (building.src === "pe3d-ndsm") {
+      // Refino 3: derivado nDSM nao e mais parede chapada. Sao
+      // 18.621 de 30.504 edificacoes (61%; em Peixinhos, 4.736 de
+      // 4.828) e todas nasciam sem janela/porta nenhuma. Detalhe
+      // barato so nas paredes voltadas para a rua: recesso + vidro
+      // + peitoril por janela (6 tris), porta no centro do terreo,
+      // rodapé e cornija simples. Planta/altura continuam as
+      // medidas do LiDAR; o ritmo de vaos e tipico declarado, sem
+      // fonte casa a casa (ver docs/REFINO-3.md).
+      const derivedFloors = Math.max(1, Math.round(wallHeight / 3.0));
+      for (const edge of edges) {
+        const isFront = edge === front;
+        if (!isFront && distanceToRoad(grid, edge.mid[0], edge.mid[1]) > 11) {
+          continue;
+        }
+        if (edge.length < 3.4) continue;
+        facadeQuad(details, edge, edge.length / 2, wallTop - 0.32,
+          wallTop - 0.04, edge.length, 0.07, trim);
+        facadeQuadGrad(details, edge, edge.length / 2, bottom - 0.05,
+          base + 0.55, edge.length, 0.05,
+          plinthColor.clone().multiplyScalar(0.45), plinthColor);
+        const slots = Math.max(1, Math.floor((edge.length - 1.4) / 3.4));
+        for (let sIdx = 0; sIdx < slots; sIdx++) {
+          const along = ((sIdx + 0.5) / slots) * edge.length;
+          const centerSlot = Math.abs(along - edge.length / 2) < 1.7;
+          for (let floor = 0; floor < derivedFloors; floor++) {
+            const floorBase = base + floor * (wallHeight / derivedFloors);
+            if (floor === 0 && isFront && centerSlot) {
+              facadeQuad(details, edge, along, base + 0.02, base + 2.25,
+                1.15, 0.06, RECESS);
+              facadeQuadGrad(joinery, edge, along, base + 0.02, base + 2.18,
+                1.0, 0.09, shutter, shutter, [0.5, 1, 0, 1]);
+              facadeQuad(details, edge, along, base - 0.02, base + 0.09,
+                1.45, 0.18, PLINTH);
+              continue;
+            }
+            const wy0 = floorBase + (floor === 0 ? 1.0 : 0.8);
+            const wy1 = Math.min(wy0 + 1.35, wallTop - 0.6);
+            if (wy1 - wy0 < 0.6) continue;
+            facadeQuad(details, edge, along, wy0 - 0.05, wy1 + 0.05,
+              1.12, 0.05, RECESS);
+            facadeQuadGrad(glazing, edge, along, wy0, wy1, 0.98, 0.08,
+              glassBottom, glassTop);
+            facadeQuad(details, edge, along, wy0 - 0.16, wy0 - 0.05,
+              1.3, 0.14, trim);
+          }
+        }
+      }
+      continue;
+    }
 
     // Cornija e rodapé em todas as paredes.
     for (const edge of edges) {
@@ -1010,28 +1059,51 @@ export function buildBuildings(
             facadeQuad(details, edge, along, base - 0.02, base + 0.10, 1.7, 0.20, PLINTH);
           } else {
             const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
-            const wy1 = Math.min(wy0 + 1.75, wallTop - 0.75);
+            // Refino 3: ritmo de vaos nao e carimbo — altura e
+            // largura variam por vao (semeado), ~12% das janelas
+            // nascem fechadas/escuras e fora do nucleo parte ganha
+            // caixa de ar-condicionado sob o peitoril.
+            const winH = historic ? 1.75 : 1.35 + slotSeed * 0.35;
+            const winW = historic ? 0.94 : 0.95 + slotSeed * 0.45;
+            const wy1 = Math.min(wy0 + winH, wallTop - 0.75);
             if (wy1 - wy0 < 0.7) continue;
+            const closedDark = slotSeed > 0.88;
             // Recesso + vidro recuado atrás da moldura saliente.
-            facadeQuad(details, edge, along, wy0 - 0.04, wy1 + 0.04, 1.08, 0.05, RECESS);
-            facadeArch(details, edge, along, wy1 + 0.04, 0.54, 0.05, RECESS);
-            facadeQuadGrad(glazing, edge, along, wy0, wy1, 0.94, 0.075,
-              glassBottom, glassTop);
-            facadeArch(glazing, edge, along, wy1, 0.47, 0.075, glassTop);
+            facadeQuad(details, edge, along, wy0 - 0.04, wy1 + 0.04, winW + 0.14, 0.05, RECESS);
+            facadeArch(details, edge, along, wy1 + 0.04, (winW + 0.14) / 2, 0.05, RECESS);
+            facadeQuadGrad(glazing, edge, along, wy0, wy1, winW, 0.075,
+              closedDark ? RECESS : glassBottom,
+              closedDark ? RECESS : glassTop);
+            facadeArch(glazing, edge, along, wy1, winW / 2, 0.075,
+              closedDark ? RECESS : glassTop);
             // Guilhotina: travessa horizontal + montante central.
             facadeQuad(details, edge, along, wy0 + (wy1 - wy0) * 0.52,
-              wy0 + (wy1 - wy0) * 0.52 + 0.06, 0.94, 0.09, trim);
+              wy0 + (wy1 - wy0) * 0.52 + 0.06, winW, 0.09, trim);
             facadeQuad(details, edge, along, wy0, wy1, 0.06, 0.09, trim);
             // Moldura: laterais, verga e faixa de arco salientes.
             for (const side of [-1, 1]) {
-              facadeQuad(details, edge, along + side * 0.56, wy0 - 0.06, wy1 + 0.06,
-                0.16, 0.14, trim);
+              facadeQuad(details, edge, along + side * (winW / 2 + 0.09),
+                wy0 - 0.06, wy1 + 0.06, 0.16, 0.14, trim);
             }
-            facadeQuad(details, edge, along, wy1 + 0.02, wy1 + 0.18, 1.30, 0.14, trim);
-            facadeArchBand(details, edge, along, wy1 + 0.06, 0.47, 0.64, 0.14, trim);
+            facadeQuad(details, edge, along, wy1 + 0.02, wy1 + 0.18,
+              winW + 0.36, 0.14, trim);
+            facadeArchBand(details, edge, along, wy1 + 0.06,
+              winW / 2, winW / 2 + 0.17, 0.14, trim);
             // Peitoril saliente + sombra fina abaixo dele.
-            facadeQuad(details, edge, along, wy0 - 0.20, wy0 - 0.06, 1.36, 0.18, trim);
-            facadeQuad(details, edge, along, wy0 - 0.30, wy0 - 0.20, 1.20, 0.06, RECESS);
+            facadeQuad(details, edge, along, wy0 - 0.20, wy0 - 0.06,
+              winW + 0.42, 0.18, trim);
+            facadeQuad(details, edge, along, wy0 - 0.30, wy0 - 0.20,
+              winW + 0.26, 0.06, RECESS);
+            if (!historic && floor > 0 && slotSeed > 0.55 && slotSeed < 0.8) {
+              // Caixa de ar-condicionado sob a janela (bairro comum).
+              const acX = edge.a[0] + edge.tangent[0] * along +
+                edge.normal[0] * 0.22;
+              const acZ = edge.a[1] + edge.tangent[1] * along +
+                edge.normal[1] * 0.22;
+              details.box([acX, 0, acZ], edge.tangent, edge.normal,
+                0.72, 0.34, wy0 - 0.72, wy0 - 0.34,
+                new THREE.Color(0xd8d5cc));
+            }
             if (historic && floor === 0) {
               // Gradil térreo de ferro.
               for (let bar = -2; bar <= 2; bar++) {

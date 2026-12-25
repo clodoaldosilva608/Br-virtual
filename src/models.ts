@@ -50,7 +50,7 @@ function blobShadow(width: number, depth: number, opacity: number): THREE.Mesh {
     }),
   );
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.02;
+  mesh.position.y = 0.03;
   mesh.renderOrder = 2;
   return mesh;
 }
@@ -593,7 +593,7 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   addHairAndBeard(rig);
 
   avatar.group.clear();
-  const blob = blobShadow(0.78, 0.78, 0.40);
+  const blob = blobShadow(1.0, 1.0, 0.52); // Refino 3: legivel no A56
   const blobMat = blob.material as THREE.MeshBasicMaterial;
   avatar.group.add(blob);
   avatar.group.add(rig.mesh);
@@ -1191,7 +1191,7 @@ export async function loadCarModel(car: Car): Promise<void> {
   // existirem e validarem — qualquer throw antes daqui mantém o
   // carro procedural visível (fallback nunca some).
   const staging = new THREE.Group();
-  staging.add(blobShadow(2.05, 4.25, 0.44));
+  staging.add(blobShadow(2.25, 4.5, 0.55)); // Refino 3
   staging.add(body);
   const details = buildCarDetails();
   // Detalhes foram medidos contra a malha de 1,54 m e a

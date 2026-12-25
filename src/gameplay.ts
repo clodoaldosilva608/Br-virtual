@@ -3,6 +3,42 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Building, Road, Vec2 } from "./buildings";
 
 /**
+ * Sombra de contato (blob radial) do avatar/carro procedural.
+ * Refino 3: antes so o GLB tinha blob — no fallback e nos
+ * primeiros segundos o avatar flutuava sem sombra legivel no
+ * celular (mapa de sombra de 768 px). O GLB substitui o grupo
+ * inteiro com o blob dele (models.ts), sem duplicar.
+ */
+let contactShadowTexture: THREE.CanvasTexture | null = null;
+export function contactShadow(
+  width: number, depth: number, opacity: number,
+): THREE.Mesh {
+  if (!contactShadowTexture) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    grad.addColorStop(0, "rgba(10,12,14,0.88)");
+    grad.addColorStop(0.55, "rgba(10,12,14,0.48)");
+    grad.addColorStop(1, "rgba(10,12,14,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    contactShadowTexture = new THREE.CanvasTexture(canvas);
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, depth),
+    new THREE.MeshBasicMaterial({
+      map: contactShadowTexture, transparent: true, opacity,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.03;
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+/**
  * Fase 3 — entrar na cidade.
  * Avatar em terceira pessoa, colisão com os prédios reais, portas
  * interagíveis nos POIs/comércios com interior gerado sob demanda e
@@ -905,6 +941,7 @@ function pocketTexture(): THREE.CanvasTexture {
 export function createAvatar(style: AvatarStyle = {}): Avatar {
   const hero = style.hero ?? false;
   const group = new THREE.Group();
+  group.add(contactShadow(1.0, 1.0, 0.52));
   const skinColor = style.skin ?? 0x8a5638;
   const shirtColor = style.shirt ?? 0xefe9dd;
   const pantsColor = style.pants ?? 0x4a6f96;
@@ -1982,6 +2019,7 @@ export function createCar(): Car {
   // padrão XYZ o carro torcia ao inclinar virado. O grupo é o mesmo
   // quando o GLB substitui a carroceria, então a ordem persiste.
   group.rotation.order = "YXZ";
+  group.add(contactShadow(2.25, 4.5, 0.55));
   const paint = new THREE.MeshPhysicalMaterial({
     color: 0xc91820, roughness: 0.30, metalness: 0.28,
     clearcoat: 1, clearcoatRoughness: 0.14,
