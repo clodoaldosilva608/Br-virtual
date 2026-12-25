@@ -392,7 +392,15 @@ body.aerial-mode #aerial-bar { display: flex; }
   min-height: 48px; padding: 10px 16px; font-size: 14px;
   background: rgba(255,255,255,.94);
 }
-#aerial-drop { background: #17365d; color: white; border-color: transparent; }
+/* Especificidade: precisa vencer "#aerial-bar button" — sem isso o
+   fundo branco da regra generica cobria o azul e o texto branco do
+   "Descer aqui" sumia (branco sobre branco no A56, 24/12/2026). */
+#aerial-bar #aerial-drop {
+  background: #17365d; color: white; border-color: transparent;
+  box-shadow: 0 8px 22px rgba(10,30,60,.45);
+}
+#aerial-bar #aerial-drop:hover { background: #d94f26; color: white; }
+#aerial-bar button { color: #17365d; }
 body.aerial-mode #joystick,
 body.aerial-mode #touch-actions,
 body.aerial-mode #car-controls,
@@ -409,4 +417,25 @@ body.aerial-mode #car-chip { display: none !important; }
   #btn-aerial { min-height: 48px; padding: 10px 14px; font-size: 14px; }
   #aerial-bar { bottom: calc(58px + env(safe-area-inset-bottom)); }
   #aerial-bar button { min-height: 48px; padding: 10px 12px; font-size: 13px; }
+}
+
+/* Refino 2 — vista aerea no celular: o card do HUD encolhe (so o
+   titulo), a barra de acoes nao cobre a atribuicao e a atribuicao
+   nao fica cortada atras dos botoes. */
+body.aerial-mode #stats, body.aerial-mode .eyebrow { display: none; }
+body.aerial-mode #hud > div:first-child { padding: 8px 12px; }
+body.aerial-mode h1 { font-size: clamp(18px, 3vw, 28px); }
+body.aerial-mode #panel { display: none !important; }
+@media (max-width: 760px) {
+  body.aerial-mode #hud > div:first-child { max-width: calc(100vw - 190px); }
+  body.aerial-mode h1 { font-size: 19px; }
+  #aerial-bar {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    left: 8px; right: 8px; transform: none; max-width: none;
+  }
+  #aerial-bar button { flex: 1 1 auto; padding: 10px 8px; }
+  body.aerial-mode #attribution {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 9.5px; padding: 4px 8px;
+  }
 }

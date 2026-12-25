@@ -5,6 +5,7 @@ import type { Building, Road } from "./buildings";
 import { BuildingStream } from "./building-stream";
 import {
   buildStreets, buildVegetation, buildStreetLights, createSky,
+  roadGradePoints, ROAD_CROSSFALL, WALK_CROSSFALL,
 } from "./streets";
 import {
   CollisionWorld, buildEnterables, buildDoorMarkers, buildInterior,
@@ -63,7 +64,7 @@ const shotMode = new URLSearchParams(window.location.search).has("shot");
 const maxPixelRatio = coarsePointer ? 1.25 : lowEnd ? 1.25 : 1.75;
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: !coarsePointer,
+  antialias: true, // Refino 2: MSAA tambem no celular
   powerPreference: "high-performance",
 });
 renderer.setPixelRatio(
@@ -260,7 +261,7 @@ function groundGrainTextureUncached(): { map: THREE.CanvasTexture; bump: THREE.C
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(240, 240);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = coarsePointer ? 2 : 8;
+  map.anisotropy = coarsePointer ? 4 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.repeat.set(240, 240);
@@ -602,6 +603,37 @@ async function main(): Promise<void> {
     );
   };
 
+  // Refino 2 — reassentar a soleira no terreno atual. A base de
+  // parte dos predios do arquivo do Sitio Historico foi medida
+  // contra a grade antiga; com o terreno expandido (4.1) 436
+  // predios ficaram com base >1 m fora do terreno (p90 de
+  // flutuacao 3,1 m em Salgadinho/Varadouro, max 7,9 m — auditoria
+  // tools/refino2_audit.py): porta/interior nasciam no ar. Se a
+  // base desvia >0,55 m do percentil 40 do terreno na planta, ela
+  // desce/sobe para esse percentil (altura medida acima do solo
+  // se preserva; o telhado acompanha).
+  const reseatBases = (list: Building[]): number => {
+    let moved = 0;
+    for (const building of list) {
+      const heights = building.polygon
+        .map((pt) => heightAt(pt[0], pt[1]))
+        .sort((a, b) => a - b);
+      if (!heights.length) continue;
+      // So mexe se a base esta fora da faixa do terreno da planta
+      // inteira (flutuando acima do ponto mais alto ou afundada
+      // abaixo do mais baixo, com folga de 0,55 m): em ladeira a
+      // base legitima fica entre os extremos e nao se toca.
+      const lo = heights[0];
+      const hi = heights[heights.length - 1];
+      if (building.base > hi + 0.55 || building.base < lo - 0.55) {
+        building.base = heights[Math.floor(heights.length * 0.4)];
+        moved++;
+      }
+    }
+    return moved;
+  };
+  const reseatedCount = reseatBases(world.buildings);
+
   // Superfície pisável: o terreno cru fica 0,34 m abaixo da pista,
   // 0,48 m abaixo da calçada e 0,28 m abaixo das áreas — sem isso
   // pés e rodas afundam nessas alturas. A classificação aproxima a
@@ -615,6 +647,7 @@ async function main(): Promise<void> {
   ]);
   interface SurfaceSegment {
     ax: number; az: number; bx: number; bz: number;
+    ay: number; by: number; // cota do perfil suavizado (Refino 2)
     half: number; walk: number; name: string | null; pedestrian: boolean;
   }
   const surfaceSegments: SurfaceSegment[] = [];
@@ -625,19 +658,20 @@ async function main(): Promise<void> {
     const walk = PEDESTRIAN_KINDS.has(road.kind) || road.kind === "service"
       ? 0
       : MAJOR_KINDS.has(road.kind) ? 2.3 : 1.5;
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const a = road.points[i];
-      const b = road.points[i + 1];
+    const profile = roadGradePoints(road, heightAt);
+    for (let i = 0; i < profile.length - 1; i++) {
+      const a = profile[i];
+      const b = profile[i + 1];
       const index = surfaceSegments.length;
       surfaceSegments.push({
-        ax: a[0], az: a[2], bx: b[0], bz: b[2], half, walk,
+        ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, half, walk,
         name: road.name, pedestrian: PEDESTRIAN_KINDS.has(road.kind),
       });
-      const pad = half + walk + 0.5;
-      for (let cx = Math.floor((Math.min(a[0], b[0]) - pad) / SURFACE_CELL);
-           cx <= Math.floor((Math.max(a[0], b[0]) + pad) / SURFACE_CELL); cx++) {
-        for (let cz = Math.floor((Math.min(a[2], b[2]) - pad) / SURFACE_CELL);
-             cz <= Math.floor((Math.max(a[2], b[2]) + pad) / SURFACE_CELL); cz++) {
+      const pad = half + walk + 1.4;
+      for (let cx = Math.floor((Math.min(a.x, b.x) - pad) / SURFACE_CELL);
+           cx <= Math.floor((Math.max(a.x, b.x) + pad) / SURFACE_CELL); cx++) {
+        for (let cz = Math.floor((Math.min(a.z, b.z) - pad) / SURFACE_CELL);
+             cz <= Math.floor((Math.max(a.z, b.z) + pad) / SURFACE_CELL); cz++) {
           const key = `${cx},${cz}`;
           const list = surfaceGrid.get(key) ?? [];
           list.push(index);
@@ -668,19 +702,49 @@ async function main(): Promise<void> {
     const tt = THREE.MathUtils.clamp(((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
     return (x - (s.ax + dx * tt)) ** 2 + (z - (s.az + dz * tt)) ** 2;
   };
+  // Refino 2: a superficie pisavel segue o perfil planar desenhado
+  // (greide suavizado + abaulamento), nao o terreno cru + degrau.
+  // Meio-fio vira rampa de 0,9 m (guia rebaixada) em vez de degrau
+  // invisivel de 0,14 m, e a borda externa desce pela saia/talude
+  // ate o terreno em 0,9 m. Vale a superficie mais alta no ponto.
   const surfaceY = (x: number, z: number): number => {
     const ground = heightAt(x, z);
-    let lift = 0;
+    let best = ground;
     const key = `${Math.floor(x / SURFACE_CELL)},${Math.floor(z / SURFACE_CELL)}`;
     for (const index of surfaceGrid.get(key) ?? []) {
       const s = surfaceSegments[index];
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const tt = THREE.MathUtils.clamp(
+        ((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
+      const dist = Math.hypot(x - (s.ax + dx * tt), z - (s.az + dz * tt));
       const reach = s.half + s.walk;
-      const d2 = segmentDistance2(x, z, s);
-      if (d2 <= s.half * s.half) lift = Math.max(lift, 0.34);
-      else if (s.walk > 0 && d2 <= reach * reach) lift = Math.max(lift, 0.48);
-      if (lift >= 0.48) return ground + lift;
+      if (dist > reach + 0.9) continue;
+      const gradeY = s.ay + (s.by - s.ay) * tt;
+      const roadY = gradeY + 0.34 - ROAD_CROSSFALL * Math.min(dist, s.half);
+      let surf: number;
+      if (s.walk > 0) {
+        const walkY = gradeY + 0.48 - ROAD_CROSSFALL * s.half -
+          WALK_CROSSFALL * Math.max(0, dist - s.half);
+        if (dist <= s.half - 0.45) surf = roadY;
+        else if (dist >= s.half + 0.45) surf = walkY;
+        else {
+          const k = (dist - (s.half - 0.45)) / 0.9;
+          const smooth = k * k * (3 - 2 * k);
+          surf = roadY + (walkY - roadY) * smooth;
+        }
+      } else {
+        surf = roadY;
+      }
+      if (dist > reach) {
+        const k = (dist - reach) / 0.9;
+        surf = surf + (ground - surf) * (k * k * (3 - 2 * k));
+      }
+      if (surf > best) best = surf;
     }
-    if (lift > 0) return ground + lift;
+    if (best > ground) return best;
+    let lift = 0;
     for (const { area, minX, maxX, minZ, maxZ } of surfaceAreas) {
       if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
       if (!pointInPolygon(x, z, area.polygon)) continue;
@@ -785,7 +849,7 @@ async function main(): Promise<void> {
 
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
-  const collision = new CollisionWorld(world.buildings);
+  const collision = new CollisionWorld(world.buildings, world.roads);
   // Etapa 2: pedestres e carros estacionados do piloto (instanciado).
   const life = buildLife(world.roads, heightAt,
     (x, z) => collision.buildingAt(x, z) !== null);
@@ -2267,6 +2331,7 @@ async function main(): Promise<void> {
       await yieldFrame();
     }
     if (derived.length) {
+      reseatBases(derived);
       world.buildings.push(...derived);
       collision.addBuildings(derived);
       buildingStream.addBuildings(derived);
@@ -2917,6 +2982,7 @@ async function main(): Promise<void> {
           }
         : null,
       qualityStep,
+      reseatedBases: reseatedCount,
       pixelRatio: renderer.getPixelRatio(),
       heapMB: (() => {
         const memory = (performance as {

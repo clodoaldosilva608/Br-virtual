@@ -71,13 +71,13 @@ function canvasTexture(
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = coarsePointer() ? 2 : 8;
+  map.anisotropy = coarsePointer() ? 4 : 8;
   // O mesmo desenho serve de bump (luminância): junta escura = sulco,
   // pedra clara = relevo. Sem asset externo, sem custo de download.
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = THREE.RepeatWrapping;
   bump.wrapT = THREE.RepeatWrapping;
-  bump.anisotropy = coarsePointer() ? 1 : 4;
+  bump.anisotropy = coarsePointer() ? 2 : 4;
   return { map, bump };
 }
 
@@ -122,7 +122,7 @@ function cobblestoneTexture(): SurfaceTexture {
   return cachedTexture("cobblestoneTexture", () => cobblestoneTextureUncached());
 }
 function cobblestoneTextureUncached(): SurfaceTexture {
-  return canvasTexture(512, (ctx, size) => {
+  return canvasTexture(1024, (ctx, size) => {
     ctx.fillStyle = "#3a3733"; // rejunte de terra/areia escura, bem marcado
     ctx.fillRect(0, 0, size, size);
     // Pedra cinza-azulada do dossiê + algumas marrons.
@@ -153,7 +153,7 @@ function cobblestoneTextureUncached(): SurfaceTexture {
       }
     }
     blotches(ctx, size, 16, ["rgba(28,30,34,0.22)", "rgba(150,152,150,0.12)"], 300);
-    speckle(ctx, size, 2600, ["#33363b", "#8b8f94", "#45484e", "#2c2e30"], 1.8, 100);
+    speckle(ctx, size, 5200, ["#33363b", "#8b8f94", "#45484e", "#2c2e30"], 1.8, 100);
   });
 }
 
@@ -162,7 +162,7 @@ function asphaltTexture(): SurfaceTexture {
   return cachedTexture("asphaltTexture", () => asphaltTextureUncached());
 }
 function asphaltTextureUncached(): SurfaceTexture {
-  return canvasTexture(512, (ctx, size) => {
+  return canvasTexture(1024, (ctx, size) => {
     ctx.fillStyle = "#33363b";
     ctx.fillRect(0, 0, size, size);
     blotches(ctx, size, 26, [
@@ -191,7 +191,7 @@ function asphaltTextureUncached(): SurfaceTexture {
       }
       ctx.stroke();
     }
-    speckle(ctx, size, 9000, ["#26292e", "#4b5058", "#5d636c", "#1e2126", "#6a6f66"], 1.5, 500);
+    speckle(ctx, size, 16000, ["#26292e", "#4b5058", "#5d636c", "#1e2126", "#6a6f66"], 1.5, 500);
   });
 }
 
@@ -200,7 +200,7 @@ function sidewalkTexture(): SurfaceTexture {
   return cachedTexture("sidewalkTexture", () => sidewalkTextureUncached());
 }
 function sidewalkTextureUncached(): SurfaceTexture {
-  return canvasTexture(512, (ctx, size) => {
+  return canvasTexture(1024, (ctx, size) => {
     ctx.fillStyle = "#7e7768"; // junta escura entre placas
     ctx.fillRect(0, 0, size, size);
     const slab = size / 2;
@@ -233,7 +233,7 @@ function sidewalkTextureUncached(): SurfaceTexture {
       }
       ctx.stroke();
     }
-    speckle(ctx, size, 5200, ["#7e7768", "#b5ad9c", "#6d6656", "#8a8271"], 1.7, 900);
+    speckle(ctx, size, 10000, ["#7e7768", "#b5ad9c", "#6d6656", "#8a8271"], 1.7, 900);
     // Mato/umidade nas juntas.
     for (let i = 0; i < 700; i++) {
       const onVertical = seeded(i, 81) > 0.5;
@@ -269,7 +269,7 @@ function curbTextureUncached(): SurfaceTexture {
     }
     ctx.fillStyle = "rgba(52,48,40,0.8)";
     ctx.fillRect(0, 0, size, 4); // junta entre peças
-    speckle(ctx, size, 2600, ["#6d6656", "#a79e8e", "#57503f"], 1.5, 2000);
+    speckle(ctx, size, 5200, ["#6d6656", "#a79e8e", "#57503f"], 1.5, 2000);
   });
 }
 
@@ -363,6 +363,102 @@ function ribbonMesh(
 
 const ROAD_Y = 0.34; // piso da rua sobre o terreno
 const WALK_LIFT = 0.14; // calçada ~14 cm acima da rua (meio-fio)
+
+/**
+ * Refino 2 — perfil longitudinal da via (greide suavizado).
+ *
+ * Antes cada canto da fita amostava o terreno cru (grade MDT de
+ * ~13 m): a pista inclinava de lado seguindo o morro (desnivel
+ * transversal p90 ~1,0 m no Sitio Historico, auditoria
+ * tools/refino2_audit.py) e o greide serrava a cada celula.
+ * Agora a via tem um perfil proprio: cota do eixo subdividida a
+ * <=6 m, suavizada com janela de ~24 m, greide limitado a 35% e
+ * desvio do terreno limitado a 1,2 m; a secao transversal e plana
+ * com abaulamento de 2% (calcada 1%). A diferenca para o terreno
+ * ao lado fecha com saia/talude na borda externa. O mesmo perfil
+ * alimenta a superficie pisavel do main (surfaceY), entao pe/roda
+ * e desenho concordam.
+ */
+export interface RoadGradePoint {
+  x: number; z: number; y: number; travelled: number;
+}
+
+export function roadGradePoints(
+  road: Road, heightAt: HeightAt,
+): RoadGradePoint[] {
+  const raw: RoadGradePoint[] = [];
+  let travelled = 0;
+  for (let i = 0; i < road.points.length - 1; i++) {
+    const a = road.points[i];
+    const b = road.points[i + 1];
+    const dx = b[0] - a[0];
+    const dz = b[2] - a[2];
+    const length = Math.hypot(dx, dz);
+    if (length < 0.05) continue;
+    const steps = Math.max(1, Math.ceil(length / 6));
+    for (let step = i === 0 ? 0 : 1; step <= steps; step++) {
+      const d = (step / steps) * length;
+      const x = a[0] + (dx / length) * d;
+      const z = a[2] + (dz / length) * d;
+      raw.push({ x, z, y: heightAt(x, z), travelled: travelled + d });
+    }
+    travelled += length;
+  }
+  if (raw.length < 2) return raw;
+  const terrain = raw.map((p) => p.y);
+  // Suavizacao do greide (janela [1,2,3,2,1], 3 passadas ~ 24-36 m):
+  // tira a serra da grade de 13 m sem achatar a ladeira real.
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = raw.map((p) => p.y);
+    for (let i = 0; i < raw.length; i++) {
+      let sum = 0, weight = 0;
+      const kernel = [1, 2, 3, 2, 1];
+      for (let k = -2; k <= 2; k++) {
+        const j = Math.min(raw.length - 1, Math.max(0, i + k));
+        sum += prev[j] * kernel[k + 2];
+        weight += kernel[k + 2];
+      }
+      raw[i].y = sum / weight;
+    }
+  }
+  // Greide maximo 35% (ladeira forte real passa; serra de grade nao)
+  // e desvio maximo de 1,2 m do terreno do eixo.
+  for (let i = 1; i < raw.length; i++) {
+    const stepLen = Math.max(0.3, raw[i].travelled - raw[i - 1].travelled);
+    const maxDy = 0.35 * stepLen;
+    raw[i].y = Math.min(raw[i - 1].y + maxDy,
+      Math.max(raw[i - 1].y - maxDy, raw[i].y));
+  }
+  for (let i = raw.length - 2; i >= 0; i--) {
+    const stepLen = Math.max(0.3, raw[i + 1].travelled - raw[i].travelled);
+    const maxDy = 0.35 * stepLen;
+    raw[i].y = Math.min(raw[i + 1].y + maxDy,
+      Math.max(raw[i + 1].y - maxDy, raw[i].y));
+  }
+  raw.forEach((p, i) => {
+    p.y = Math.min(terrain[i] + 1.2, Math.max(terrain[i] - 1.2, p.y));
+  });
+  // O clamp de desvio pode recriar serra: reaplica o teto de greide
+  // por ultimo (o desvio final pode passar de 1,2 m por centimetros
+  // onde a grade do MDT salta, a saia/talude fecha a diferenca).
+  for (let i = 1; i < raw.length; i++) {
+    const stepLen = Math.max(0.3, raw[i].travelled - raw[i - 1].travelled);
+    const maxDy = 0.35 * stepLen;
+    raw[i].y = Math.min(raw[i - 1].y + maxDy,
+      Math.max(raw[i - 1].y - maxDy, raw[i].y));
+  }
+  for (let i = raw.length - 2; i >= 0; i--) {
+    const stepLen = Math.max(0.3, raw[i + 1].travelled - raw[i].travelled);
+    const maxDy = 0.35 * stepLen;
+    raw[i].y = Math.min(raw[i + 1].y + maxDy,
+      Math.max(raw[i + 1].y - maxDy, raw[i].y));
+  }
+  return raw;
+}
+
+/** Abaulamento da pista / caimento da calcada (Refino 2). */
+export const ROAD_CROSSFALL = 0.02;
+export const WALK_CROSSFALL = 0.01;
 
 // ---------------------------------------------------------------------------
 // Alinhamento com as fachadas reais
@@ -529,7 +625,7 @@ class RoadGrid {
 }
 
 interface RoadVertex {
-  x: number; z: number;
+  x: number; z: number; y: number; // cota do perfil suavizado (Refino 2)
   nx: number; nz: number; // normal (lado +1)
   travelled: number;
   halfPlus: number; halfMinus: number; // meia-pista por lado
@@ -547,6 +643,7 @@ export function buildStreets(
   const path = newRibbon();
   const walk = newRibbon();
   const curb = newRibbon();
+  const apron = newRibbon();
   const markings = newRibbon();
   const grid = new BuildingGrid(buildings);
 
@@ -561,31 +658,26 @@ export function buildStreets(
       (Math.abs(road.id) % 7) * 0.002;
     const walkY = roadY + WALK_LIFT;
 
-    // Vértices subdivididos a cada ≤6 m: a fita acompanha a ladeira
-    // (antes um trecho de 60 m cortava o morro em linha reta).
-    interface RawVertex { x: number; z: number; ux: number; uz: number; travelled: number }
-    const raw: RawVertex[] = [];
-    let travelled = 0;
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const a = road.points[i];
-      const b = road.points[i + 1];
-      const dx = b[0] - a[0];
-      const dz = b[2] - a[2];
-      const length = Math.hypot(dx, dz);
-      if (length < 0.05) continue;
-      const ux = dx / length;
-      const uz = dz / length;
-      const steps = Math.max(1, Math.ceil(length / 6));
-      for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
-        const d = (s / steps) * length;
-        raw.push({
-          x: a[0] + ux * d, z: a[2] + uz * d, ux, uz,
-          travelled: travelled + d,
-        });
-      }
-      travelled += length;
+    // Perfil longitudinal suavizado (Refino 2): subdivisao <=6 m com
+    // cota de greide propria; a direcao de cada vertice vem dos
+    // vizinhos do perfil.
+    const profile = roadGradePoints(road, heightAt);
+    if (profile.length < 2) continue;
+    interface RawVertex {
+      x: number; z: number; y: number;
+      ux: number; uz: number; travelled: number;
     }
-    if (raw.length < 2) continue;
+    const raw: RawVertex[] = profile.map((pt, i) => {
+      const prev = profile[Math.max(0, i - 1)];
+      const next = profile[Math.min(profile.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      return {
+        x: pt.x, z: pt.z, y: pt.y,
+        ux: dx / len, uz: dz / len, travelled: pt.travelled,
+      };
+    });
 
     const maxClear = half + walkDesired + 0.4;
     const vertices: RoadVertex[] = raw.map((v, i) => {
@@ -614,7 +706,7 @@ export function buildStreets(
       const [halfPlus, walkPlus] = fit(clearPlus);
       const [halfMinus, walkMinus] = fit(clearMinus);
       return {
-        x: v.x, z: v.z, nx, nz, travelled: v.travelled,
+        x: v.x, z: v.z, y: v.y, nx, nz, travelled: v.travelled,
         halfPlus, halfMinus, walkPlus, walkMinus, clearPlus, clearMinus,
         insidePlant: grid.contains(v.x, v.z),
       };
@@ -638,12 +730,40 @@ export function buildStreets(
       }
     }
 
+    // Secao transversal plana sobre o perfil (Refino 2): antes cada
+    // canto amostava o terreno e a pista inclinava de lado com o
+    // morro. Agora y = cota do eixo + offset - abaulamento*dist.
     const corner = (
       v: RoadVertex, side: number, dist: number, yOff: number,
+      crossfall: number = ROAD_CROSSFALL,
     ): [number, number, number] => {
       const x = v.x + v.nx * side * dist;
       const z = v.z + v.nz * side * dist;
-      return [x, heightAt(x, z) + yOff, z];
+      return [x, v.y + yOff - crossfall * dist, z];
+    };
+    // Saia/talude: fecha a diferenca entre a borda externa (calcada
+    // ou pista) e o terreno ao lado, 0,7 m para fora e 0,25 m abaixo
+    // da cota do terreno — sem fresta flutuante nem parede de terra
+    // cortando a rua. So onde a diferenca passa de 0,12 m.
+    const apronSide = (
+      a: RoadVertex, b: RoadVertex, side: number,
+      distA: number, distB: number, yOff: number, crossfall: number,
+    ): void => {
+      const edgeA = corner(a, side, distA, yOff, crossfall);
+      const edgeB = corner(b, side, distB, yOff, crossfall);
+      const outA: [number, number, number] = [
+        a.x + a.nx * side * (distA + 0.7), 0, a.z + a.nz * side * (distA + 0.7),
+      ];
+      const outB: [number, number, number] = [
+        b.x + b.nx * side * (distB + 0.7), 0, b.z + b.nz * side * (distB + 0.7),
+      ];
+      outA[1] = heightAt(outA[0], outA[2]) - 0.25;
+      outB[1] = heightAt(outB[0], outB[2]) - 0.25;
+      if (Math.abs(edgeA[1] - (outA[1] + 0.25)) < 0.12 &&
+          Math.abs(edgeB[1] - (outB[1] + 0.25)) < 0.12) return;
+      quad(apron, [edgeA, outA, edgeB, outB],
+        [[0, a.travelled / 2.6], [0.3, a.travelled / 2.6],
+         [0, b.travelled / 2.6], [0.3, b.travelled / 2.6]]);
     };
 
     for (let i = 0; i < vertices.length - 1; i++) {
@@ -677,11 +797,12 @@ export function buildStreets(
         if (walkA <= 0 && walkB <= 0) continue;
         const innerA = side > 0 ? a.halfPlus : a.halfMinus;
         const innerB = side > 0 ? b.halfPlus : b.halfMinus;
+        const walkOff = walkY + ROAD_CROSSFALL * ((innerA + innerB) / 2);
         quad(walk, [
-          corner(a, side, innerA, walkY),
-          corner(a, side, innerA + walkA, walkY),
-          corner(b, side, innerB, walkY),
-          corner(b, side, innerB + walkB, walkY),
+          corner(a, side, innerA, walkOff, WALK_CROSSFALL),
+          corner(a, side, innerA + walkA, walkOff, WALK_CROSSFALL),
+          corner(b, side, innerB, walkOff, WALK_CROSSFALL),
+          corner(b, side, innerB + walkB, walkOff, WALK_CROSSFALL),
         ], [
           [0, a.travelled / 2.6],
           [walkA / 2.6, a.travelled / 2.6],
@@ -690,11 +811,23 @@ export function buildStreets(
         ]);
         quad(curb, [
           corner(a, side, innerA, roadY),
-          corner(a, side, innerA, walkY),
+          corner(a, side, innerA, walkOff, WALK_CROSSFALL),
           corner(b, side, innerB, roadY),
-          corner(b, side, innerB, walkY),
+          corner(b, side, innerB, walkOff, WALK_CROSSFALL),
         ], [[0, a.travelled / 1.5], [1, a.travelled / 1.5],
             [0, b.travelled / 1.5], [1, b.travelled / 1.5]]);
+        apronSide(a, b, side, innerA + walkA, innerB + walkB,
+          walkOff, WALK_CROSSFALL);
+      }
+      // Lado sem calcada: a saia sai direto da borda da pista.
+      for (const side of [1, -1] as const) {
+        const walkA = side > 0 ? a.walkPlus : a.walkMinus;
+        const walkB = side > 0 ? b.walkPlus : b.walkMinus;
+        if (walkA > 0 || walkB > 0) continue;
+        const halfA = side > 0 ? a.halfPlus : a.halfMinus;
+        const halfB = side > 0 ? b.halfPlus : b.halfMinus;
+        if (halfA <= 0 && halfB <= 0) continue;
+        apronSide(a, b, side, halfA, halfB, roadY, ROAD_CROSSFALL);
       }
     }
 
@@ -761,12 +894,16 @@ export function buildStreets(
       map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.3,
       roughness: 0.95, side: THREE.DoubleSide,
     })],
+    [apron, new THREE.MeshStandardMaterial({
+      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.5,
+      roughness: 1, side: THREE.DoubleSide,
+    })],
     [markings, new THREE.MeshStandardMaterial({
       color: 0xe9e4d4, roughness: 0.9, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     })],
   ];
-  const surfaceNames = ["cobble", "asphalt", "path", "walk", "curb", "markings"];
+  const surfaceNames = ["cobble", "asphalt", "path", "walk", "curb", "apron", "markings"];
   surfaces.forEach(([builder, material], i) => {
     const mesh = ribbonMesh(builder, material);
     if (mesh) {
@@ -823,10 +960,17 @@ function buildCrosswalks(
       const stripe = 0.55;
       const gap = 0.55;
       for (let s = -half; s + stripe <= half; s += stripe + gap) {
+        const profile = roadGradePoints(arm.road, heightAt);
+        let gradeY = heightAt(cx, cz);
+        let bestD2 = Infinity;
+        for (const pt of profile) {
+          const d2 = (pt.x - cx) ** 2 + (pt.z - cz) ** 2;
+          if (d2 < bestD2) { bestD2 = d2; gradeY = pt.y; }
+        }
         const p = (along: number, across: number): [number, number, number] => {
           const x = cx + arm.dirX * along + nx * across;
           const z = cz + arm.dirZ * along + nz * across;
-          return [x, heightAt(x, z) + ROAD_Y + 0.075, z];
+          return [x, gradeY + ROAD_Y + 0.075 - ROAD_CROSSFALL * Math.abs(across), z];
         };
         quad(markings, [
           p(-1.4, s), p(-1.4, s + stripe), p(1.4, s), p(1.4, s + stripe),

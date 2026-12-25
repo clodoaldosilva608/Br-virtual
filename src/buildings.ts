@@ -262,11 +262,11 @@ function makeTexture(
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = typeof window !== "undefined" &&
-    window.matchMedia("(pointer: coarse)").matches ? 2 : 8;
+    window.matchMedia("(pointer: coarse)").matches ? 4 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.anisotropy = typeof window !== "undefined" &&
-    window.matchMedia("(pointer: coarse)").matches ? 1 : 4;
+    window.matchMedia("(pointer: coarse)").matches ? 2 : 4;
   return { map, bump };
 }
 

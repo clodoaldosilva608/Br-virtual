@@ -191,13 +191,81 @@ function segmentSegmentClosest(
   return candidates.reduce((best, c) => (c.d2 < best.d2 ? c : best));
 }
 
+/**
+ * Refino 2 — corredores publicos de passagem.
+ *
+ * "Locais que nao da para entrar": derivado nDSM (planta inferida do
+ * LiDAR) caindo sobre rua/beco/praca virava parede invisivel no meio
+ * da passagem publica, e footprint OSM cruzando beco de pedestre
+ * (footway/path/steps/pedestrian/cycleway) fechava o beco real.
+ * Regra: dentro do corredor da via (eixo +- meia-pista, +calcada
+ * para derivado), a colisao do derivado e ignorada em qualquer via
+ * e a do OSM so em via de pedestre. Fora do corredor a parede
+ * continua valendo — casa real cruzada por via comum do OSM nao
+ * vira passagem de carro.
+ */
+const PEDESTRIAN_KINDS = new Set([
+  "footway", "path", "steps", "pedestrian", "cycleway",
+]);
+interface Corridor {
+  ax: number; az: number; bx: number; bz: number;
+  reach: number; pedestrian: boolean;
+}
+
 /** Colisão 2D círculo × footprints reais, com grade espacial. */
 export class CollisionWorld {
   private grid = new Map<string, number[]>();
   private cell = 26;
+  private corridors: Corridor[] = [];
+  private corridorGrid = new Map<string, number[]>();
 
-  constructor(private buildings: Building[]) {
+  constructor(private buildings: Building[], roads: Road[] = []) {
     buildings.forEach((building, index) => this.indexBuilding(building, index));
+    for (const road of roads) {
+      const pedestrian = PEDESTRIAN_KINDS.has(road.kind);
+      // Derivado libera pista+calcada; OSM em beco libera o beco.
+      const reach = road.width / 2 + (pedestrian ? 0.3 : 1.5);
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        const index = this.corridors.length;
+        this.corridors.push({
+          ax: a[0], az: a[2], bx: b[0], bz: b[2], reach, pedestrian,
+        });
+        const c = this.cell;
+        for (let cx = Math.floor((Math.min(a[0], b[0]) - reach) / c);
+             cx <= Math.floor((Math.max(a[0], b[0]) + reach) / c); cx++) {
+          for (let cz = Math.floor((Math.min(a[2], b[2]) - reach) / c);
+               cz <= Math.floor((Math.max(a[2], b[2]) + reach) / c); cz++) {
+            const key = `${cx},${cz}`;
+            const list = this.corridorGrid.get(key) ?? [];
+            list.push(index);
+            this.corridorGrid.set(key, list);
+          }
+        }
+      }
+    }
+  }
+
+  /** true se o ponto esta num corredor publico que libera este predio. */
+  private inPublicCorridor(x: number, z: number, building: Building): boolean {
+    if (!this.corridors.length) return false;
+    const derived = building.id < 0 ||
+      (building.hSrc ?? "").includes("derivado") ||
+      building.src === "pe3d-ndsm";
+    const key = `${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`;
+    for (const index of this.corridorGrid.get(key) ?? []) {
+      const c = this.corridors[index];
+      if (!derived && !c.pedestrian) continue;
+      const dx = c.bx - c.ax;
+      const dz = c.bz - c.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const tt = Math.max(0, Math.min(1,
+        ((x - c.ax) * dx + (z - c.az) * dz) / len2));
+      const d2 = (x - c.ax - dx * tt) ** 2 + (z - c.az - dz * tt) ** 2;
+      if (d2 <= c.reach * c.reach) return true;
+    }
+    return false;
   }
 
   /**
@@ -278,6 +346,9 @@ export class CollisionWorld {
       for (const index of this.candidates(pos.x, pos.z)) {
         const building = this.buildings[index];
         if (building.id === ignoreId) continue;
+        // Passagem publica liberada (Refino 2): derivado sobre via e
+        // footprint sobre beco nao empurram quem esta no corredor.
+        if (this.inPublicCorridor(pos.x, pos.z, building)) continue;
         const poly = building.polygon;
         let closest = { x: 0, z: 0, d2: Infinity };
         for (let i = 0; i < poly.length; i++) {
