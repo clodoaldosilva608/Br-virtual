@@ -1,5 +1,7 @@
 # Olinda Virtual — Cidades Reais do Brasil em Escala 1:1
 
+![Olinda Virtual — cidade histórica, mar e pôr do sol neon](assets/banner-olinda-virtual.webp)
+
 > **Um mundo virtual jogável de cidades reais brasileiras, onde também é
 > possível fazer as tarefas da vida real**: comprar no mercado e no shopping,
 > dirigir pelas ruas de verdade, pagar conta na lotérica, tomar uma cerveja
