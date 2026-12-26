@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Road } from "./buildings";
 import { intersectionKey, type SignalState } from "./signage";
 import { registerNightMaterial } from "./daylight";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /**
  * Rua viva — Refino 6.
@@ -75,6 +76,7 @@ interface CarAgent extends AgentBase {
   color: number;
   lengthScale: number;
   heightScale: number;
+  widthScale: number;
   wheelSpin: number;
   steer: number;
   prevYaw: number;
@@ -168,11 +170,28 @@ function endKey(route: Route, dir: 1 | -1): string {
 }
 
 const SKIN = [0x8a5638, 0x6f4229, 0xa9744f, 0xc08a5e, 0x5d3822, 0xb98a68];
-const SHIRTS = [0xf2ede2, 0x2e6da4, 0xc94f4f, 0x3f7d5b, 0xe3a82b,
-  0x7456a8, 0x2b2f36, 0xe58aa5, 0x35b5ac, 0xf0f0f0];
+const SHIRTS = [0xf2ede2, 0x2e6da4, 0xb84a42, 0x3f7d5b, 0xd9a441,
+  0x5a5f6e, 0x2b2f36, 0xd98aa0, 0x3a8a84, 0xf0f0f0];
 const PANTS = [0x33506e, 0x2b2f36, 0x6e6257, 0x8a8378, 0x4a3b2c, 0x26547c];
-const CAR_COLORS = [0xf0f0ee, 0xc8ccd2, 0x8b9096, 0x2b2f36, 0xb4141c,
-  0x26547c, 0x3f7d5b, 0xe3a82b, 0x6e6257, 0x7456a8, 0x7a1f2b, 0x1f4d4a];
+/**
+ * Paleta automotiva contida e ponderada (Refino 8): branco/prata/
+ * cinza/preto dominam como na rua real; cor é minoria dessaturada.
+ * Nada de roxo/amarelo saturado de brinquedo (screenshot do A56).
+ */
+const CAR_PALETTE: [number, number][] = [
+  [0xf0f0ee, 22], [0xc8ccd2, 16], [0x8b9096, 12], [0x2b2f36, 12],
+  [0x565d66, 7], [0xb8b0a2, 5], [0x9e1b22, 6], [0x26547c, 6],
+  [0x33523f, 4], [0x6e6257, 4], [0x7a2e35, 3], [0x1f4d4a, 3],
+];
+function pickCarColor(id: number, salt: number): number {
+  const total = CAR_PALETTE.reduce((sum, [, w]) => sum + w, 0);
+  let pick = seeded(id, salt) * total;
+  for (const [hex, weight] of CAR_PALETTE) {
+    pick -= weight;
+    if (pick <= 0) return hex;
+  }
+  return CAR_PALETTE[0][0];
+}
 
 export function buildLife(
   roads: Road[], surfaceAt: SurfaceAt, blocked: Blocked,
@@ -252,17 +271,27 @@ export function buildLife(
       carRoutes, initialFocus.x, initialFocus.z, 28, 255, carLateral,
     ) ?? chooseRoute(carRoutes, CENTER.x, CENTER.z, 20, 320, carLateral);
     if (!spawn) break;
+    // Tipo correlacionado (hatch/sedã/SUV): comprimento, altura e
+    // largura variam juntos em faixa crível, em vez de escalas
+    // independentes que geravam carro curto/alto de brinquedo.
+    const typeRoll = seeded(i, 306);
+    const type = typeRoll < 0.46
+      ? { length: 0.98, height: 1.0, width: 0.99 }
+      : typeRoll < 0.78
+        ? { length: 1.07, height: 0.96, width: 1.0 }
+        : { length: 1.0, height: 1.14, width: 1.04 };
     cars.push({
       ...spawn,
       speed: 0,
       active: true,
       renderX: spawn.x,
       renderZ: spawn.z,
-      scale: 0.94 + seeded(i, 301) * 0.14,
+      scale: 0.97 + seeded(i, 301) * 0.06,
       seed: i,
-      color: CAR_COLORS[Math.floor(seeded(i, 302) * CAR_COLORS.length)],
-      lengthScale: 0.92 + seeded(i, 303) * 0.24,
-      heightScale: 0.94 + seeded(i, 304) * 0.18,
+      color: pickCarColor(i, 302),
+      lengthScale: type.length * (0.985 + seeded(i, 303) * 0.03),
+      heightScale: type.height * (0.99 + seeded(i, 304) * 0.02),
+      widthScale: type.width,
       wheelSpin: seeded(i, 305) * Math.PI * 2,
       steer: 0,
       prevYaw: spawn.yaw,
@@ -350,52 +379,139 @@ export function buildLife(
     armR.setColorAt(i, color.setHex(skin));
   });
 
-  const bodyGeo = new THREE.BoxGeometry(1.72, 0.62, 4.05, 1, 1, 4);
+  // Carroceria crível (Refino 8): 4,18 x 1,78 m, cintura a
+  // 0,87 m, capô/tampa inclinados, laterais com tumblehome e
+  // base recolhida. Antes era caixa 4,05 x 1,72 com cabine-caixa
+  // de vidro integral — lia como brinquedo low-poly.
+  const bodyGeo = new THREE.BoxGeometry(1.78, 0.60, 4.18, 1, 1, 6);
   {
-    const p = bodyGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const z = p.getZ(i), y = p.getY(i);
-      const taper = 1 - Math.max(0, Math.abs(z) - 1.45) * 0.16;
-      p.setX(i, p.getX(i) * taper);
-      if (y > 0 && z > 1.1) p.setY(i, y - (z - 1.1) * 0.16);
-      if (y > 0 && z < -1.5) p.setY(i, y - (-z - 1.5) * 0.1);
+    const pos = bodyGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i), y = pos.getY(i);
+      let x = pos.getX(i);
+      const taper = 1 - Math.max(0, Math.abs(z) - 1.5) * 0.13;
+      x *= taper;
+      if (y > 0.1) x *= 0.94; // tumblehome da cintura
+      if (y < -0.1) x *= 0.96; // base recolhida
+      pos.setX(i, x);
+      if (y > 0 && z > 1.05) pos.setY(i, y - (z - 1.05) * 0.17);
+      if (y > 0 && z < -1.55) pos.setY(i, y - (-z - 1.55) * 0.12);
     }
     bodyGeo.computeVertexNormals();
-    bodyGeo.translate(0, 0.58, 0);
+    bodyGeo.translate(0, 0.57, 0);
   }
-  const cabinGeo = new THREE.BoxGeometry(1.5, 0.52, 2.0, 1, 1, 3);
+  // Cabine de vidro estreita com para-brisa/vigia inclinados;
+  // teto, pilares e retrovisores vão no trim (cor da carroceria).
+  const cabinGeo = new THREE.BoxGeometry(1.52, 0.54, 2.05, 1, 1, 4);
   {
-    const p = cabinGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const z = p.getZ(i), y = p.getY(i);
+    const pos = cabinGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i), y = pos.getY(i);
       if (y > 0) {
-        p.setX(i, p.getX(i) * 0.86);
-        if (z > 0.55) p.setY(i, y - (z - 0.55) * 0.42);
-        if (z < -0.6) p.setY(i, y - (-z - 0.6) * 0.3);
+        pos.setX(i, pos.getX(i) * 0.84);
+        if (z > 0.5) pos.setY(i, y - (z - 0.5) * 0.46);
+        if (z < -0.62) pos.setY(i, y - (-z - 0.62) * 0.34);
       }
     }
     cabinGeo.computeVertexNormals();
-    cabinGeo.translate(0, 1.12, -0.18);
+    cabinGeo.translate(0, 1.13, -0.16);
   }
-  const wheelGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.22, 18);
+  const wheelGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.22, 16);
   wheelGeo.rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.235, 12);
-  hubGeo.rotateZ(Math.PI / 2);
-  const lightGeo = new THREE.BoxGeometry(0.34, 0.13, 0.05);
+  // Roda de liga: aro vazado + 5 raios + cubo, em vez do disco
+  // prateado sólido que lia como tampa de brinquedo.
+  const hubGeo = ((): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    const rim = new THREE.CylinderGeometry(0.195, 0.195, 0.17, 14, 1, true);
+    rim.rotateZ(Math.PI / 2);
+    parts.push(rim);
+    const hub = new THREE.CylinderGeometry(0.062, 0.062, 0.19, 8);
+    hub.rotateZ(Math.PI / 2);
+    parts.push(hub);
+    for (let i = 0; i < 5; i++) {
+      // Raio em plano dupla-face (2 tris): de lado lê igual à
+      // caixa; aro+cubo dão a profundidade.
+      const spoke = new THREE.PlaneGeometry(0.06, 0.2);
+      spoke.rotateY(Math.PI / 2);
+      spoke.translate(0, 0.115, 0);
+      spoke.rotateX((i / 5) * Math.PI * 2);
+      parts.push(spoke);
+    }
+    return mergeGeometries(parts.map((g) => g.toNonIndexed()), false)!;
+  })();
+  const lightGeo = new THREE.BoxGeometry(0.38, 0.11, 0.06);
+
+  /**
+   * Trim fundido do NPC (1 draw instanciado): teto e retrovisores
+   * na cor do carro (vértice branco × cor da instância), para-
+   * choques/grade/saias/pilares/maçanetas escuros e disco de
+   * caixa de roda. Sem marca/emblema. ~320 tris/carro.
+   */
+  const trimGeo = ((): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    const add = (
+      geo: THREE.BufferGeometry, x: number, y: number, z: number,
+      shade: number, rotX = 0, rotY = 0,
+    ): void => {
+      if (rotX) geo.rotateX(rotX);
+      if (rotY) geo.rotateY(rotY);
+      geo.translate(x, y, z);
+      const count = geo.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors.set([shade, shade, shade * 1.04], i * 3);
+      }
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      parts.push(geo.toNonIndexed());
+    };
+    const box = (w: number, h: number, d: number) =>
+      new THREE.BoxGeometry(w, h, d);
+    add(box(1.3, 0.07, 1.5), 0, 1.425, -0.2, 1); // teto
+    add(box(1.62, 0.22, 0.14), 0, 0.34, 2.03, 0.08); // para-choque diant.
+    add(box(1.62, 0.24, 0.14), 0, 0.36, -2.03, 0.08); // traseiro
+    add(box(0.74, 0.15, 0.06), 0, 0.67, 2.07, 0.05); // grade sem emblema
+    for (const side of [-1, 1]) {
+      add(box(0.05, 0.17, 2.25), side * 0.865, 0.31, 0, 0.09); // saia
+      add(box(0.05, 0.64, 0.07), side * 0.7, 1.13, 0.6, 0.06, -0.55); // pilar A
+      add(box(0.05, 0.56, 0.09), side * 0.72, 1.14, -0.18, 0.06); // pilar B
+      add(box(0.05, 0.62, 0.09), side * 0.7, 1.13, -0.94, 0.06, 0.5); // pilar C
+      add(box(0.17, 0.04, 0.05), side * 0.81, 1.02, 0.58, 0.08); // haste
+      add(box(0.07, 0.13, 0.19), side * 0.92, 1.06, 0.56, 1); // retrovisor
+      for (const hz of [-0.05, -0.85]) {
+        add(box(0.03, 0.035, 0.17), side * 0.885, 0.8, hz, 0.1); // maçaneta
+      }
+      for (const wz of [1.32, -1.32]) {
+        // Caixa de roda escura atrás do pneu.
+        add(new THREE.CircleGeometry(0.405, 11), side * 0.882, 0.33, wz,
+          0.035, 0, side * Math.PI / 2);
+      }
+    }
+    return mergeGeometries(parts, false)!;
+  })();
+  const trimMaterial = (): THREE.MeshPhysicalMaterial =>
+    new THREE.MeshPhysicalMaterial({
+      vertexColors: true, roughness: 0.38, metalness: 0.08,
+      clearcoat: 0.65, clearcoatRoughness: 0.2, envMapIntensity: 0.8,
+    });
+  const paintMaterial = (): THREE.MeshPhysicalMaterial =>
+    new THREE.MeshPhysicalMaterial({
+      roughness: 0.3, metalness: 0.05, clearcoat: 1,
+      clearcoatRoughness: 0.14, envMapIntensity: 0.9,
+    });
+  const glassMaterial = (): THREE.MeshPhysicalMaterial =>
+    new THREE.MeshPhysicalMaterial({
+      color: 0x1a2a36, roughness: 0.06, metalness: 0, clearcoat: 1,
+      clearcoatRoughness: 0.08, envMapIntensity: 1.25,
+    });
 
   const carBodies = makeInstanced(
-    "traffic-bodies", bodyGeo,
-    new THREE.MeshPhysicalMaterial({
-      roughness: 0.32, metalness: 0.08, clearcoat: 0.9,
-      clearcoatRoughness: 0.16, envMapIntensity: 0.75,
-    }), cars.length,
+    "traffic-bodies", bodyGeo, paintMaterial(), cars.length,
   );
   const carCabins = makeInstanced(
-    "traffic-cabins", cabinGeo,
-    new THREE.MeshPhysicalMaterial({
-      color: 0x1e303e, roughness: 0.08, clearcoat: 1,
-      envMapIntensity: 1.05,
-    }), cars.length,
+    "traffic-cabins", cabinGeo, glassMaterial(), cars.length,
+  );
+  const carTrims = makeInstanced(
+    "traffic-trims", trimGeo, trimMaterial(), cars.length,
   );
   const carWheels = makeInstanced(
     "traffic-wheels", wheelGeo,
@@ -406,6 +522,7 @@ export function buildLife(
     "traffic-hubs", hubGeo,
     new THREE.MeshStandardMaterial({
       color: 0xb7bec6, roughness: 0.35, metalness: 0.85,
+      side: THREE.DoubleSide,
     }), cars.length * 4,
   );
   const headlightMaterial = new THREE.MeshBasicMaterial({
@@ -447,10 +564,16 @@ export function buildLife(
   headlightBeams.castShadow = false;
   headlightBeams.receiveShadow = false;
   headlightBeams.renderOrder = 3;
-  cars.forEach((car, i) => carBodies.setColorAt(i, color.setHex(car.color)));
+  cars.forEach((car, i) => {
+    carBodies.setColorAt(i, color.setHex(car.color));
+    carTrims.setColorAt(i, color.setHex(car.color));
+  });
 
   // ---- Estacionados do piloto (preservados) -----------------------
-  interface Parked { x: number; z: number; yaw: number; color: number; scale: number }
+  interface Parked {
+    x: number; z: number; yaw: number; color: number; scale: number;
+    lengthScale: number; heightScale: number; widthScale: number;
+  }
   const parked: Parked[] = [];
   const pilotRoutes = carRoutes.filter((route) =>
     Math.hypot(route.centerX - CENTER.x, route.centerZ - CENTER.z) <
@@ -468,26 +591,29 @@ export function buildLife(
         parked.some((car) => Math.hypot(car.x - point.x, car.z - point.z) < 7)) {
       continue;
     }
+    const typeRoll = seeded(i, 96);
+    const type = typeRoll < 0.46
+      ? { length: 0.98, height: 1.0, width: 0.99 }
+      : typeRoll < 0.78
+        ? { length: 1.07, height: 0.96, width: 1.0 }
+        : { length: 1.0, height: 1.14, width: 1.04 };
     parked.push({
       x: point.x, z: point.z, yaw: point.yaw,
-      color: CAR_COLORS[Math.floor(seeded(i, 94) * CAR_COLORS.length)],
-      scale: 0.94 + seeded(i, 95) * 0.14,
+      color: pickCarColor(i, 94),
+      scale: 0.97 + seeded(i, 95) * 0.06,
+      lengthScale: type.length, heightScale: type.height,
+      widthScale: type.width,
     });
   }
   if (parked.length) {
     const bodies = makeInstanced(
-      "parked-bodies", bodyGeo,
-      new THREE.MeshPhysicalMaterial({
-        roughness: 0.32, metalness: 0.08, clearcoat: 0.9,
-        clearcoatRoughness: 0.16, envMapIntensity: 0.75,
-      }), parked.length, false,
+      "parked-bodies", bodyGeo, paintMaterial(), parked.length, false,
     );
     const cabins = makeInstanced(
-      "parked-cabins", cabinGeo,
-      new THREE.MeshPhysicalMaterial({
-        color: 0x1e303e, roughness: 0.08, clearcoat: 1,
-        envMapIntensity: 1.05,
-      }), parked.length, false,
+      "parked-cabins", cabinGeo, glassMaterial(), parked.length, false,
+    );
+    const trims = makeInstanced(
+      "parked-trims", trimGeo, trimMaterial(), parked.length, false,
     );
     const wheels = makeInstanced(
       "parked-wheels", wheelGeo,
@@ -498,7 +624,9 @@ export function buildLife(
       "parked-hubs", hubGeo,
       new THREE.MeshStandardMaterial({
         color: 0xb7bec6, roughness: 0.35, metalness: 0.85,
-      }), parked.length * 4, false,
+        side: THREE.DoubleSide,
+      }),
+      parked.length * 4, false,
     );
     let wi = 0;
     parked.forEach((car, i) => {
@@ -506,19 +634,28 @@ export function buildLife(
       euler.set(0, car.yaw, 0);
       quaternion.setFromEuler(euler);
       pos.set(car.x, y, car.z);
-      scl.set(car.scale, car.scale, car.scale);
+      scl.set(
+        car.scale * car.widthScale,
+        car.scale * car.heightScale,
+        car.scale * car.lengthScale,
+      );
       matrix.compose(pos, quaternion, scl);
       bodies.setMatrixAt(i, matrix);
       cabins.setMatrixAt(i, matrix);
+      trims.setMatrixAt(i, matrix);
       bodies.setColorAt(i, color.setHex(car.color));
+      trims.setColorAt(i, color.setHex(car.color));
       const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw);
-      for (const [lx, lz] of [[-0.78, 1.28], [0.78, 1.28],
-                              [-0.78, -1.28], [0.78, -1.28]] as const) {
+      for (const [lx, lz] of [[-0.78, 1.32], [0.78, 1.32],
+                              [-0.78, -1.32], [0.78, -1.32]] as const) {
         pos.set(
-          car.x + (lx * cos + lz * sin) * car.scale,
+          car.x + (lx * car.widthScale * cos +
+            lz * car.lengthScale * sin) * car.scale,
           y + 0.33 * car.scale,
-          car.z + (-lx * sin + lz * cos) * car.scale,
+          car.z + (-lx * car.widthScale * sin +
+            lz * car.lengthScale * cos) * car.scale,
         );
+        scl.set(car.scale, car.scale, car.scale);
         matrix.compose(pos, quaternion, scl);
         wheels.setMatrixAt(wi, matrix);
         hubs.setMatrixAt(wi, matrix);
@@ -526,6 +663,49 @@ export function buildLife(
       }
     });
   }
+
+  // Sombra de contato instanciada única (Refino 8): carros em
+  // movimento, estacionados e pedestres num draw só (2 tris cada).
+  // Ancora o NPC quando o mapa de sombra dinâmico está fraco/
+  // econômico no A56, sem mancha: núcleo sob a carroceria e borda
+  // radial suave desenhados no canvas.
+  const contactShadow = ((): THREE.InstancedMesh => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    grad.addColorStop(0, "rgba(8,10,12,0.62)");
+    grad.addColorStop(0.62, "rgba(8,10,12,0.34)");
+    grad.addColorStop(1, "rgba(8,10,12,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    const texture = new THREE.CanvasTexture(canvas);
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = makeInstanced(
+      "life-contact-shadows", geo,
+      new THREE.MeshBasicMaterial({
+        map: texture, transparent: true, opacity: 0.72,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      }),
+      cars.length + parked.length + peds.length,
+    );
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = 2;
+    parked.forEach((car, i) => {
+      euler.set(0, car.yaw, 0);
+      quaternion.setFromEuler(euler);
+      pos.set(car.x, surfaceAt(car.x, car.z) + 0.045, car.z);
+      scl.set(
+        2.02 * car.scale * car.widthScale, 1,
+        4.32 * car.scale * car.lengthScale,
+      );
+      matrix.compose(pos, quaternion, scl);
+      mesh.setMatrixAt(cars.length + i, matrix);
+    });
+    return mesh;
+  })();
 
   const nextRoute = (
     agent: AgentBase, pedestrian: boolean,
@@ -678,21 +858,35 @@ export function buildLife(
       euler.set(0, car.yaw, 0);
       quaternion.setFromEuler(euler);
       pos.set(car.renderX, y, car.renderZ);
-      scl.set(scale, scale * car.heightScale, scale * car.lengthScale);
+      scl.set(
+        scale * car.widthScale,
+        scale * car.heightScale,
+        scale * car.lengthScale,
+      );
       matrix.compose(pos, quaternion, scl);
       carBodies.setMatrixAt(i, matrix);
       carCabins.setMatrixAt(i, matrix);
+      carTrims.setMatrixAt(i, matrix);
+      pos.set(car.renderX, y + 0.045, car.renderZ);
+      scl.set(
+        2.02 * scale * car.widthScale, 1,
+        4.32 * scale * car.lengthScale,
+      );
+      matrix.compose(pos, quaternion, scl);
+      contactShadow.setMatrixAt(i, matrix);
       pos.set(car.renderX, y + 0.70 * scale, car.renderZ);
       scl.set(scale, scale * 0.42, scale * car.lengthScale);
       matrix.compose(pos, quaternion, scl);
       headlightBeams.setMatrixAt(i, matrix);
       const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw);
-      for (const [lx, lz, front] of [[-0.78, 1.28, 1], [0.78, 1.28, 1],
-                                     [-0.78, -1.28, 0], [0.78, -1.28, 0]] as const) {
+      for (const [lx, lz, front] of [[-0.78, 1.32, 1], [0.78, 1.32, 1],
+                                     [-0.78, -1.32, 0], [0.78, -1.32, 0]] as const) {
         pos.set(
-          car.renderX + (lx * cos + lz * car.lengthScale * sin) * scale,
+          car.renderX + (lx * car.widthScale * cos +
+            lz * car.lengthScale * sin) * scale,
           y + 0.33 * scale,
-          car.renderZ + (-lx * sin + lz * car.lengthScale * cos) * scale,
+          car.renderZ + (-lx * car.widthScale * sin +
+            lz * car.lengthScale * cos) * scale,
         );
         euler.set(0, car.yaw + (front ? car.steer : 0), 0);
         quaternion.setFromEuler(euler);
@@ -706,14 +900,16 @@ export function buildLife(
         carHubs.setMatrixAt(wheelIndex, matrix);
         wheelIndex++;
       }
-      for (const lx of [-0.52, 0.52]) {
+      for (const lx of [-0.56, 0.56]) {
         for (const [mesh, lz, ly] of [
-          [headlights, 2.04, 0.72], [taillights, -2.04, 0.78],
+          [headlights, 2.07, 0.7], [taillights, -2.07, 0.76],
         ] as const) {
           pos.set(
-            car.renderX + (lx * cos + lz * car.lengthScale * sin) * scale,
+            car.renderX + (lx * car.widthScale * cos +
+              lz * car.lengthScale * sin) * scale,
             y + ly * scale * car.heightScale,
-            car.renderZ + (-lx * sin + lz * car.lengthScale * cos) * scale,
+            car.renderZ + (-lx * car.widthScale * sin +
+              lz * car.lengthScale * cos) * scale,
           );
           euler.set(0, car.yaw, 0);
           quaternion.setFromEuler(euler);
@@ -724,8 +920,8 @@ export function buildLife(
         lightIndex++;
       }
     });
-    for (const mesh of [carBodies, carCabins, carWheels, carHubs,
-                        headlights, taillights, headlightBeams]) {
+    for (const mesh of [carBodies, carCabins, carTrims, carWheels, carHubs,
+                        headlights, taillights, headlightBeams, contactShadow]) {
       mesh.instanceMatrix.needsUpdate = true;
     }
     active.movingCars = Math.min(target, cars.length);
@@ -814,7 +1010,18 @@ export function buildLife(
       limbMatrix(legR, i, matrix, 0.11, 0.86, -swing);
       limbMatrix(armL, i, matrix, -0.27, 1.34, -swing * 0.7);
       limbMatrix(armR, i, matrix, 0.27, 1.34, swing * 0.7);
+      euler.set(0, ped.yaw, 0);
+      quaternion.setFromEuler(euler);
+      pos.set(
+        ped.renderX,
+        surfaceAt(ped.renderX, ped.renderZ) + 0.04,
+        ped.renderZ,
+      );
+      scl.set(0.62 * scale, 1, 0.72 * scale);
+      matrix.compose(pos, quaternion, scl);
+      contactShadow.setMatrixAt(cars.length + parked.length + i, matrix);
     });
+    contactShadow.instanceMatrix.needsUpdate = true;
     for (const mesh of [torsos, heads, hairs, legL, legR, armL, armR]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.count = peds.length;

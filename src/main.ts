@@ -243,7 +243,44 @@ const refreshDaylight = (): void => {
 };
 refreshDaylight();
 
-function buildTerrain(world: World): THREE.Mesh {
+/**
+ * Refino 8 — ruído de valor determinístico e espacialmente
+ * correlacionado (hash inteiro da rede + interpolação suave).
+ * Substitui o hash por célula/vértice, que lia como xadrez
+ * quadriculado no mangue/estuário e nos planos verdes: aqui a
+ * variação nasce da posição no mundo, em várias escalas, então
+ * atravessa costuras de camada/polígono sem degrau de cor e sem
+ * custo por frame (só no build das cores de vértice).
+ */
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const latticeHash = (ix: number, iz: number, seed: number): number => {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^
+    Math.imul(seed + 1, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+const valueNoise = (
+  x: number, z: number, scale: number, seed = 0,
+): number => {
+  const gx = x / scale, gz = z / scale;
+  const ix = Math.floor(gx), iz = Math.floor(gz);
+  const fx = gx - ix, fz = gz - iz;
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+  return latticeHash(ix, iz, seed) * (1 - ux) * (1 - uz) +
+    latticeHash(ix + 1, iz, seed) * ux * (1 - uz) +
+    latticeHash(ix, iz + 1, seed) * (1 - ux) * uz +
+    latticeHash(ix + 1, iz + 1, seed) * ux * uz;
+};
+/** Três oitavas correlacionadas a partir da escala base (metros). */
+const fbm2 = (x: number, z: number, baseScale: number, seed = 0): number =>
+  valueNoise(x, z, baseScale, seed) * 0.52 +
+  valueNoise(x, z, baseScale / 2.13, seed + 7) * 0.28 +
+  valueNoise(x, z, baseScale / 4.7, seed + 13) * 0.20;
+
+function buildTerrain(world: World): THREE.Group {
   const t = world.terrain!;
   const width = t.maxX - t.minX;
   const depth = t.maxZ - t.minZ;
@@ -284,27 +321,22 @@ function buildTerrain(world: World): THREE.Mesh {
   const lot = new THREE.Color(0x828a68); // quintal/terreno baldio
   const block = new THREE.Color(0xa29a86); // quadra edificada gasta
   const mangrove = new THREE.Color(0x5d7d5c); // mangue/estuario
+  // Refino 8: mangue com copa escura/clara, lama de maré e canal
+  // molhado — antes era um verde único chapado/quadriculado.
+  const mangroveDark = new THREE.Color(0x3e6046);
+  const mangroveLight = new THREE.Color(0x7a945f);
+  const mudflat = new THREE.Color(0x6f6248); // lama exposta
+  const channel = new THREE.Color(0x2c4a42); // canal/água escura
+  const dryGrass = new THREE.Color(0x9aa065);
   const hill = new THREE.Color(0x5f8552);
   const rock = new THREE.Color(0x8a7a68);
   const haze = new THREE.Color(0xaec6c4);
   const centerX = (t.minX + t.maxX) / 2;
   const centerZ = (t.minZ + t.maxZ) / 2;
-  // Ruido de valor em duas escalas (manchas de ~180 m e ~45 m):
-  // quebra a chapada sem textura nova nem custo por frame.
-  const hash2 = (x: number, z: number): number => {
-    const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
-    return s - Math.floor(s);
-  };
-  const noise2 = (x: number, z: number, scale: number): number => {
-    const gx = x / scale, gz = z / scale;
-    const ix = Math.floor(gx), iz = Math.floor(gz);
-    const fx = gx - ix, fz = gz - iz;
-    const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
-    return hash2(ix, iz) * (1 - ux) * (1 - uz) +
-      hash2(ix + 1, iz) * ux * (1 - uz) +
-      hash2(ix, iz + 1) * (1 - ux) * uz +
-      hash2(ix + 1, iz + 1) * ux * uz;
-  };
+  // Cores de trabalho reutilizadas: 213 mil vértices sem clone
+  // por vértice (boot no A56).
+  const color = new THREE.Color();
+  const scratch = new THREE.Color();
 
   const rowVerts = segmentsX + 1;
   const cellX = (t.maxX - t.minX) / (gridX - 1);
@@ -331,68 +363,213 @@ function buildTerrain(world: World): THREE.Mesh {
       (t.heights[(gz + 1) * gridX + gx] - t.heights[(gz - 1) * gridX + gx]) /
         (2 * cellZ),
     );
-    const patch = noise2(wx, wz, 180) * 0.65 + noise2(wx, wz, 45) * 0.35;
-    let color: THREE.Color;
-    if (h < -0.15) {
-      color = seabed.clone().lerp(wetSand,
-        THREE.MathUtils.clamp((h + 1.0) / 0.85, 0, 1) * 0.55);
-    } else if (h < 0.55 && wx > 150 && wz < 1700) {
-      color = wetSand.clone().lerp(sand, (h + 0.15) / 0.7);
-    } else if (h < 1.6 && wx > 150 && wz < 1700) {
-      // Praia/pos-praia da orla de Olinda: areia so onde a mancha
-      // nao e vegetacao. Terra baixa fora da orla (Recife ao sul,
-      // mangue a oeste) nao e praia: cai no chao urbano abaixo.
-      color = sand.clone().lerp(grass, Math.max(0, patch - 0.45) * 1.1);
-    } else if (h > 38) {
-      color = hill.clone().lerp(grass, 0.3 + patch * 0.3);
-    } else if (h < 1.35 && slope < 0.12 && wx < 250) {
-      // Terra baixa de estuario/mangue (sul/oeste): verde molhado
-      // continuo, sem virar praia nem quadra cinza.
-      color = mangrove.clone().lerp(lot, patch * 0.45);
-    } else {
-      // Chao urbano: quadra gasta <-> quintal verde por mancha,
-      // mais verde subindo o morro. Em terra baixa plana predomina
-      // a quadra (tecido edificado), dos dois lados da costura.
-      const flatUrban = h < 14 && slope < 0.18 ? 0.55 : 0.25;
-      color = urban.clone()
-        .lerp(block, flatUrban * (0.45 + patch * 0.55))
-        .lerp(lot, patch * 0.55)
-        .lerp(grass, Math.min(0.42, h / 70) * (0.4 + patch * 0.6));
+    // Refino 8: máscaras suaves e deformadas por ruído no lugar
+    // dos cortes retos antigos (wx>150, wz<1700, wx<250, h<1,35):
+    // eram essas retas que desenhavam a costura Salgadinho/eixo e
+    // a faixa vertical na vista aérea. Toda transição agora é
+    // smoothstep de cota/declive/posição com warp espacial, e a
+    // microvariação é fbm correlacionado (190 m + 44 m), nunca
+    // hash por célula.
+    const patch = fbm2(wx, wz, 190, 3);
+    const micro = fbm2(wx, wz, 44, 29);
+    const warp = h < 4 ? (fbm2(wx, wz, 340, 47) - 0.5) * 380 : 0;
+    // Orla (leste/norte): praia só perto da costa, com a fronteira
+    // ondulando ±~130 m em vez da reta x=150/z=1700.
+    const coastMask = smoothstep(-80, 460, wx + warp * 0.7) *
+      (1 - smoothstep(1450, 2100, wz + warp * 0.4));
+    // Base urbana/morro: quadra gasta <-> quintal <-> grama seca,
+    // mais verde subindo; sem degrau em h=38.
+    const flatUrban = (1 - smoothstep(10, 22, h)) *
+      (1 - smoothstep(0.14, 0.34, slope));
+    color.copy(urban)
+      .lerp(block, (0.18 + flatUrban * 0.5) * (0.45 + patch * 0.55))
+      .lerp(lot, patch * 0.5)
+      .lerp(dryGrass, smoothstep(0.55, 0.85, micro) * 0.35)
+      .lerp(grass, Math.min(0.42, Math.max(0, h) / 70) *
+        (0.4 + patch * 0.6));
+    scratch.copy(hill).lerp(grass, 0.25 + patch * 0.35)
+      .lerp(mangroveDark, smoothstep(0.6, 0.9, micro) * 0.4);
+    color.lerp(scratch,
+      smoothstep(22, 44, h + (patch - 0.5) * 12) * 0.88);
+    // Mangue/estuário: terra baixa plana fora da orla. Copa com
+    // manchas claras/escuras, lama de maré em manchas e canais
+    // escuros ao longo das curvas de nível do ruído anisotrópico
+    // (bandas estreitas onde o fbm cruza 0,5) — margem irregular,
+    // sem grade de 6/13 m.
+    const lowMask = (1 - smoothstep(1.05, 2.3, h + (micro - 0.5) * 0.5)) *
+      (1 - smoothstep(0.09, 0.30, slope)) *
+      (1 - coastMask * 0.88);
+    if (lowMask > 0.01) {
+      scratch.copy(mangroveDark)
+        .lerp(mangroveLight, micro * 0.85)
+        .lerp(mangrove, patch * 0.35)
+        .lerp(lot, smoothstep(0.62, 0.9, patch) * 0.3);
+      const mudMask = smoothstep(0.56, 0.80, fbm2(wx, wz, 88, 61));
+      scratch.lerp(mudflat, mudMask * 0.55);
+      const channelField = fbm2(wx * 0.45, wz, 130, 67);
+      const channelMask = smoothstep(0.90, 0.985,
+        1 - Math.abs(channelField - 0.5) * 2);
+      scratch.lerp(channel, channelMask * 0.82);
+      color.lerp(scratch, lowMask * 0.94);
     }
-    if (slope > 0.55 && h > 1.6) {
-      color.lerp(rock, Math.min(0.65, (slope - 0.55) * 0.9));
+    // Areia da orla: molhada na cota baixa, seca/vegetada acima,
+    // entrando e saindo por máscara (sem faixa reta).
+    const sandMask = coastMask *
+      smoothstep(-0.45, 0.05, h + (micro - 0.5) * 0.2) *
+      (1 - smoothstep(1.1, 2.7, h + (patch - 0.5) * 0.8));
+    if (sandMask > 0.01) {
+      scratch.copy(wetSand)
+        .lerp(sand, smoothstep(-0.1, 0.9, h))
+        .lerp(grass, smoothstep(0.58, 0.88, patch) *
+          smoothstep(0.7, 1.8, h) * 0.8);
+      color.lerp(scratch, sandMask);
     }
-    // Variacao fina por vertice (celula de 13 m nao vira xadrez:
-    // amplitude pequena, so para a luz nao ler superficie lisa).
-    // Jitter suave por ruido (o hash por vertice virava listra/
-    // xadrez aliasado no canto da vista aerea).
-    const jitter = 0.965 + noise2(wx, wz, 30) * 0.07;
-    color.multiplyScalar(jitter);
-    // Borda do mapa: desbota para a cor da neblina nos ultimos
-    // ~320 m, casando com o disco distante e o mar.
+    // Leito submerso: no mar é verde-azulado; no estuário (fora da
+    // orla) vira lama/canal marrom-esverdeado, sem a poca azul.
+    const seaMask = 1 - smoothstep(-0.5, 0.08, h + (micro - 0.5) * 0.22);
+    if (seaMask > 0.01) {
+      scratch.copy(seabed)
+        .lerp(wetSand,
+          THREE.MathUtils.clamp((h + 1.0) / 0.85, 0, 1) * 0.5)
+        .lerp(mudflat, (1 - coastMask) * 0.55)
+        .lerp(channel, (1 - coastMask) *
+          smoothstep(0.5, 0.85, micro) * 0.45);
+      color.lerp(scratch, seaMask);
+    }
+    // Rocha/terra exposta no declive, também por máscara suave.
+    color.lerp(rock,
+      smoothstep(0.5, 0.95, slope) * smoothstep(1.2, 3.2, h) * 0.6);
+    // Microvariação correlacionada (não ruído uniforme): brilho e
+    // calor variam juntos em manchas de dezenas de metros.
+    color.multiplyScalar(0.94 + micro * 0.11 + (patch - 0.5) * 0.05);
+    // Borda do bbox: fade irregular (warp de ±260 m) para a
+    // neblina; a saia externa (abaixo) continua a cor da borda,
+    // então não sobra a reta do retângulo nem o slab norte.
     const edgeDist = Math.min(
       wx - t.minX, t.maxX - wx, wz - t.minZ, t.maxZ - wz,
     );
-    if (edgeDist < 560) {
-      const edgeT = 1 - Math.max(0, edgeDist) / 560;
-      color.lerp(haze, edgeT * edgeT * 0.9);
+    if (edgeDist < 1100) {
+      const warpedEdge = edgeDist + (fbm2(wx, wz, 270, 83) - 0.5) * 520;
+      const edgeT = 1 - smoothstep(0, 780, warpedEdge);
+      color.lerp(haze, edgeT * 0.94);
     }
     colors.set([color.r, color.g, color.b], i * 3);
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const grain = groundGrainTexture();
-  const mesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 1,
-      map: grain.map, bumpMap: grain.bump, bumpScale: 0.18,
-      normalMap: grain.normal, normalScale: new THREE.Vector2(0.35, 0.35),
-      roughnessMap: grain.rough,
-    }),
-  );
+  // Clone com repeat em metros do mundo (tile de ~14 m nos dois
+  // eixos): o repeat 240x240 antigo esticava o grão 30x20 m e
+  // desenhava a grade da textura na vista aérea.
+  const grainBase = groundGrainTexture();
+  const grain = {
+    map: grainBase.map.clone(), bump: grainBase.bump.clone(),
+    rough: grainBase.rough.clone(), normal: grainBase.normal?.clone(),
+  };
+  for (const tex of [grain.map, grain.bump, grain.rough, grain.normal]) {
+    if (!tex) continue;
+    tex.repeat.set(width / 14, depth / 14);
+    tex.needsUpdate = true;
+  }
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 1,
+    map: grain.map, bumpMap: grain.bump, bumpScale: 0.18,
+    normalMap: grain.normal, normalScale: new THREE.Vector2(0.35, 0.35),
+    roughnessMap: grain.rough,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = "terrain";
   mesh.receiveShadow = true;
-  return mesh;
+
+  // Refino 8 — saia externa do terreno: o bbox corta morro/quadra
+  // a 5–60 m de altura (borda norte: mediana 5,4 m, máx. 59,5 m)
+  // sobre o disco a −0,55 m, e esse degrau reto era o "slab" e os
+  // espinhos do horizonte. A saia nasce soldada nos vértices da
+  // borda (mesma altura/cor) e desce em anéis irregulares
+  // (distância e altura deformadas por fbm) até −0,35 m, sob o
+  // mar a leste/norte e sobre o disco a oeste/sul, desbotando
+  // para a neblina. Só fora do bbox: altura jogável não muda.
+  // Custo: perímetro (~1.884 pontos) x 5 faixas ≈ 18,8 mil
+  // triângulos na camada base, fatiados por tile como o terreno.
+  const perimeter: { x: number; z: number; y: number;
+    ox: number; oz: number; r: number; g: number; b: number }[] = [];
+  const pushEdge = (row: number, col: number, ox: number, oz: number) => {
+    const idx = row * rowVerts + col;
+    const len = Math.hypot(ox, oz) || 1;
+    perimeter.push({
+      x: position.getX(idx), z: position.getZ(idx),
+      y: position.getY(idx), ox: ox / len, oz: oz / len,
+      r: colors[idx * 3], g: colors[idx * 3 + 1], b: colors[idx * 3 + 2],
+    });
+  };
+  for (let col = 0; col <= segmentsX; col++) {
+    pushEdge(0, col, col === 0 ? -1 : col === segmentsX ? 1 : 0, -1);
+  }
+  for (let row = 1; row <= segmentsY; row++) {
+    pushEdge(row, segmentsX, 1, row === segmentsY ? 1 : 0);
+  }
+  for (let col = segmentsX - 1; col >= 0; col--) {
+    pushEdge(segmentsY, col, col === 0 ? -1 : 0, 1);
+  }
+  for (let row = segmentsY - 1; row >= 1; row--) {
+    pushEdge(row, 0, -1, 0);
+  }
+  const ringDist = [0, 70, 190, 420, 780, 1250];
+  const apronPos: number[] = [];
+  const apronCol: number[] = [];
+  const apronUv: number[] = [];
+  const apronIdx: number[] = [];
+  const hazeSea = new THREE.Color(0x9fc2c8);
+  const hazeLand = new THREE.Color(0xa9b8a4);
+  for (const dist of ringDist) {
+    for (const p of perimeter) {
+      const warpDist = dist === 0 ? 0 :
+        dist * (1 + (fbm2(p.x, p.z, 430, 131) - 0.5) * 0.55);
+      const x = p.x + p.ox * warpDist;
+      const z = p.z + p.oz * warpDist;
+      const t = smoothstep(0, 1250, dist);
+      const relief = dist === 0 ? 0 :
+        (fbm2(x, z, 310, 137) - 0.5) *
+        Math.min(7, Math.max(0, p.y) * 0.3) * (1 - t);
+      const y = THREE.MathUtils.lerp(p.y, -0.35, Math.pow(t, 1.3)) +
+        relief;
+      // Leste/norte desbota para névoa de mar; oeste/sul, de terra.
+      const seaSide = THREE.MathUtils.clamp(
+        0.5 + (p.ox - p.oz) * 0.5, 0, 1);
+      scratch.copy(hazeLand).lerp(hazeSea, seaSide);
+      color.setRGB(p.r, p.g, p.b).lerp(scratch, smoothstep(50, 1150, dist));
+      const microApron = 0.96 + fbm2(x, z, 120, 139) * 0.08;
+      apronPos.push(x, y, z);
+      apronCol.push(
+        color.r * microApron, color.g * microApron, color.b * microApron);
+      apronUv.push(x / width + 0.5, 0.5 - z / depth);
+    }
+  }
+  const ringSize = perimeter.length;
+  for (let ring = 0; ring < ringDist.length - 1; ring++) {
+    for (let i = 0; i < ringSize; i++) {
+      const next = (i + 1) % ringSize;
+      const a = ring * ringSize + i;
+      const b = ring * ringSize + next;
+      const c = (ring + 1) * ringSize + i;
+      const d = (ring + 1) * ringSize + next;
+      apronIdx.push(a, b, c, b, d, c); // normal para cima (+y)
+    }
+  }
+  const apronGeo = new THREE.BufferGeometry();
+  apronGeo.setAttribute("position",
+    new THREE.Float32BufferAttribute(apronPos, 3));
+  apronGeo.setAttribute("color",
+    new THREE.Float32BufferAttribute(apronCol, 3));
+  apronGeo.setAttribute("uv", new THREE.Float32BufferAttribute(apronUv, 2));
+  apronGeo.setIndex(apronIdx);
+  apronGeo.computeVertexNormals();
+  const apron = new THREE.Mesh(apronGeo, material);
+  apron.name = "terrain-apron";
+  apron.receiveShadow = false;
+
+  const group = new THREE.Group();
+  group.add(mesh, apron);
+  return group;
 }
 
 /** Grão de terra/grama procedural sobre o terreno e as áreas. */
@@ -412,34 +589,55 @@ function groundGrainTextureUncached(): GrainTexture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#efede8";
-  ctx.fillRect(0, 0, size, size);
-  let seed = 4242;
-  const random = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
+  // Refino 8: grão por fbm de valor PERIÓDICO (rede com wrap),
+  // não speckle uniforme nem manchas soltas: a textura repete a
+  // cada ~14 m sem emenda visível e a variação é correlacionada
+  // em 5 escalas (mancha larga -> grão fino), em vez do ruído
+  // branco que aliasava em xadrez na vista aérea.
+  const noiseSize = 256;
+  const noiseCanvas = document.createElement("canvas");
+  noiseCanvas.width = noiseCanvas.height = noiseSize;
+  const noiseCtx = noiseCanvas.getContext("2d")!;
+  const image = noiseCtx.createImageData(noiseSize, noiseSize);
+  const periodicNoise = (
+    u: number, v: number, period: number, seed: number,
+  ): number => {
+    const gx = u * period, gz = v * period;
+    const ix = Math.floor(gx), iz = Math.floor(gz);
+    const fx = gx - ix, fz = gz - iz;
+    const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+    const wrap = (n: number) => ((n % period) + period) % period;
+    return latticeHash(wrap(ix), wrap(iz), seed) * (1 - ux) * (1 - uz) +
+      latticeHash(wrap(ix + 1), wrap(iz), seed) * ux * (1 - uz) +
+      latticeHash(wrap(ix), wrap(iz + 1), seed) * (1 - ux) * uz +
+      latticeHash(wrap(ix + 1), wrap(iz + 1), seed) * ux * uz;
   };
-  for (let i = 0; i < 30; i++) {
-    const x = random() * size, y = random() * size, r = 26 + random() * 110;
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, i % 2 ? "rgba(140,132,104,0.20)" : "rgba(255,255,248,0.16)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  for (let y = 0; y < noiseSize; y++) {
+    for (let x = 0; x < noiseSize; x++) {
+      const u = x / noiseSize, v = y / noiseSize;
+      const n = periodicNoise(u, v, 4, 211) * 0.34 +
+        periodicNoise(u, v, 8, 223) * 0.26 +
+        periodicNoise(u, v, 16, 227) * 0.20 +
+        periodicNoise(u, v, 32, 229) * 0.12 +
+        periodicNoise(u, v, 64, 233) * 0.08;
+      const warm = periodicNoise(u, v, 8, 239);
+      const shade = 226 + (n - 0.5) * 52;
+      const i = (y * noiseSize + x) * 4;
+      image.data[i] = shade + (warm - 0.5) * 14;
+      image.data[i + 1] = shade - 2;
+      image.data[i + 2] = shade - 12 - (warm - 0.5) * 10;
+      image.data[i + 3] = 255;
+    }
   }
-  for (let i = 0; i < 16000; i++) {
-    const shade = 185 + Math.floor(random() * 65);
-    ctx.fillStyle = `rgba(${shade},${shade - 4},${shade - 16},0.6)`;
-    ctx.fillRect(random() * size, random() * size, 2, 2);
-  }
+  noiseCtx.putImageData(image, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(noiseCanvas, 0, 0, size, size);
   const map = new THREE.CanvasTexture(canvas);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(240, 240);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = coarsePointer ? 4 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-  bump.repeat.set(240, 240);
   const derived = derivePbr(canvas, {
     roughDark: 0.78, roughLight: 0.99, normalStrength: 0.9,
   });
@@ -483,53 +681,115 @@ function buildAreas(
     brownfield: new THREE.Color(0x9a8a72),
     cliff: new THREE.Color(0x8a7a68),
     fitness_station: new THREE.Color(0x8f9a86),
+    // Refino 8: tipos que as camadas trazem e caíam no terreno
+    // chapado (wetland/mangue inclusive).
+    wetland: new THREE.Color(0x4d7050), mangrove: new THREE.Color(0x46684a),
+    scrub: new THREE.Color(0x71855c), heath: new THREE.Color(0x7d8a5e),
+    meadow: new THREE.Color(0x86a866), orchard: new THREE.Color(0x5f8452),
+    common: new THREE.Color(0x74945e),
+    recreation_ground: new THREE.Color(0x7c9a62),
+    village_green: new THREE.Color(0x6f9a5c),
   };
   // Ordem de empilhamento: o mais específico fica por cima.
   const stackRank: Record<string, number> = {
     residential: 0, military: 0, industrial: 0, brownfield: 0,
     construction: 0, coastline: 1, cliff: 1, wood: 2, forest: 2,
-    nature_reserve: 3, grass: 4, park: 5, cemetery: 6, beach: 7,
-    garden: 8, tree_row: 9, pitch: 10, fitness_station: 10,
+    wetland: 2, mangrove: 2, scrub: 3, heath: 3, orchard: 3,
+    nature_reserve: 3, grass: 4, meadow: 4, common: 4,
+    recreation_ground: 4, village_green: 5, park: 5, cemetery: 6,
+    beach: 7, garden: 8, tree_row: 9, pitch: 10, fitness_station: 10,
     swimming_pool: 11,
   };
+  const greenKinds = new Set([
+    "park", "garden", "wood", "forest", "grass", "pitch", "cemetery",
+    "nature_reserve", "tree_row", "military", "wetland", "mangrove",
+    "scrub", "heath", "meadow", "orchard", "common",
+    "recreation_ground", "village_green", "fitness_station",
+  ]);
+  const wetKinds = new Set(["wetland", "mangrove"]);
+  // Terra e água em buffers separados: a água ganha material com
+  // brilho (roughness baixa) sem custo de geometria nova além da
+  // subdivisão do próprio polígono.
   const positions: number[] = [];
   const colors: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const waterPositions: number[] = [];
+  const waterColors: number[] = [];
+  const waterUvs: number[] = [];
+  const waterIndices: number[] = [];
+  const scratch = new THREE.Color();
+  const dryTint = new THREE.Color(0x9aa065);
+  const darkCanopy = new THREE.Color(0x39543e);
+  const mudTint = new THREE.Color(0x6f6248);
+  const channelTint = new THREE.Color(0x27473f);
+  const commonGround = new THREE.Color(0x8f9078);
+  const deepWater = new THREE.Color(0x1d4e57);
+  const shallowWater = new THREE.Color(0x4d8a84);
 
   for (const area of world.areas) {
     const color = palette[area.kind];
     if (!color || area.polygon.length < 3) continue;
     const lift = 0.26 + (stackRank[area.kind] ?? 3) * 0.004;
+    const isWater = area.kind === "water" ||
+      area.kind === "swimming_pool";
+    const targetPos = isWater ? waterPositions : positions;
+    const targetCol = isWater ? waterColors : colors;
+    const targetUv = isWater ? waterUvs : uvs;
+    const targetIdx = isWater ? waterIndices : indices;
     // Vértices compartilhados dentro da área (normais suaves).
     const cache = new Map<string, number>();
     const vertexAt = (x: number, z: number, y: number): number => {
       const key = `${x.toFixed(3)},${z.toFixed(3)}`;
       let index = cache.get(key);
       if (index === undefined) {
-        index = positions.length / 3;
+        index = targetPos.length / 3;
         cache.set(key, index);
-        positions.push(x, y, z);
-        // Refino 3: variacao por celula de 6 m (mancha de grama
-        // seca/terra na area verde, desgaste no patio) — a cor
-        // chapada unica lia como desenho da vista aerea.
-        const s = Math.sin(Math.round(x / 6) * 127.1 +
-          Math.round(z / 6) * 311.7) * 43758.5453;
-        const jitter = 0.90 + (s - Math.floor(s)) * 0.20;
-        const s2 = Math.sin(Math.round(x / 60) * 269.5 +
-          Math.round(z / 60) * 183.3) * 28001.8384;
-        // Agua nao recebe mancha seca: era a poca azul solta no
-        // mangue/estuario. Verde tambem mistura menos terra seca.
-        const isWater = area.kind === "water" ||
-          area.kind === "swimming_pool";
-        const patch = isWater ? 0 : (s2 - Math.floor(s2)) * 0.20;
-        const waterJitter = isWater ? 0.96 + (s - Math.floor(s)) * 0.08 : jitter;
-        colors.push(
-          (color.r * (1 - patch) + 0.62 * patch) * waterJitter,
-          (color.g * (1 - patch) + 0.60 * patch) * waterJitter,
-          (color.b * (1 - patch) + 0.38 * patch) * waterJitter,
-        );
-        uvs.push(x, z);
+        targetPos.push(x, y, z);
+        // Refino 8: cor por fbm correlacionado da posição no
+        // mundo (150 m + 38 m). O hash por célula de 6 m antigo
+        // (±10% de um vértice ao vizinho) era o quadriculado dos
+        // planos verdes/mangue; agora a mancha atravessa a
+        // fronteira entre polígonos/camadas sem degrau, e um
+        // fundo comum mistura os tipos vizinhos (costura some).
+        const patch = fbm2(x, z, 150, 101);
+        const micro = fbm2(x, z, 38, 103);
+        scratch.copy(color);
+        if (isWater) {
+          // Estuário/rio: fundo raso esverdeado, canal escuro em
+          // bandas do ruído anisotrópico e lama nas manchas —
+          // não mais o plano azul chapado. Piscina fica limpa.
+          if (area.kind === "water") {
+            scratch.lerp(shallowWater, smoothstep(0.45, 0.8, patch) * 0.55)
+              .lerp(deepWater, smoothstep(0.55, 0.9, micro) * 0.5)
+              .lerp(mudTint, smoothstep(0.62, 0.88,
+                fbm2(x, z, 72, 109)) * 0.38);
+            const channelField = fbm2(x * 0.45, z, 120, 113);
+            scratch.lerp(channelTint, smoothstep(0.90, 0.985,
+              1 - Math.abs(channelField - 0.5) * 2) * 0.7);
+          }
+          scratch.multiplyScalar(0.96 + micro * 0.08);
+        } else if (greenKinds.has(area.kind)) {
+          scratch.lerp(darkCanopy, smoothstep(0.55, 0.9, micro) * 0.45)
+            .lerp(dryTint, smoothstep(0.55, 0.88, patch) * 0.4);
+          if (wetKinds.has(area.kind)) {
+            scratch.lerp(mudTint, smoothstep(0.56, 0.82,
+              fbm2(x, z, 80, 127)) * 0.5);
+            const channelField = fbm2(x * 0.45, z, 125, 131);
+            scratch.lerp(channelTint, smoothstep(0.90, 0.985,
+              1 - Math.abs(channelField - 0.5) * 2) * 0.75);
+          }
+          scratch.lerp(commonGround, 0.10 + patch * 0.10)
+            .multiplyScalar(0.93 + micro * 0.13);
+        } else {
+          // Quadra/pátio/terra: desgaste e quintal em manchas
+          // largas, fundo comum com o terreno (sem placa cinza).
+          scratch.lerp(dryTint, smoothstep(0.5, 0.85, patch) * 0.35)
+            .lerp(commonGround, 0.16 + micro * 0.14)
+            .multiplyScalar(0.94 + micro * 0.11);
+        }
+        targetCol.push(scratch.r, scratch.g, scratch.b);
+        targetUv.push(x, z);
       }
       return index;
     };
@@ -546,32 +806,14 @@ function buildAreas(
       const ordered = twiceArea > 0 ? [...points].reverse() : points;
       const ids = ordered.map(([x, z]) => vertexAt(x, z, yAt(x, z)));
       for (let i = 1; i < ids.length - 1; i++) {
-        indices.push(ids[0], ids[i], ids[i + 1]);
+        targetIdx.push(ids[0], ids[i], ids[i + 1]);
       }
     };
 
-    if (area.kind === "water") {
-      // Água é plano na base da área, não acompanha a ladeira.
-      const contour = area.polygon.map(([x, z]) => new THREE.Vector2(x, z));
-      const faces = THREE.ShapeUtils.triangulateShape(contour, []);
-      let twiceArea = 0;
-      for (let i = 0; i < area.polygon.length; i++) {
-        const p = area.polygon[i];
-        const q = area.polygon[(i + 1) % area.polygon.length];
-        twiceArea += p[0] * q[1] - q[0] * p[1];
-      }
-      for (const face of faces) {
-        const ids = face.map((i) => {
-          const [x, z] = area.polygon[i];
-          return vertexAt(x, z, area.base + 0.02);
-        });
-        if (twiceArea > 0) indices.push(ids[0], ids[2], ids[1]);
-        else indices.push(ids[0], ids[1], ids[2]);
-      }
-      continue;
-    }
-
-    const cell = 6;
+    // Refino 8: água também é subdividida (grade de 12 m recortada
+    // pelo polígono, plano na base) — antes só tinha vértice no
+    // contorno e o interior do estuário era um plano de cor única.
+    const cell = isWater ? 12 : 6;
     const xs = area.polygon.map((p) => p[0]);
     const zs = area.polygon.map((p) => p[1]);
     const minX = Math.floor(Math.min(...xs) / cell) * cell;
@@ -581,7 +823,9 @@ function buildAreas(
     const edges: [Vec2, Vec2][] = area.polygon.map((p, i) => [
       p, area.polygon[(i + 1) % area.polygon.length],
     ]);
-    const yAt = (x: number, z: number): number => heightAt(x, z) + lift;
+    const yAt = isWater
+      ? (): number => area.base + 0.02
+      : (x: number, z: number): number => heightAt(x, z) + lift;
     // Recorte de Sutherland–Hodgman do polígono contra a célula.
     const clipToCell = (x0: number, z0: number): Vec2[] => {
       let poly = area.polygon;
@@ -639,42 +883,54 @@ function buildAreas(
     }
   }
 
-  if (indices.length) {
+  // UV das áreas já é metro do mundo: repeat 1/14 = mesmo tile de
+  // ~14 m do terreno (o 0,14 antigo repetia a cada 7 m e a grade
+  // da textura aparecia nos planos verdes).
+  const grainBase = groundGrainTexture();
+  const grain = {
+    map: grainBase.map.clone(),
+    bump: grainBase.bump.clone(),
+    rough: grainBase.rough.clone(),
+    normal: grainBase.normal?.clone(),
+  };
+  for (const tex of [grain.map, grain.bump, grain.rough, grain.normal]) {
+    if (!tex) continue;
+    tex.repeat.set(1 / 14, 1 / 14);
+    tex.needsUpdate = true;
+  }
+  const buildAreaMesh = (
+    pos: number[], col: number[], uv: number[], idx: number[],
+    material: THREE.Material, name: string,
+  ): void => {
+    if (!idx.length) return;
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
+    geometry.setAttribute("position",
+      new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute("color",
+      new THREE.Float32BufferAttribute(col, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(idx);
     geometry.computeVertexNormals();
-    // Clone: o repeat das áreas difere do terreno (textura em cache
-    // compartilhada não pode ser mutada).
-    const grainBase = groundGrainTexture();
-    const grain = {
-      map: grainBase.map.clone(),
-      bump: grainBase.bump.clone(),
-      rough: grainBase.rough.clone(),
-      normal: grainBase.normal?.clone(),
-    };
-    grain.map.repeat.set(0.14, 0.14);
-    grain.bump.repeat.set(0.14, 0.14);
-    grain.rough.repeat.set(0.14, 0.14);
-    grain.normal?.repeat.set(0.14, 0.14);
-    grain.map.needsUpdate = true;
-    grain.bump.needsUpdate = true;
-    grain.rough.needsUpdate = true;
-    if (grain.normal) grain.normal.needsUpdate = true;
-    const mesh = new THREE.Mesh(
-      geometry,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 1,
-        map: grain.map, bumpMap: grain.bump, bumpScale: 0.15,
-        normalMap: grain.normal, normalScale: new THREE.Vector2(0.3, 0.3),
-        roughnessMap: grain.rough,
-      }),
-    );
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
     mesh.receiveShadow = true;
     group.add(mesh);
-  }
+  };
+  buildAreaMesh(positions, colors, uvs, indices,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 1,
+      map: grain.map, bumpMap: grain.bump, bumpScale: 0.15,
+      normalMap: grain.normal, normalScale: new THREE.Vector2(0.3, 0.3),
+      roughnessMap: grain.rough,
+    }), "areas");
+  // Água de área (rio/estuário/piscina): brilho de sol/céu sem
+  // transparência (sem briga de ordenação com o mar). +1 draw.
+  buildAreaMesh(waterPositions, waterColors, waterUvs, waterIndices,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.32, metalness: 0.05,
+      envMapIntensity: 0.75,
+      normalMap: grain.normal, normalScale: new THREE.Vector2(0.18, 0.18),
+    }), "areas-water");
 
   // Mar: shader leve recortado pela grade do MDT (Refino 3).
   // Antes era um plano quadrado de 7 km a y=0,25 cobrindo tudo a
@@ -757,24 +1013,39 @@ function buildAreas(
           return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
                      mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
         }
+        float fbm(vec2 p) {
+          return noise(p) * 0.55 + noise(p * 2.13 + 7.3) * 0.28 +
+            noise(p * 4.7 + 13.1) * 0.17;
+        }
         void main() {
           vec2 uv = (vWorld.xz - uBounds.xy) / (uBounds.zw - uBounds.xy);
-          float inside = step(0.0, uv.x) * step(uv.x, 1.0) *
-            step(0.0, uv.y) * step(uv.y, 1.0);
           float ground = texture2D(uHeightTex, clamp(uv, 0.0, 1.0)).r
             * 12.0 - 3.0;
-          // Fora do bbox: leste/nordeste e mar aberto; oeste/sul
-          // continua terra/estuario na neblina (sem quadrado).
-          float outsideSea = smoothstep(-80.0, 420.0, vWorld.x - uBounds.z)
-            + smoothstep(0.0, 700.0, uBounds.y - vWorld.z) * 0.55;
+          // Refino 8: fora do bbox o mar só existe a leste e nos
+          // cantos nordeste/sudeste, com a costa deformada por
+          // ruído. Antes depth fora era >=0,55 em toda direção:
+          // o plano virava um slab de mar sobre a terra ao sul e
+          // a oeste do mapa. A mistura dentro/fora é suave
+          // (±300 m), sem a reta do bbox.
+          float coastWarp = (fbm(vWorld.xz * 0.0016) - 0.5) * 700.0;
+          float eastSea = smoothstep(uBounds.z - 100.0,
+            uBounds.z + 700.0, vWorld.x + coastWarp * 0.4);
+          float northSea = smoothstep(0.0, 700.0, uBounds.y - vWorld.z) *
+            smoothstep(450.0, 1500.0, vWorld.x + coastWarp);
+          float southSea = smoothstep(0.0, 700.0, vWorld.z - uBounds.w) *
+            smoothstep(650.0, 1750.0, vWorld.x + coastWarp);
+          float outsideSea = max(eastSea, max(northSea, southSea));
+          float depthOutside = mix(-0.9, 6.0, outsideSea);
+          vec2 distIn = min(vWorld.xz - uBounds.xy,
+            uBounds.zw - vWorld.xz);
+          float insideSoft = smoothstep(-300.0, 300.0,
+            min(distIn.x, distIn.y));
           float seabed = ground;
           // So leito de verdade assenta: terra baixa do Recife
           // (0,35-0,6 m) continua terra, senao o mar cobria o
           // bairro e as ruas furavam o plano em listras.
           if (seabed < 0.18) seabed = min(seabed, 0.12);
-          float depth = mix(
-            0.55 + clamp(outsideSea, 0.0, 1.0) * 5.5,
-            0.35 - seabed, inside);
+          float depth = mix(depthOutside, 0.35 - seabed, insideSoft);
           // Terra firme: sem mar por cima do bairro.
           // Refino 4: terra baixa (0,2-0,35 m) nao vira poca azul;
           // so leito/estuario de verdade recebe agua.
@@ -786,9 +1057,14 @@ function buildAreas(
           vec3 deep = vec3(0.002, 0.065, 0.200);
           vec3 col = mix(shallow, mid, smoothstep(0.0, 0.45, deepMix));
           col = mix(col, deep, smoothstep(0.4, 1.0, deepMix));
-          float patchNoise = noise(vWorld.xz * 0.004); // 'patch' e palavra reservada no GLSL
+          float patchNoise = fbm(vWorld.xz * 0.004); // 'patch' e palavra reservada no GLSL
           col = mix(col, vec3(0.110, 0.350, 0.270),
             (1.0 - deepMix) * smoothstep(0.55, 0.85, patchNoise) * 0.45);
+          // Raso de estuário: lama esverdeada em manchas largas
+          // correlacionadas, não turquesa uniforme até a margem.
+          col = mix(col, vec3(0.150, 0.205, 0.095),
+            (1.0 - deepMix) * smoothstep(0.52, 0.86,
+              fbm(vWorld.xz * 0.0019 + 31.7)) * 0.42);
           // Ondulacao em duas escalas (perto le, longe nao vira ruido).
           vec2 p = vWorld.xz * 0.055;
           float n1 = noise(p + vec2(uTime * 0.22, uTime * 0.13));
@@ -809,14 +1085,17 @@ function buildAreas(
           vec3 halfDir = normalize(viewDir + uSun);
           float spec = pow(max(dot(normal, halfDir), 0.0), 240.0);
           col += uSunColor * spec * (1.5 - uNight * 0.55) * detailFade;
-          // Espuma na linha d'agua real (profundidade ~0), animada.
-          float foamBand = smoothstep(0.95, 0.34, depth);
+          // Espuma na linha d'agua real (profundidade ~0), animada,
+          // com a margem deformada por ruído (sem faixa reta).
+          float depthWarp = depth +
+            (fbm(vWorld.xz * 0.010) - 0.5) * 0.55;
+          float foamBand = 1.0 - smoothstep(0.30, 0.95, depthWarp);
           float foamNoise = noise(vWorld.xz * 0.30 +
             vec2(uTime * 0.45, uTime * 0.2));
           // Duas linhas de arrebentacao andando para a costa +
           // espuma rendada do ruido; legivel tambem da vista aerea.
           float breaker = smoothstep(0.72, 0.96,
-            sin(depth * 16.0 - uTime * 1.35 +
+            sin(depthWarp * 16.0 - uTime * 1.35 +
               noise(vWorld.xz * 0.018) * 4.5) * 0.5 + 0.5);
           float foam = foamBand * clamp(
             smoothstep(0.55, 0.86, foamNoise) * 0.85 + breaker * 0.55,
@@ -825,12 +1104,17 @@ function buildAreas(
           vec3 foamColor = mix(vec3(0.930, 0.965, 0.945),
             vec3(0.42, 0.50, 0.58), uNight);
           col = mix(col, foamColor, foam * 0.52 * foamFade);
-          // Neblina manual casada com a da cena + fade da borda.
+          // Neblina manual casada com a da cena + fade irregular
+          // da borda do plano: o contorno de alpha zero ondula
+          // para dentro (warp só negativo, nunca corta na reta
+          // do quadrado de 9,6 km).
           float camDist = distance(cameraPosition, vWorld);
-          float fogMix = smoothstep(uFogNear * 0.7, uFogFar * 0.55, camDist);
-          col = mix(col, uFogColor, fogMix * 0.85);
-          float edgeFade = smoothstep(4800.0, 2700.0,
-            max(abs(vWorld.x - 700.0), abs(vWorld.z - 1300.0)));
+          float fogMix = smoothstep(uFogNear * 0.7, uFogFar * 0.8, camDist);
+          col = mix(col, uFogColor, fogMix * 0.92);
+          float planeEdgeDist = 4800.0 -
+            max(abs(vWorld.x - 700.0), abs(vWorld.z - 1300.0));
+          float edgeFade = smoothstep(0.0, 950.0,
+            planeEdgeDist - fbm(vWorld.xz * 0.0013 + 57.1) * 750.0);
           gl_FragColor = vec4(col, alpha * 0.96 * edgeFade);
           #include <colorspace_fragment>
         }
@@ -1306,13 +1590,14 @@ async function main(): Promise<void> {
   // Refino 3: disco distante sob o mapa — fora do bbox nao e mais
   // vazio/ceu colado no chao nem a reta do retangulo do terreno:
   // terra/estuario em cor de neblina ate o horizonte (o mar, com
-  // fade proprio, desenha por cima a leste). 1 draw call, 48 tris.
+  // fade proprio, desenha por cima a leste). 1 draw call.
+  // Refino 8: 128 lados (o polígono de 48 desenhava cordas retas
+  // no horizonte), manchas fbm de terra/quadra e fade radial
+  // irregular que zera antes da borda geométrica — sem arco,
+  // sem slab e sem espinhos de borda.
   {
-    // Shader com fade radial: a borda do disco some na neblina
-    // (raio menor que o domo do ceu, senao o disco fura o domo e
-    // desenha um arco gigante no horizonte).
     const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(3400, 48),
+      new THREE.CircleGeometry(5000, 128),
       new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -1339,10 +1624,32 @@ async function main(): Promise<void> {
           uniform vec3 uLand;
           uniform vec3 uHaze;
           varying vec3 vWorld;
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
+                       mix(hash(i + vec2(0, 1)),
+                           hash(i + vec2(1, 1)), u.x), u.y);
+          }
+          float fbm(vec2 p) {
+            return noise(p) * 0.55 + noise(p * 2.13 + 7.3) * 0.28 +
+              noise(p * 4.7 + 13.1) * 0.17;
+          }
           void main() {
             float d = distance(vWorld.xz, uCenter);
-            vec3 col = mix(uLand, uHaze, smoothstep(1400.0, 3300.0, d));
-            float alpha = 1.0 - smoothstep(2200.0, 3300.0, d);
+            // Contorno irregular: o raio efetivo ondula ±400 m.
+            float warped = d + (fbm(vWorld.xz * 0.0011 + 19.3) - 0.5) * 800.0;
+            // Terra distante com manchas de vegetação/quadra, não
+            // um verde único chapado até o horizonte.
+            vec3 col = uLand * (0.86 + fbm(vWorld.xz * 0.0022) * 0.28);
+            col = mix(col, uLand * vec3(1.18, 1.12, 0.94),
+              smoothstep(0.55, 0.85, fbm(vWorld.xz * 0.0014 + 43.9)) * 0.5);
+            col = mix(col, uHaze, smoothstep(1300.0, 4400.0, warped));
+            float alpha = 1.0 - smoothstep(2500.0, 4550.0,
+              d + fbm(vWorld.xz * 0.0011 + 19.3) * 800.0);
             gl_FragColor = vec4(col, alpha);
             #include <colorspace_fragment>
           }
@@ -1612,17 +1919,42 @@ async function main(): Promise<void> {
   // aproximado do prédio do ponto (antes era place.y+18 fixo: alto
   // demais nos mercados, dentro da torre nas igrejas).
   let showLabels = true;
+  // Refino 8: prioridade explícita do rótulo. Ícones da cidade
+  // ganham de ponto com categoria/grupo, que ganha de bairro;
+  // dentro do mesmo nível, o mais perto da câmera ganha. Quem
+  // perde a colisão (HUD ou outro rótulo) some inteiro — nunca
+  // fica sob busca/Vista aérea/toolbar nem cortado com ellipsis.
+  const labelPriority = (place: Place): number => {
+    if (place.name === "Quatro Cantos" || place.name === "Alto da Sé") {
+      return 3;
+    }
+    if (place.category || place.group) return 2;
+    return 1;
+  };
   const labelItems = world.landmarks.map((place) => {
     const el = document.createElement("div");
     el.className = "label";
     el.textContent = place.name;
+    // Sem corte: o CSS limita a 78vw/280px; aqui a pílula sempre
+    // cabe o nome inteiro e quem não couber na tela é ocultado
+    // pelo posicionador, não truncado.
+    el.style.maxWidth = "none";
+    el.style.whiteSpace = "nowrap";
+    el.style.overflow = "visible";
+    el.style.textOverflow = "clip";
+    el.style.left = "0px";
+    el.style.top = "0px";
+    el.style.willChange = "transform";
     labelsEl.appendChild(el);
     const building = collision.buildingAt(place.x, place.z) ??
       collision.nearestBuilding(place.x, place.z, 18);
     const roofY = building
       ? Math.max(place.y, building.base + building.height)
       : place.y + 9;
-    return { place, el, labelY: roofY + 2.5 };
+    return {
+      place, el, labelY: roofY + 2.5,
+      priority: labelPriority(place), w: 0, h: 0,
+    };
   });
 
   // Estado de jogo (Fase 3).
@@ -1750,19 +2082,39 @@ async function main(): Promise<void> {
     // terceira pessoa) painel/bancos/braços não vazam pelo vidro.
     car.cockpit.visible = visible;
     for (const arm of cockpitArmCache.arms) arm.visible = visible;
+    // Refino 8: a casca externa (GLB de malha única ou procedural)
+    // some na câmera interior. Ela era o teto/pilar marrom que
+    // bloqueava metade da vista nos screenshots do A56; o cockpit
+    // procedural por partes já traz painel/volante/moldura fina.
+    // Sombra de contato fica; capô/externa restauram tudo.
+    for (const child of car.group.children) {
+      if (child === car.cockpit || child.name === "contact-shadow") continue;
+      child.visible = !visible;
+    }
   };
-  // FOV do interior mais aberto (62° desktop, 70° retrato):
-  // com 55° o volante/mãos caíam na borda inferior, atrás dos
-  // chips do HUD, e os mostradores não cabiam na abertura do aro.
-  // Near curto nas câmeras coladas (1ª pessoa, ombro, interior,
-  // capô, interior de prédio) para parede/painel não sumirem.
+  // Refino 8 — FOV interior contínuo por aspect (sem o salto
+  // binário 64/60 ao girar o A56): retrato 0,46 -> 72° verticais
+  // (~37° horizontais, para-brisa enche a largura e a travessa
+  // vira só uma faixa no topo), quadrado -> 62°, paisagem ->
+  // 58° (~98° horizontais no A56 deitado, pilares nas bordas).
+  // Com o pitch base do olho (abaixo) a janela angular retrato
+  // é +29°/-43°: horizonte a 40% do topo, cluster/mãos/volante
+  // dentro do quadro, teto fora do centro. Near curto nas
+  // câmeras coladas para painel/parede não sumirem no clipping.
+  const interiorFov = (): number => THREE.MathUtils.clamp(
+    62 - 9 * Math.log2(Math.max(camera.aspect, 0.2)), 58, 72,
+  );
+  const capoFov = (): number => THREE.MathUtils.clamp(
+    interiorFov() - 6, 52, 66,
+  );
   const applyCameraProjection = (): void => {
     const close = inside !== null ||
       (mode === "carro" && carCam !== "externa") ||
       (mode === "andar" && (footCam === "primeira" || footCam === "ombro"));
     camera.near = close ? 0.05 : 0.5;
-    camera.fov = mode === "carro" && carCam !== "externa"
-      ? (camera.aspect < 1 ? 64 : 60)
+    camera.fov = mode === "carro" && carCam === "interior"
+      ? interiorFov()
+      : mode === "carro" && carCam === "capo" ? capoFov()
       : footCam === "primeira" && mode === "andar" ? 68 : 55;
     camera.updateProjectionMatrix();
   };
@@ -3039,6 +3391,46 @@ async function main(): Promise<void> {
   if (tilesDebugEl) tilesDebugEl.hidden = false;
   const clock = new THREE.Clock();
   let elapsed = 0;
+  // Refino 8: retângulos reais do HUD para os rótulos nunca
+  // ficarem sob topo/busca/Vista aérea/toolbar direita/barra
+  // inferior. Lidos no máximo 8x/s (e ao mudar o viewport) para
+  // não forçar reflow por frame no A56; elemento oculto tem
+  // retângulo zerado e sai da lista sozinho.
+  interface ScreenRect { left: number; top: number; right: number; bottom: number }
+  let hudRects: ScreenRect[] = [];
+  let hudRectsAt = -Infinity;
+  let hudRectsViewport = "";
+  const refreshHudRects = (now: number): ScreenRect[] => {
+    const viewport = `${window.innerWidth}x${window.innerHeight}`;
+    if (now - hudRectsAt < 120 && viewport === hudRectsViewport) {
+      return hudRects;
+    }
+    hudRectsAt = now;
+    hudRectsViewport = viewport;
+    const selectors = [
+      "#hud-card", "#place", "#btn-aerial", "#panel-toggle",
+      "#panel", "#point-panel", "#prompt", "#car-chip", "#speed",
+      "#streaming", "#touch-actions", "#joystick", "#landmarks",
+      "#aerial-bar", "#attribution", "#tiles-debug",
+      "#car-controls button",
+    ];
+    const rects: ScreenRect[] = [];
+    for (const selector of selectors) {
+      for (const el of document.querySelectorAll(selector)) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        // Margem de respiro: rótulo encostado no HUD também lê mal.
+        rects.push({
+          left: r.left - 6, top: r.top - 6,
+          right: r.right + 6, bottom: r.bottom + 6,
+        });
+      }
+    }
+    hudRects = rects;
+    return hudRects;
+  };
+  const labelVector = new THREE.Vector3();
+  const labelWorld = new THREE.Vector3();
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const movement = new THREE.Vector3();
@@ -3332,8 +3724,8 @@ async function main(): Promise<void> {
     } else if (mode === "carro" && carCam === "capo") {
       // Câmera do capô: sobre a frente do carro, olhando a rua;
       // arrasto gira o olhar como no interior.
-      const wantedFov = camera.aspect < 1 ? 64 : 60;
-      if (camera.fov !== wantedFov) {
+      const wantedFov = capoFov();
+      if (Math.abs(camera.fov - wantedFov) > 0.05) {
         camera.fov = wantedFov;
         camera.updateProjectionMatrix();
       }
@@ -3348,27 +3740,36 @@ async function main(): Promise<void> {
       camera.lookAt(target);
       controls.target.copy(target);
     } else if (mode === "carro" && carCam === "interior") {
-      // Resize pode cruzar o limiar retrato/paisagem do FOV.
-      const wantedFov = camera.aspect < 1 ? 64 : 60;
-      if (camera.fov !== wantedFov) {
+      // Girar o aparelho muda o FOV de forma contínua (interiorFov).
+      const wantedFov = interiorFov();
+      if (Math.abs(camera.fov - wantedFov) > 0.05) {
         camera.fov = wantedFov;
         camera.updateProjectionMatrix();
       }
       car.group.updateMatrixWorld();
-      // Olho adiantado e alto (z=-0,12, y=1,33): fora do alcance
-      // dos antebracos (raiz em z=-0,18) e acima do volante
-      // (centro y~0,95 no GLB), estrada visivel sobre painel/
-      // capela e cluster legivel pela abertura do aro. O olho
-      // antigo (1,29/-0,30) ficava entre os bracos, com clipping
-      // de painel/volante no retrato (screenshots do dono).
-      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.33, -0.12));
+      // Refino 8 — olho (0,38; 1,31; -0,06) com pitch base de
+      // -7° (retrato) a -9° (paisagem): a causa do "teto
+      // bloqueando" era o olho alto (1,33) e recuado (-0,12)
+      // olhando só -4,6° para baixo com FOV 64/60 — a travessa/
+      // forro entrava a +14° e ocupava o quinto superior, e no
+      // retrato o campo horizontal era um túnel de ~32°. Agora a
+      // travessa fina do cockpit novo (y=1,60, z=0,46) fica a
+      // +29° do olho, na borda superior do quadro retrato
+      // (+29°/-43°) e fora do paisagem (+20°/-38°); cluster
+      // (1,12/0,62) a -16°, mãos (1,09/0,29) a -32° e o arco do
+      // volante dentro do quadro nos dois formatos, sem clipping
+      // (near 0,05; peça mais perto é o antebraço, a ~0,35 m).
+      const eyeLocal = new THREE.Vector3(0.38, 1.31, -0.06);
+      const eye = car.group.localToWorld(eyeLocal.clone());
+      const basePitch = -0.122 -
+        0.035 * smoothstep(0.8, 1.6, camera.aspect);
       // Sinal do lookYaw: arrastar para a direita olha para a
       // direita (-x local; motorista fica em +x). Com -sin o olhar
       // ia para o lado contrário do arrasto.
       const target = car.group.localToWorld(new THREE.Vector3(
-        0.38 + Math.sin(lookYaw) * 9,
-        1.33 + Math.tan(lookPitch) * 9 - 0.72,
-        -0.12 + Math.cos(lookYaw) * 9,
+        eyeLocal.x + Math.sin(lookYaw) * 9,
+        eyeLocal.y + Math.tan(lookPitch + basePitch) * 9,
+        eyeLocal.z + Math.cos(lookYaw) * 9,
       ));
       camera.position.copy(eye);
       camera.lookAt(target);
@@ -3531,65 +3932,122 @@ async function main(): Promise<void> {
       .addScaledVector(SUN_DIRECTION, 900);
 
     if (showLabels) {
-      // Refino 3: rotulos sem sobreposicao nem corte na borda.
-      // Antes os 24 marcos desenhavam sempre (aerea inteira virava
-      // pilha de pilulas) e o da borda cortava no meio do texto.
-      // Agora: projeta todos, ordena por distancia (perto ganha),
-      // esconde quem colide com um ja colocado e prende o centro
-      // dentro da tela com margem da metade da pilula.
-      const placed: { x: number; y: number; w: number; h: number }[] =
-        window.innerWidth > 760
-          ? [{ x: 170, y: 48, w: 340, h: 96 },
-             { x: window.innerWidth / 2 + 190, y: 48, w: 360, h: 96 }]
-          : [{ x: 105, y: 34, w: 210, h: 68 }];
-      const candidates = labelItems.map(({ place, el, labelY }) => {
-        const vector = new THREE.Vector3(place.x, labelY, place.z)
-          .project(camera);
-        const dist = camera.position.distanceTo(
-          new THREE.Vector3(place.x, labelY, place.z),
-        );
-        const fadeFar = mode === "voar" ? 6800 : 950;
-        const fadeNear = mode === "voar" ? 3800 : 260;
+      // Refino 8: rótulo nunca sob o HUD nem cortado. Antes só
+      // havia dois retângulos fixos chutados no topo — Peixinhos,
+      // Quatro Cantos e Torreão caíam sob busca/Vista aérea/
+      // toolbar no A56. Agora: prioridade (ícone > categoria >
+      // bairro; perto ganha no nível), colisão contra os
+      // retângulos reais do HUD e entre rótulos, tentativa de
+      // deslocar a pílula para fora do retângulo (abaixo/acima/
+      // lados, até ~150 px da âncora) e, sem espaço, o de menor
+      // prioridade some inteiro. Sem ellipsis: pílula que não
+      // cabe na largura da tela não é desenhada.
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const blockers = refreshHudRects(performance.now());
+      const placed: ScreenRect[] = [];
+      camera.getWorldDirection(forward);
+      const candidates = labelItems.map((item) => {
+        labelWorld.set(item.place.x, item.labelY, item.place.z);
+        const dist = camera.position.distanceTo(labelWorld);
+        const fadeFar = 950;
+        const fadeNear = 260;
         // Na vista aerea a distancia camera-rotulo apagava bairro
         // legitimo; a colisao ja faz a declutter. No chao, fade.
         const opacity = mode === "voar" ? 0.96 : THREE.MathUtils.clamp(
           (fadeFar - dist) / (fadeFar - fadeNear), 0, 1,
         );
-        return { el, vector, dist, opacity };
-      }).sort((a, b) => a.dist - b.dist);
-      for (const { el, vector, opacity } of candidates) {
-        let visible = opacity > 0.02 && vector.z < 1 &&
-          Math.abs(vector.x) < 1.08 && Math.abs(vector.y) < 1.08;
+        labelVector.copy(labelWorld).project(camera);
+        // Atrás da câmera a projeção espelha: descarta pelo
+        // produto escalar com a direção do olhar.
+        const inFront = labelWorld.sub(camera.position)
+          .dot(forward) > 0;
+        return {
+          item, dist, opacity, inFront,
+          sx: (labelVector.x * 0.5 + 0.5) * vw,
+          sy: (-labelVector.y * 0.5 + 0.5) * vh,
+          behind: labelVector.z >= 1,
+        };
+      }).sort((a, b) =>
+        b.item.priority - a.item.priority || a.dist - b.dist);
+      const overlaps = (a: ScreenRect, b: ScreenRect): boolean =>
+        a.left < b.right && a.right > b.left &&
+        a.top < b.bottom && a.bottom > b.top;
+      for (const cand of candidates) {
+        const { el } = cand.item;
+        let visible = cand.opacity > 0.02 && cand.inFront &&
+          !cand.behind &&
+          cand.sx > -60 && cand.sx < vw + 60 &&
+          cand.sy > -40 && cand.sy < vh + 40;
         if (visible) {
-          if (!el.dataset.w ||
-              el.dataset.vw !== String(window.innerWidth)) {
+          if (!cand.item.w ||
+              el.dataset.vw !== `${vw}x${vh}`) {
+            el.style.visibility = "hidden";
             el.style.display = "block";
-            el.dataset.w = String(el.offsetWidth || 90);
-            el.dataset.h = String(el.offsetHeight || 22);
-            el.dataset.vw = String(window.innerWidth);
+            cand.item.w = el.offsetWidth || 90;
+            cand.item.h = el.offsetHeight || 22;
+            el.dataset.vw = `${vw}x${vh}`;
+            el.style.visibility = "";
           }
-          const w = Number(el.dataset.w);
-          const hgt = Number(el.dataset.h);
-          const x = THREE.MathUtils.clamp(
-            (vector.x * 0.5 + 0.5) * window.innerWidth,
-            w / 2 + 6, window.innerWidth - w / 2 - 6,
-          );
-          // transform translate(-50%,-130%): o topo real fica
-          // 1,3*h acima de y; o clamp antigo cortava no topo.
-          const y = THREE.MathUtils.clamp(
-            (-vector.y * 0.5 + 0.5) * window.innerHeight,
-            hgt * 1.3 + 8, window.innerHeight - 16,
-          );
-          const collides = placed.some((p) =>
-            Math.abs(p.x - x) < (p.w + w) / 2 + 6 &&
-            Math.abs(p.y - y) < (p.h + hgt) / 2 + 4);
-          if (collides) {
-            visible = false;
+          const w = cand.item.w;
+          const hgt = cand.item.h;
+          if (w > vw - 12) {
+            visible = false; // não cabe inteiro: some, sem corte
           } else {
-            placed.push({ x, y, w, h: hgt });
-            el.style.opacity = opacity.toFixed(2);
-            el.style.left = `${x}px`;
-            el.style.top = `${y}px`;
+            // Pílula: centro x na âncora, topo 1,3*h acima dela
+            // (transform translate(-50%,-130%) do CSS).
+            const baseLeft = cand.sx - w / 2;
+            const baseTop = cand.sy - hgt * 1.3;
+            // Só retângulos ao alcance do deslocamento máximo
+            // importam: corta o custo por frame no A56.
+            const reach: ScreenRect = {
+              left: baseLeft - 170, top: baseTop - 170,
+              right: baseLeft + w + 170, bottom: baseTop + hgt + 170,
+            };
+            const nearBlockers = blockers.filter((b) => overlaps(reach, b));
+            const nearPlaced = placed.filter((p) => overlaps(reach, p));
+            const tries: [number, number][] = [[0, 0]];
+            for (const rect of nearBlockers) {
+              tries.push(
+                [0, rect.bottom + 4 - baseTop],
+                [0, rect.top - hgt - 4 - baseTop],
+                [rect.right + 4 - baseLeft, 0],
+                [rect.left - w - 4 - baseLeft, 0],
+              );
+            }
+            for (const dy of [hgt + 10, -(hgt + 10),
+              2 * (hgt + 10), -2 * (hgt + 10)]) {
+              tries.push([0, dy], [w * 0.55, dy], [-w * 0.55, dy]);
+            }
+            tries.sort((a, b) =>
+              Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+            let chosen: ScreenRect | null = null;
+            for (const [dx, dy] of tries) {
+              if (Math.hypot(dx, dy) > 150) continue;
+              const rect: ScreenRect = {
+                left: THREE.MathUtils.clamp(baseLeft + dx, 6, vw - w - 6),
+                top: THREE.MathUtils.clamp(baseTop + dy, 6, vh - hgt - 6),
+                right: 0, bottom: 0,
+              };
+              rect.right = rect.left + w;
+              rect.bottom = rect.top + hgt;
+              if (nearBlockers.some((b) => overlaps(rect, b)) ||
+                  nearPlaced.some((p) => overlaps(rect, p))) {
+                continue;
+              }
+              chosen = rect;
+              break;
+            }
+            if (chosen) {
+              placed.push(chosen);
+              el.style.opacity = cand.opacity.toFixed(2);
+              // Âncora do transform: centro x, y = topo + 1,3*h.
+              el.style.transform =
+                `translate(${chosen.left + w / 2}px, ` +
+                `${chosen.top + hgt * 1.3}px) translate(-50%, -130%)`;
+            } else {
+              visible = false;
+            }
           }
         }
         el.style.display = visible ? "block" : "none";
@@ -3597,7 +4055,12 @@ async function main(): Promise<void> {
     }
 
     if (attendant) attendant.updateIdle(dt);
-    pins.mesh.visible = showPins && !inside;
+    // Refino 8: na vista aérea inteira os pinos (escala até 9x,
+    // raio de 2,4 km) viravam espinhos coloridos no horizonte;
+    // somem afastado e voltam ao aproximar do bairro.
+    pins.mesh.visible = showPins && !inside &&
+      (mode !== "voar" ||
+        camera.position.distanceTo(controls.target) < 1500);
     if (pins.mesh.visible) {
       pinsVisible = pins.update(
         mode === "carro" ? car.group.position : player.position, camera,

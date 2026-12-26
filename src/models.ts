@@ -30,18 +30,48 @@ function smoothNormals(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   return merged;
 }
 
-/** Sombra de contato suave (blob radial) sob avatar/carro. */
-function blobShadow(width: number, depth: number, opacity: number): THREE.Mesh {
+/**
+ * Sombra de contato sob avatar/carro (Refino 8): núcleo escuro
+ * sob o corpo (retângulo arredondado no carro, elipse nos pés do
+ * avatar) + halo radial suave. Antes era só o gradiente radial
+ * largo e fraco: no A56 o carro flutuava e, ao escurecer, virava
+ * mancha oval maior que o carro. Agora o núcleo ancora as rodas/
+ * pés e a borda some em ~0,25 m. 2 tris, 1 draw, textura 256².
+ */
+function blobShadow(
+  width: number, depth: number, opacity: number,
+  shape: "car" | "avatar" = "car",
+): THREE.Mesh {
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
+  canvas.width = canvas.height = 256;
   const ctx = canvas.getContext("2d")!;
-  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
-  grad.addColorStop(0, "rgba(10,12,14,0.85)");
-  grad.addColorStop(0.55, "rgba(10,12,14,0.45)");
-  grad.addColorStop(1, "rgba(10,12,14,0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+  const halo = ctx.createRadialGradient(128, 128, 10, 128, 128, 126);
+  halo.addColorStop(0, "rgba(8,10,12,0.30)");
+  halo.addColorStop(0.68, "rgba(8,10,12,0.16)");
+  halo.addColorStop(1, "rgba(8,10,12,0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.save();
+  ctx.shadowColor = "rgba(8,10,12,0.55)";
+  ctx.shadowBlur = shape === "car" ? 26 : 20;
+  ctx.fillStyle = "rgba(8,10,12,0.46)";
+  ctx.beginPath();
+  if (shape === "car") {
+    // Núcleo sob a carroceria: inset que acompanha o retângulo
+    // do carro sem vazar para além dos para-choques.
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(34, 26, 188, 204, 42);
+    } else {
+      ctx.ellipse(128, 128, 94, 102, 0, 0, Math.PI * 2);
+    }
+  } else {
+    ctx.ellipse(128, 128, 62, 74, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.fill(); // segunda passada reforça o núcleo, não a borda
+  ctx.restore();
   const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = 4;
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(width, depth),
     new THREE.MeshBasicMaterial({
@@ -49,6 +79,7 @@ function blobShadow(width: number, depth: number, opacity: number): THREE.Mesh {
       depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
     }),
   );
+  mesh.name = "contact-shadow";
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.03;
   mesh.renderOrder = 2;
@@ -593,7 +624,7 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   addHairAndBeard(rig);
 
   avatar.group.clear();
-  const blob = blobShadow(1.18, 1.18, 0.58); // contato legivel no A56
+  const blob = blobShadow(0.94, 1.02, 0.92, "avatar"); // núcleo nos pés
   const blobMat = blob.material as THREE.MeshBasicMaterial;
   avatar.group.add(blob);
   avatar.group.add(rig.mesh);
@@ -638,14 +669,14 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
     blob.position.y = 0.02 - height;
     const spread = 1 + height * 0.22;
     blob.scale.set(spread, spread, 1);
-    blobMat.opacity = 0.55 / (1 + height * 0.9);
+    blobMat.opacity = 0.92 / (1 + height * 0.9);
   };
   avatar.updateIdle = (dt) => {
     idle += dt;
     animateRig(rig, 0, 0, 0);
     blob.position.y = 0.02;
     blob.scale.set(1, 1, 1);
-    blobMat.opacity = 0.55;
+    blobMat.opacity = 0.92;
     rig.bones.spine.rotation.x = Math.sin(idle * 1.6) * 0.014;
     rig.bones.head.rotation.y = Math.sin(idle * 0.45) * 0.28;
     rig.bones.upperArmL.rotation.x = -0.35;
@@ -691,7 +722,7 @@ function treadTexture(): THREE.CanvasTexture {
  */
 function buildWheel(): { wheel: THREE.Mesh; fixed: THREE.Group } {
   const fixed = new THREE.Group();
-  const tireGeo = new THREE.TorusGeometry(0.252, 0.081, 16, 40);
+  const tireGeo = new THREE.TorusGeometry(0.252, 0.081, 12, 32);
   tireGeo.rotateY(Math.PI / 2);
   const tread = treadTexture();
   const wheel = new THREE.Mesh(tireGeo, new THREE.MeshStandardMaterial({
@@ -700,7 +731,7 @@ function buildWheel(): { wheel: THREE.Mesh; fixed: THREE.Group } {
   const chrome = new THREE.MeshStandardMaterial({
     color: 0xb7bec6, roughness: 0.32, metalness: 0.88,
   });
-  const lipGeo = new THREE.TorusGeometry(0.205, 0.020, 10, 36);
+  const lipGeo = new THREE.TorusGeometry(0.205, 0.020, 8, 28);
   lipGeo.rotateY(Math.PI / 2);
   const hubGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.07, 16);
   hubGeo.rotateZ(Math.PI / 2);
@@ -1080,8 +1111,8 @@ function buildCarDetails(): THREE.Group {
 
   // Vidros com formato certo e reflexo de ambiente.
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e303e, roughness: 0.06, metalness: 0,
-    transparent: true, opacity: 0.38, depthWrite: false,
+    color: 0x16242f, roughness: 0.06, metalness: 0,
+    transparent: true, opacity: 0.46, depthWrite: false,
     side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.40,
   });
   // Para-brisa rente à superfície: base (y1,06 z0,98) -> topo
@@ -1152,21 +1183,25 @@ export async function loadCarModel(car: Car): Promise<void> {
   if (![size.x, size.y, size.z].every((v) => Number.isFinite(v) && v > 0.01)) {
     throw new Error(`GLB do carro: bbox inválida ${size.x}x${size.y}x${size.z}`);
   }
-  // 3,82 m de comprimento, 1,66 m de largura, ~1,54 m de altura.
-  geometry.scale(1.66 / size.x, 1.50 / size.y, 3.82 / size.z);
+  // Proporção de hatch compacto real (Refino 8): 3,98 m de
+  // comprimento, 1,76 m de largura, 1,47 m de altura. Antes
+  // 3,82 x 1,66 x 1,50 lia curto/estreito/alto — carro de
+  // brinquedo ao lado do avatar de 1,75 m e dos NPCs.
+  const CAR_W = 1.76, CAR_H = 1.47, CAR_L = 3.98;
+  geometry.scale(CAR_W / size.x, CAR_H / size.y, CAR_L / size.z);
   // Recentra XZ pela bbox antes de aplicar: a origem do GLB pode
   // vir fora do centro e o carro nascia deslocado da colisão/
   // rodas (que são posicionadas no centro do grupo).
   geometry.translate(
-    -((box.min.x + box.max.x) / 2) * (1.66 / size.x),
-    -box.min.y * (1.50 / size.y),
-    -((box.min.z + box.max.z) / 2) * (3.82 / size.z),
+    -((box.min.x + box.max.x) / 2) * (CAR_W / size.x),
+    -box.min.y * (CAR_H / size.y),
+    -((box.min.z + box.max.z) / 2) * (CAR_L / size.z),
   );
   geometry.computeBoundingBox();
   const fitted = geometry.boundingBox!;
   const fittedSize = fitted.getSize(new THREE.Vector3());
-  if (Math.abs(fittedSize.x - 1.66) > 0.05 ||
-      Math.abs(fittedSize.z - 3.82) > 0.05 ||
+  if (Math.abs(fittedSize.x - CAR_W) > 0.05 ||
+      Math.abs(fittedSize.z - CAR_L) > 0.05 ||
       Math.abs(fitted.min.y) > 0.05) {
     throw new Error(`GLB do carro: escala/recentro fora do esperado (${fittedSize.x.toFixed(2)}x${fittedSize.y.toFixed(2)}x${fittedSize.z.toFixed(2)})`);
   }
@@ -1191,15 +1226,15 @@ export async function loadCarModel(car: Car): Promise<void> {
   // existirem e validarem — qualquer throw antes daqui mantém o
   // carro procedural visível (fallback nunca some).
   const staging = new THREE.Group();
-  staging.add(blobShadow(2.35, 4.6, 0.60));
+  staging.add(blobShadow(2.08, 4.34, 0.92));
   staging.add(body);
   const details = buildCarDetails();
-  // Detalhes foram medidos contra a malha de 1,54 m e a
-  // carroceria é escalada para 1,50 m: mantém o scaleY aqui
-  // (2,6% de achatamento) porque os vidros laterais têm y
-  // absoluto na geometria e o arco da caixa de roda precisa
-  // continuar centrado no pivot da roda (0,342 -> 0,333).
-  details.scale.y = 1.50 / 1.54;
+  // Detalhes medidos contra a malha antiga (1,66 x 1,54 x 3,82)
+  // acompanham a nova escala nos três eixos: farol/grade/vidro/
+  // maçaneta continuam sobre a superfície e o arco da caixa de
+  // roda continua centrado no pivot (0,342 x 1,47/1,54 = 0,326,
+  // a 7 mm do centro da roda — dentro da espessura do arco).
+  details.scale.set(CAR_W / 1.66, CAR_H / 1.54, CAR_L / 3.82);
   staging.add(details);
   const cockpit = buildCockpit();
   // Cockpit sem scaleY (não achata volante/bancos): desce
@@ -1213,11 +1248,12 @@ export async function loadCarModel(car: Car): Promise<void> {
   staging.add(cockpit.group);
   const newWheels: THREE.Mesh[] = [];
   const newFrontPivots: THREE.Group[] = [];
-  // Eixos reais do modelo (rodas originais removidas da malha):
-  // frente z=1,10 e traseira z=-1,35 já na escala do jogo.
+  // Eixos do modelo reescalados com a carroceria: bitola
+  // x ±0,694 (face externa do pneu rente à lateral) e entre-eixos
+  // 2,55 m (z=1,146 / -1,407), como hatch compacto real.
   for (const [x, z, front] of [
-    [-0.655, 1.10, true], [0.655, 1.10, true],
-    [-0.655, -1.35, false], [0.655, -1.35, false],
+    [-0.694, 1.146, true], [0.694, 1.146, true],
+    [-0.694, -1.407, false], [0.694, -1.407, false],
   ] as const) {
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.333, z);
@@ -1233,7 +1269,7 @@ export async function loadCarModel(car: Car): Promise<void> {
     map: plateTexture(), roughness: 0.45,
   });
   const plateFrame = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.6 });
-  for (const [z, y] of [[1.895, 0.515], [-1.90, 0.555]] as const) {
+  for (const [z, y] of [[1.975, 0.505], [-1.98, 0.545]] as const) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.165, 0.018), plateFrame);
     frame.position.set(0, y, z * 0.998);
     const plate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);

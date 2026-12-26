@@ -341,25 +341,82 @@ function leafTextureUncached(): SurfaceTexture {
 interface RibbonBuilder {
   positions: number[];
   uvs: number[];
+  colors: number[]; // Uint8 normalizado: mancha por trecho/quarteirão
   indices: number[];
   vertex: number;
 }
 
 function newRibbon(): RibbonBuilder {
-  return { positions: [], uvs: [], indices: [], vertex: 0 };
+  return { positions: [], uvs: [], colors: [], indices: [], vertex: 0 };
 }
 
-/** Um quad de fita: 4 cantos (x,y,z) e UVs já calculados por distância. */
+type Tint = [number, number, number]; // multiplicador RGB 0..1
+
+/**
+ * Um quad de fita: 4 cantos (x,y,z), UVs por distância e cor por
+ * vértice (Refino 8). A textura procedural repete a cada ~2,7 m;
+ * sem a mancha de baixa frequência por trecho/quarteirão a rua
+ * larga lia como tapete contínuo. Custo: +3 B/vértice, 0 draw novo.
+ */
 function quad(
   b: RibbonBuilder,
   corners: [number, number, number][],
   uvs: [number, number][],
+  tints?: Tint[],
 ): void {
   for (const c of corners) b.positions.push(c[0], c[1], c[2]);
   for (const uv of uvs) b.uvs.push(uv[0], uv[1]);
+  for (let i = 0; i < 4; i++) {
+    const t = tints?.[i] ?? [1, 1, 1];
+    b.colors.push(
+      Math.round(Math.min(1, t[0]) * 255),
+      Math.round(Math.min(1, t[1]) * 255),
+      Math.round(Math.min(1, t[2]) * 255),
+    );
+  }
   const v = b.vertex;
   b.indices.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
   b.vertex += 4;
+}
+
+/** Hash de célula espacial (mesma célula ~112 m dos prédios). */
+function cellHashS(ix: number, iz: number, salt: number): number {
+  let h = (ix * 374761393 + iz * 668265263 + salt * 974634211) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Mancha de baixa frequência do pavimento: tom do quarteirão
+ * (~112 m, correlacionado com prédios/vegetação) modulado por
+ * ruído suave ao longo da via (período ~30 m, remendo/desgaste/
+ * umidade). Determinístico por posição/via, sem textura nova.
+ */
+function patchTint(
+  x: number, z: number, travelled: number, roadId: number,
+  strength = 1,
+): Tint {
+  const ix = Math.floor((x + 56) / 112);
+  const iz = Math.floor((z + 56) / 112);
+  const block = cellHashS(ix, iz, 41); // 0 gasto .. 1 conservado
+  const phase = travelled / 30 + seeded(roadId, 401) * 10;
+  const cell = Math.floor(phase);
+  const frac = phase - cell;
+  const smoothFrac = frac * frac * (3 - 2 * frac);
+  const along = seeded(roadId * 131 + cell, 402) * (1 - smoothFrac) +
+    seeded(roadId * 131 + cell + 1, 402) * smoothFrac;
+  const wear = (block * 0.55 + along * 0.45 - 0.5) * strength;
+  const base = 0.94 + wear * 0.16;
+  // Trecho gasto puxa para marrom/terra; conservado, para cinza frio.
+  return [
+    base * (1 + Math.max(0, -wear) * 0.05),
+    base,
+    base * (1 + Math.max(0, wear) * 0.04 - Math.max(0, -wear) * 0.05),
+  ];
+}
+
+function scaleTint(t: Tint, f: number): Tint {
+  return [t[0] * f, t[1] * f, t[2] * f];
 }
 
 function ribbonMesh(
@@ -369,6 +426,9 @@ function ribbonMesh(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(b.positions, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(b.uvs, 2));
+  geometry.setAttribute(
+    "color", new THREE.Uint8BufferAttribute(new Uint8Array(b.colors), 3, true),
+  );
   geometry.setIndex(b.indices);
   geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(geometry, material);
@@ -776,9 +836,13 @@ export function buildStreets(
       outB[1] = heightAt(outB[0], outB[2]) - 0.25;
       if (Math.abs(edgeA[1] - (outA[1] + 0.25)) < 0.12 &&
           Math.abs(edgeB[1] - (outB[1] + 0.25)) < 0.12) return;
+      const apronTintA = patchTint(a.x, a.z, a.travelled, road.id, 1.3);
+      const apronTintB = patchTint(b.x, b.z, b.travelled, road.id, 1.3);
       quad(apron, [edgeA, outA, edgeB, outB],
         [[0, a.travelled / 2.6], [0.3, a.travelled / 2.6],
-         [0, b.travelled / 2.6], [0.3, b.travelled / 2.6]]);
+         [0, b.travelled / 2.6], [0.3, b.travelled / 2.6]],
+        [apronTintA, scaleTint(apronTintA, 0.82),
+         apronTintB, scaleTint(apronTintB, 0.82)]);
     };
 
     for (let i = 0; i < vertices.length - 1; i++) {
@@ -790,12 +854,11 @@ export function buildStreets(
       // sem fita de pista/calçada atravessando o prédio.
       if (a.insidePlant || b.insidePlant) continue;
       const historic = inHistoric((a.x + b.x) / 2, (a.z + b.z) / 2);
-      const tile = 2.7;
-      // Refino 3 — material fiel por tipo de via/area:
-      // pedestre no Sitio Historico e pedra (3,78 km de beco/
-      // calcadao liam como trilha de terra areia); escada e
-      // concreto; trilha (track) e terra; ciclofaixa e asfalto
-      // com tintura no material; resto como antes.
+      // Fase/escala da textura por via: rua vizinha não repete o
+      // mesmo desenho na mesma posição (Refino 8).
+      const tile = 2.52 + seeded(road.id, 411) * 0.36;
+      const uOff = seeded(road.id, 412) * 4;
+      const vOff = seeded(road.id, 413) * 4;
       const target = road.kind === "track" ? path
         : road.kind === "steps" ? walk
         : pedestrian
@@ -803,17 +866,45 @@ export function buildStreets(
           : historic && !MAJOR.has(road.kind) ? cobble : asphalt;
       const widthA = a.halfPlus + a.halfMinus;
       const widthB = b.halfPlus + b.halfMinus;
-      quad(target, [
-        corner(a, 1, a.halfPlus, roadY),
-        corner(a, -1, a.halfMinus, roadY),
-        corner(b, 1, b.halfPlus, roadY),
-        corner(b, -1, b.halfMinus, roadY),
-      ], [
-        [widthA / tile, a.travelled / tile],
-        [0, a.travelled / tile],
-        [widthB / tile, b.travelled / tile],
-        [0, b.travelled / tile],
-      ]);
+      const tintA = patchTint(a.x, a.z, a.travelled, road.id);
+      const tintB = patchTint(b.x, b.z, b.travelled, road.id);
+      // Pista larga/via maior subdivide em faixas transversais com
+      // cor própria: sarjeta escura junto ao meio-fio, faixas de
+      // rodagem polidas/escuras e eixo mais claro. É o que quebra
+      // o "tapete vazio" da avenida sem textura nem draw novos;
+      // rua estreita segue com 1 quad (2 tris) por trecho.
+      const wide = !pedestrian && (widthA >= 7.4 || MAJOR.has(road.kind));
+      // 3 tiras com gradiente de cor entre bordas (sarjeta ->
+      // faixa de rodagem -> eixo -> faixa -> sarjeta): mesmo
+      // leitura transversal com 3/5 dos triângulos de 5 tiras.
+      const strips = wide ? [0, 0.25, 0.75, 1] : [0, 1];
+      const stripShade: [number, number][] = wide
+        ? [[0.76, 0.9], [0.9, 0.9], [0.9, 0.76]]
+        : [[1, 1]];
+      const signedCorner = (
+        v: RoadVertex, t: number, width: number, halfMinus: number,
+      ): [number, number, number] => {
+        const dist = -halfMinus + t * width;
+        return corner(v, dist >= 0 ? 1 : -1, Math.abs(dist), roadY);
+      };
+      for (let strip = 0; strip < strips.length - 1; strip++) {
+        const t0 = strips[strip], t1 = strips[strip + 1];
+        const [shade0, shade1] = stripShade[strip];
+        quad(target, [
+          signedCorner(a, t1, widthA, a.halfMinus),
+          signedCorner(a, t0, widthA, a.halfMinus),
+          signedCorner(b, t1, widthB, b.halfMinus),
+          signedCorner(b, t0, widthB, b.halfMinus),
+        ], [
+          [uOff + (t1 * widthA) / tile, vOff + a.travelled / tile],
+          [uOff + (t0 * widthA) / tile, vOff + a.travelled / tile],
+          [uOff + (t1 * widthB) / tile, vOff + b.travelled / tile],
+          [uOff + (t0 * widthB) / tile, vOff + b.travelled / tile],
+        ], [
+          scaleTint(tintA, shade1), scaleTint(tintA, shade0),
+          scaleTint(tintB, shade1), scaleTint(tintB, shade0),
+        ]);
+      }
 
       for (const side of [1, -1] as const) {
         const walkA = side > 0 ? a.walkPlus : a.walkMinus;
@@ -822,24 +913,50 @@ export function buildStreets(
         const innerA = side > 0 ? a.halfPlus : a.halfMinus;
         const innerB = side > 0 ? b.halfPlus : b.halfMinus;
         const walkOff = walkY + ROAD_CROSSFALL * ((innerA + innerB) / 2);
-        quad(walk, [
-          corner(a, side, innerA, walkOff, WALK_CROSSFALL),
-          corner(a, side, innerA + walkA, walkOff, WALK_CROSSFALL),
-          corner(b, side, innerB, walkOff, WALK_CROSSFALL),
-          corner(b, side, innerB + walkB, walkOff, WALK_CROSSFALL),
-        ], [
-          [0, a.travelled / 2.6],
-          [walkA / 2.6, a.travelled / 2.6],
-          [0, b.travelled / 2.6],
-          [walkB / 2.6, b.travelled / 2.6],
-        ]);
+        const walkTintA = patchTint(a.x, a.z, a.travelled, road.id + side, 0.8);
+        const walkTintB = patchTint(b.x, b.z, b.travelled, road.id + side, 0.8);
+        // Calçada larga em 2 tiras com gradiente: meio-fio (úmida/
+        // suja), passeio livre (claro) e junto à fachada (sombra/
+        // terra). Trecho ocasional vira entrada de garagem típica
+        // (placa mais escura atravessando a calçada) — declarado,
+        // sem inventar endereço: é ritmo de lote, não cadastro.
+        const driveway = seeded(
+          road.id * 17 + side * 7 + Math.floor(a.travelled / 26), 421,
+        ) < 0.15;
+        const walkStrips = Math.max(walkA, walkB) >= 1.55
+          ? [0, 0.32, 1] : [0, 1];
+        const walkShade: [number, number][] = walkStrips.length > 2
+          ? [[0.78, 0.94], [1.0, 0.88]] : [[0.96, 0.96]];
+        const walkUOff = seeded(road.id + side, 422) * 3;
+        for (let strip = 0; strip < walkStrips.length - 1; strip++) {
+          const t0 = walkStrips[strip], t1 = walkStrips[strip + 1];
+          const driveShade = driveway ? 0.84 : 1;
+          const shade0 = walkShade[strip][0] * driveShade;
+          const shade1 = walkShade[strip][1] * driveShade;
+          quad(walk, [
+            corner(a, side, innerA + walkA * t0, walkOff, WALK_CROSSFALL),
+            corner(a, side, innerA + walkA * t1, walkOff, WALK_CROSSFALL),
+            corner(b, side, innerB + walkB * t0, walkOff, WALK_CROSSFALL),
+            corner(b, side, innerB + walkB * t1, walkOff, WALK_CROSSFALL),
+          ], [
+            [walkUOff + (walkA * t0) / 2.6, a.travelled / 2.6],
+            [walkUOff + (walkA * t1) / 2.6, a.travelled / 2.6],
+            [walkUOff + (walkB * t0) / 2.6, b.travelled / 2.6],
+            [walkUOff + (walkB * t1) / 2.6, b.travelled / 2.6],
+          ], [
+            scaleTint(walkTintA, shade0), scaleTint(walkTintA, shade1),
+            scaleTint(walkTintB, shade0), scaleTint(walkTintB, shade1),
+          ]);
+        }
         quad(curb, [
           corner(a, side, innerA, roadY),
           corner(a, side, innerA, walkOff, WALK_CROSSFALL),
           corner(b, side, innerB, roadY),
           corner(b, side, innerB, walkOff, WALK_CROSSFALL),
         ], [[0, a.travelled / 1.5], [1, a.travelled / 1.5],
-            [0, b.travelled / 1.5], [1, b.travelled / 1.5]]);
+            [0, b.travelled / 1.5], [1, b.travelled / 1.5]],
+        [scaleTint(walkTintA, 0.9), walkTintA,
+         scaleTint(walkTintB, 0.9), walkTintB]);
         apronSide(a, b, side, innerA + walkA, innerB + walkB,
           walkOff, WALK_CROSSFALL);
       }
@@ -882,7 +999,10 @@ export function buildStreets(
           corner(start, -1, 0.14, roadY + 0.045),
           corner(end, 1, 0.14, roadY + 0.045),
           corner(end, -1, 0.14, roadY + 0.045),
-        ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
+        ], [[0, 0], [1, 0], [0, 1], [1, 1]],
+        // Pintura gasta por trecho, não branco de desenho.
+        Array(4).fill(scaleTint(
+          patchTint(a.x, a.z, a.travelled, road.id, 0.7), 0.88)));
       }
       // Faixas de borda continuas (Refino 3): sem elas a pista
       // maior fundia com a calcada/terra da vista aerea.
@@ -899,7 +1019,9 @@ export function buildStreets(
             corner(a, side, halfA - 0.28, roadY + 0.04),
             corner(b, side, halfB - 0.42, roadY + 0.04),
             corner(b, side, halfB - 0.28, roadY + 0.04),
-          ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
+          ], [[0, 0], [1, 0], [0, 1], [1, 1]],
+          Array(4).fill(scaleTint(
+            patchTint(a.x, a.z, a.travelled, road.id, 0.7), 0.82)));
         }
       }
     }
@@ -916,28 +1038,30 @@ export function buildStreets(
     [cobble, new THREE.MeshStandardMaterial({
       map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.55,
       normalMap: cobbleTex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: cobbleTex.rough, roughness: 1,
+      roughnessMap: cobbleTex.rough, roughness: 1, vertexColors: true,
       envMapIntensity: 0.30, side: THREE.DoubleSide,
     })],
     [asphalt, new THREE.MeshStandardMaterial({
       map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.22,
       normalMap: asphaltTex.normal, normalScale: new THREE.Vector2(0.4, 0.4),
-      roughnessMap: asphaltTex.rough, roughness: 1,
+      roughnessMap: asphaltTex.rough, roughness: 1, vertexColors: true,
       envMapIntensity: 0.18, side: THREE.DoubleSide,
     })],
     [path, new THREE.MeshStandardMaterial({
       map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.3,
-      roughnessMap: pathTex.rough, roughness: 1, side: THREE.DoubleSide,
+      roughnessMap: pathTex.rough, roughness: 1, vertexColors: true,
+      side: THREE.DoubleSide,
     })],
     [walk, new THREE.MeshStandardMaterial({
       map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.3,
       normalMap: walkTex.normal, normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: walkTex.rough, roughness: 1,
+      roughnessMap: walkTex.rough, roughness: 1, vertexColors: true,
       envMapIntensity: 0.22, side: THREE.DoubleSide,
     })],
     [curb, new THREE.MeshStandardMaterial({
       map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.25,
-      roughnessMap: curbTex.rough, roughness: 1, side: THREE.DoubleSide,
+      roughnessMap: curbTex.rough, roughness: 1, vertexColors: true,
+      side: THREE.DoubleSide,
     })],
     // Saia/talude e terra com mato, nao placa de calcada (antes
     // usava a textura da calcada e a borda da rua lia como
@@ -945,10 +1069,12 @@ export function buildStreets(
     [apron, new THREE.MeshStandardMaterial({
       map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.4,
       roughnessMap: pathTex.rough,
-      color: 0x9aa07e, roughness: 1, side: THREE.DoubleSide,
+      color: 0x9aa07e, roughness: 1, vertexColors: true,
+      side: THREE.DoubleSide,
     })],
     [markings, new THREE.MeshStandardMaterial({
       color: 0xe9e4d4, roughness: 0.86, envMapIntensity: 0.18,
+      vertexColors: true,
       side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     })],
@@ -1070,7 +1196,7 @@ function pointInPolygon(x: number, z: number, polygon: Vec2[]): boolean {
 }
 
 type TreeKind = "broadleaf" | "palm" | "mangrove";
-interface TreeSpot { x: number; y: number; z: number; kind: TreeKind }
+interface TreeSpot { x: number; y: number; z: number; kind: TreeKind; pit?: boolean }
 
 function treeSpots(
   areas: AreaLike[], heightAt: HeightAt,
@@ -1183,8 +1309,17 @@ export function buildVegetation(
       const walk = walkDesiredFor(road.kind);
       if (walk <= 0) continue;
       const half = road.width / 2;
-      let travelled = seeded(road.id, 71) * 30;
+      // Arborização irregular por quarteirão (Refino 8): trecho
+      // denso a cada ~23 m, trecho pelado a cada ~38 m com falhas,
+      // em vez da fileira de relógio a cada 30 m alternando lado.
+      const mid = road.points[Math.floor(road.points.length / 2)];
+      const blockIx = Math.floor((mid[0] + 56) / 112);
+      const blockIz = Math.floor((mid[2] + 56) / 112);
+      const spacing = 23 + cellHashS(blockIx, blockIz, 51) * 15;
+      const density = 0.42 + cellHashS(blockIx, blockIz, 52) * 0.58;
+      let travelled = seeded(road.id, 71) * spacing;
       let side = seeded(road.id, 72) > 0.5 ? 1 : -1;
+      let seq = 0;
       for (let i = 0; i < road.points.length - 1 && streetTrees < 1000; i++) {
         const a = road.points[i];
         const b = road.points[i + 1];
@@ -1193,20 +1328,26 @@ export function buildVegetation(
         if (length < 0.05) continue;
         const ux = dx / length, uz = dz / length;
         const nx = -uz, nz = ux;
-        let d = 30 - (travelled % 30);
-        for (; d <= length && streetTrees < 1000; d += 30) {
-          side = -side;
+        let d = spacing - (travelled % spacing);
+        for (; d <= length && streetTrees < 1000; d += spacing) {
+          seq++;
+          if (seeded(road.id * 131 + seq, 73) > density) continue;
+          if (seeded(road.id * 131 + seq, 74) > 0.28) side = -side;
           const axisX = a[0] + ux * d;
           const axisZ = a[2] + uz * d;
           if (inHistoric(axisX, axisZ)) continue;
-          const offset = half + walk - 0.5;
+          const jitter = (seeded(road.id * 131 + seq, 75) - 0.5) * 0.55;
+          const offset = Math.min(
+            half + walk - 0.28,
+            Math.max(half + 0.58, half + walk - 0.52 + jitter),
+          );
           const x = axisX + nx * side * offset;
           const z = axisZ + nz * side * offset;
           if (grid.contains(x, z)) continue;
           if (roadGrid.onRoad(x, z, -0.15, road.id)) continue;
           const groundY = heightAt(x, z);
           spots.push({
-            x, y: groundY + 0.42, z,
+            x, y: groundY + 0.42, z, pit: true,
             kind: groundY < 3 && x > 180 ? "palm" : "broadleaf",
           });
           streetTrees++;
@@ -1619,6 +1760,36 @@ export function buildVegetation(
     });
     shadows.renderOrder = 1;
     group.add(shadows);
+    // Canteiro de terra da árvore de calçada: disco escuro com
+    // borda de terra solta sobre a placa da calçada (1 draw).
+    const pitSpots = spots.filter((spot) => spot.pit);
+    if (pitSpots.length) {
+      const pitGeo = new THREE.CircleGeometry(0.88, 14);
+      pitGeo.rotateX(-Math.PI / 2);
+      const pits = new THREE.InstancedMesh(
+        pitGeo,
+        new THREE.MeshStandardMaterial({
+          roughness: 1, polygonOffset: true, polygonOffsetFactor: -2,
+        }),
+        pitSpots.length,
+      );
+      pits.name = "street-tree-pits";
+      pitSpots.forEach((spot, i) => {
+        euler.set(0, seeded(i, 431) * Math.PI, 0);
+        quaternion.setFromEuler(euler);
+        position.set(spot.x, spot.y + 0.045, spot.z);
+        const ps = 0.85 + seeded(i, 432) * 0.4;
+        scale.set(ps, 1, ps * (0.82 + seeded(i, 433) * 0.3));
+        matrix.compose(position, quaternion, scale);
+        pits.setMatrixAt(i, matrix);
+        color.setHex(seeded(i, 434) < 0.3 ? 0x6b5a44 : 0x4e4034)
+          .offsetHSL(0, 0, (seeded(i, 435) - 0.5) * 0.05);
+        pits.setColorAt(i, color);
+      });
+      pits.receiveShadow = true;
+      pits.renderOrder = 2;
+      group.add(pits);
+    }
   }
 
   // Tufos de grama/mato e grama seca de praia perto do chao:
@@ -1684,9 +1855,14 @@ export function buildVegetation(
         scale.set(s, s * (0.8 + seeded(i, 97) * 0.7), s);
         matrix.compose(position, quaternion, scale);
         tufts.setMatrixAt(i, matrix);
-        color.setHex(spot.dry ? 0xa99a5e : 0x55783f).offsetHSL(
-          (seeded(i, 98) - 0.5) * 0.05, 0, (seeded(i, 99) - 0.5) * 0.10,
+        const blockDry = cellHashS(
+          Math.floor((spot.x + 56) / 112), Math.floor((spot.z + 56) / 112), 61,
         );
+        color.setHex(spot.dry ? 0xa99a5e : 0x55783f)
+          .lerp(new THREE.Color(0x9a9455), spot.dry ? 0.2 : blockDry * 0.45)
+          .offsetHSL(
+            (seeded(i, 98) - 0.5) * 0.05, 0, (seeded(i, 99) - 0.5) * 0.10,
+          );
         tufts.setColorAt(i, color);
       });
       tufts.castShadow = false;
@@ -1698,6 +1874,123 @@ export function buildVegetation(
       mangroves: mangroves.length, tufts: tuftSpots.length,
       contactShadows: spots.length,
     };
+  }
+
+  // Microvariação do chão verde/mangue (Refino 8): manchas
+  // instanciadas de umidade, lama, areia seca e serapilheira sobre
+  // a área OSM real + arbustos baixos. Sem isto praça/mata/mangue
+  // eram um tapete verde chapado com árvores espetadas. Tetos por
+  // lote: 800 manchas (9 tris) + 420 arbustos (20 tris), 2 draws.
+  {
+    interface PatchSpot {
+      x: number; y: number; z: number; kind: string; groundY: number;
+    }
+    const patchSpots: PatchSpot[] = [];
+    const shrubSpots: PatchSpot[] = [];
+    let seed = 7654321;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const patchAreas = areas.filter((area) => [
+      "grass", "park", "garden", "meadow", "beach", "scrub", "heath",
+      "wood", "forest", "wetland", "mangrove", "cemetery", "orchard",
+    ].includes(area.kind));
+    for (const area of patchAreas) {
+      if (patchSpots.length >= 800 && shrubSpots.length >= 420) break;
+      const xs = area.polygon.map((pt) => pt[0]);
+      const zs = area.polygon.map((pt) => pt[1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const wanted = Math.min(90, Math.max(10,
+        Math.round((maxX - minX) * (maxZ - minZ) / 2600)));
+      let placedHere = 0;
+      for (let tries = 0; tries < wanted * 12 && placedHere < wanted; tries++) {
+        const x = minX + random() * (maxX - minX);
+        const z = minZ + random() * (maxZ - minZ);
+        if (!pointInPolygon(x, z, area.polygon)) continue;
+        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.25)) continue;
+        const groundY = heightAt(x, z);
+        if (patchSpots.length < 800) {
+          patchSpots.push({ x, y: groundY + 0.34, z, kind: area.kind, groundY });
+        }
+        // Arbusto só onde a área sustenta mato (não em gramado/praia).
+        if (shrubSpots.length < 420 && random() < 0.42 &&
+            ["scrub", "heath", "wood", "forest", "park", "wetland",
+             "mangrove", "cemetery"].includes(area.kind)) {
+          shrubSpots.push({ x, y: groundY + 0.52, z, kind: area.kind, groundY });
+        }
+        placedHere++;
+      }
+    }
+    if (patchSpots.length) {
+      const patchGeo = new THREE.CircleGeometry(1, 9);
+      patchGeo.rotateX(-Math.PI / 2);
+      const patches = new THREE.InstancedMesh(
+        patchGeo,
+        new THREE.MeshStandardMaterial({
+          roughness: 1, transparent: true, opacity: 0.52,
+          depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+        }),
+        patchSpots.length,
+      );
+      patches.name = "ground-micro-patches";
+      patchSpots.forEach((spot, i) => {
+        euler.set(0, seeded(i, 441) * Math.PI * 2, 0);
+        quaternion.setFromEuler(euler);
+        position.set(spot.x, spot.y, spot.z);
+        const radius = 2.1 + seeded(i, 442) * 4.4;
+        scale.set(radius, 1, radius * (0.5 + seeded(i, 443) * 0.55));
+        matrix.compose(position, quaternion, scale);
+        patches.setMatrixAt(i, matrix);
+        const wet = spot.kind === "wetland" || spot.kind === "mangrove" ||
+          spot.groundY < 1.1;
+        const hex = spot.kind === "beach" ? 0xcbb98d
+          : wet ? (seeded(i, 444) < 0.55 ? 0x5d4f3a : 0x44583a)
+          : spot.kind === "wood" || spot.kind === "forest" ? 0x6b5a3e
+          : seeded(i, 444) < 0.42 ? 0x8a9455 : 0x4e6b3e;
+        color.setHex(hex).offsetHSL(
+          (seeded(i, 445) - 0.5) * 0.03, 0, (seeded(i, 446) - 0.5) * 0.06,
+        );
+        patches.setColorAt(i, color);
+      });
+      patches.receiveShadow = true;
+      patches.renderOrder = 1;
+      group.add(patches);
+    }
+    if (shrubSpots.length) {
+      const shrubGeo = new THREE.IcosahedronGeometry(0.78, 0);
+      shrubGeo.scale(1.25, 0.58, 1.1);
+      const shrubs = new THREE.InstancedMesh(
+        shrubGeo,
+        new THREE.MeshStandardMaterial({ roughness: 1 }),
+        shrubSpots.length,
+      );
+      shrubs.name = "shrubs";
+      shrubSpots.forEach((spot, i) => {
+        euler.set(0, seeded(i, 451) * Math.PI * 2, 0);
+        quaternion.setFromEuler(euler);
+        position.set(spot.x, spot.y, spot.z);
+        const ss = 0.7 + seeded(i, 452) * 1.15;
+        scale.set(ss, ss * (0.75 + seeded(i, 453) * 0.5), ss);
+        matrix.compose(position, quaternion, scale);
+        shrubs.setMatrixAt(i, matrix);
+        const wet = spot.kind === "wetland" || spot.kind === "mangrove";
+        color.setHex(wet ? 0x33543c
+          : [0x3a6b3a, 0x4a7a3a, 0x55783f, 0x6b7a42][
+              Math.floor(seeded(i, 454) * 4)])
+          .offsetHSL(0, 0, (seeded(i, 455) - 0.5) * 0.07);
+        shrubs.setColorAt(i, color);
+      });
+      shrubs.castShadow = false;
+      shrubs.receiveShadow = true;
+      group.add(shrubs);
+    }
+    const counts = group.userData.vegetationCounts as Record<string, number>;
+    if (counts) {
+      counts.groundPatches = patchSpots.length;
+      counts.shrubs = shrubSpots.length;
+    }
   }
 
   return group;
@@ -1946,7 +2239,7 @@ export function buildStreetLights(
  * Rua viva perto do avatar, sem inventar comercio/marca: placas
  * genericas sem texto, lixeiras, balizadores, tampas de bueiro,
  * bocas de lobo e entulho discreto junto ao meio-fio. Tudo
- * instanciado (7 draw calls por lote), tetos por lote e LOD
+ * instanciado (10 draw calls por lote), tetos por lote e LOD
  * "detail" no main (some alem de 340 m no celular). Posicoes ao
  * longo do tracado real OSM, rejeitadas dentro de planta e sobre
  * pista/calcada de outra via.
@@ -1961,13 +2254,24 @@ export function buildStreetFurniture(
   interface Spot { x: number; y: number; z: number; yaw: number; seed: number }
   const signs: Spot[] = [], bins: Spot[] = [], bollards: Spot[] = [];
   const manholes: Spot[] = [], drains: Spot[] = [], debris: Spot[] = [];
-  const caps = { signs: 220, bins: 160, bollards: 260, manholes: 300, drains: 220, debris: 90 };
+  const benches: Spot[] = [], planters: Spot[] = [];
+  const caps = {
+    signs: 220, bins: 160, bollards: 260, manholes: 300,
+    drains: 220, debris: 90, benches: 120, planters: 140,
+  };
 
   for (const road of roads) {
     if (PEDESTRIAN.has(road.kind) || road.kind === "service") continue;
     const half = road.width / 2;
     const walk = walkDesiredFor(road.kind);
-    let travelled = seeded(road.id, 201) * 38;
+    // Densidade de mobiliário por quarteirão (Refino 8): trecho
+    // comercial/praça concentra banco/floreira/lixeira a cada
+    // ~30 m; trecho residencial espaça até ~48 m.
+    const mid = road.points[Math.floor(road.points.length / 2)];
+    const spacing = 30 + cellHashS(
+      Math.floor((mid[0] + 56) / 112), Math.floor((mid[2] + 56) / 112), 71,
+    ) * 18;
+    let travelled = seeded(road.id, 201) * spacing;
     for (let i = 0; i < road.points.length - 1; i++) {
       const a = road.points[i], b = road.points[i + 1];
       const dx = b[0] - a[0], dz = b[2] - a[2];
@@ -1975,10 +2279,10 @@ export function buildStreetFurniture(
       if (length < 0.05) continue;
       const ux = dx / length, uz = dz / length;
       const nx = -uz, nz = ux;
-      let d = 38 - (travelled % 38);
-      for (; d <= length; d += 38) {
+      let d = spacing - (travelled % spacing);
+      for (; d <= length; d += spacing) {
         const axisX = a[0] + ux * d, axisZ = a[2] + uz * d;
-        const seq = Math.floor((travelled + d) / 38);
+        const seq = Math.floor((travelled + d) / spacing);
         const side = seeded(road.id * 131 + seq, 202) > 0.5 ? 1 : -1;
         const pick = seeded(road.id * 131 + seq, 203);
         // Tampa na pista (deslocada do eixo, fora da faixa central).
@@ -2001,10 +2305,18 @@ export function buildStreetFurniture(
           x, y: heightAt(x, z) + ROAD_Y + WALK_LIFT - 0.03, z,
           yaw: Math.atan2(-nx * side, -nz * side), seed: road.id * 131 + seq,
         };
-        if (pick < 0.30 && signs.length < caps.signs) signs.push(spot);
-        else if (pick < 0.48 && bins.length < caps.bins) bins.push(spot);
-        else if (pick < 0.72 && bollards.length < caps.bollards) bollards.push(spot);
-        else if (pick < 0.84 && drains.length < caps.drains) {
+        // Banco/floreira só onde a calçada real é larga (vão livre
+        // >= 1,85 m): é justamente a calçada larga vazia do
+        // screenshot que ganha uso, sem bloquear passeio estreito.
+        const wideWalk = clear - half >= 1.85;
+        if (pick < 0.22 && signs.length < caps.signs) signs.push(spot);
+        else if (pick < 0.36 && bins.length < caps.bins) bins.push(spot);
+        else if (pick < 0.54 && bollards.length < caps.bollards) bollards.push(spot);
+        else if (pick < 0.67 && wideWalk && benches.length < caps.benches) {
+          benches.push(spot);
+        } else if (pick < 0.78 && wideWalk && planters.length < caps.planters) {
+          planters.push(spot);
+        } else if (pick < 0.88 && drains.length < caps.drains) {
           drains.push({ ...spot,
             x: axisX + nx * side * (half - 0.28),
             z: axisZ + nz * side * (half - 0.28),
@@ -2077,6 +2389,35 @@ export function buildStreetFurniture(
   addInstanced("drains", drainGeo, new THREE.MeshStandardMaterial({
     color: 0x33373c, roughness: 0.55, metalness: 0.7, envMapIntensity: 0.7,
   }), drains);
+  // Banco: assento/encosto/pés fundidos (48 tris), de frente para
+  // a rua; floreira: caixa de concreto + arbusto (12 + 20 tris).
+  const benchParts: THREE.BufferGeometry[] = [];
+  const seat = new THREE.BoxGeometry(1.7, 0.07, 0.46);
+  seat.translate(0, 0.45, 0);
+  benchParts.push(seat);
+  const back = new THREE.BoxGeometry(1.7, 0.44, 0.06);
+  back.translate(0, 0.76, -0.24);
+  benchParts.push(back);
+  for (const lx of [-0.72, 0.72]) {
+    const leg = new THREE.BoxGeometry(0.08, 0.45, 0.42);
+    leg.translate(lx, 0.22, 0);
+    benchParts.push(leg);
+  }
+  addInstanced("benches",
+    mergeGeometries(benchParts.map((g) => g.toNonIndexed()), false)!,
+    new THREE.MeshStandardMaterial({ roughness: 0.8 }),
+    benches, [0x7a5a44, 0x5d6b5a, 0x8a8378, 0x4e5a66]);
+  const planterGeo = new THREE.BoxGeometry(1.15, 0.5, 0.58);
+  planterGeo.translate(0, 0.25, 0);
+  addInstanced("planters", planterGeo, new THREE.MeshStandardMaterial({
+    roughness: 0.92,
+  }), planters, [0x9a938a, 0x8a7f6e, 0xa39a8c]);
+  const planterShrubGeo = new THREE.IcosahedronGeometry(0.5, 0);
+  planterShrubGeo.scale(1.25, 0.62, 0.72);
+  planterShrubGeo.translate(0, 0.68, 0);
+  addInstanced("planter-shrubs", planterShrubGeo,
+    new THREE.MeshStandardMaterial({ roughness: 1 }),
+    planters, [0x3a6b3a, 0x4a7a3a, 0x55783f, 0x6b7a42]);
   const debrisGeo = new THREE.IcosahedronGeometry(0.22, 0);
   debrisGeo.scale(1.35, 0.42, 1);
   debrisGeo.translate(0, 0.07, 0);
@@ -2086,6 +2427,7 @@ export function buildStreetFurniture(
   group.userData.counts = {
     signs: signs.length, bins: bins.length, bollards: bollards.length,
     manholes: manholes.length, drains: drains.length, debris: debris.length,
+    benches: benches.length, planters: planters.length,
   };
   return group;
 }

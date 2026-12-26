@@ -66,3 +66,12 @@ Regras permanentes: 100% Free; OSM + PE3D + Mapillary/fotos
 próprias; Google só referência visual declarada; marca comercial
 não vira fachada/logotipo; um deploy por vez; merge/produção só
 com palavra específica do dono.
+
+8. **Refino 8 (26/12, screenshots do A56)**: procedural corrigido
+   na causa — interior sem casca/teto bloqueando e cluster sem
+   esticar, variação por quarteirão de 112 m correlacionada
+   (prédios/ruas/vegetação), fbm multi-escala em terreno/áreas/mar
+   sem costura nem slab/espinhos, rótulos contra retângulos reais
+   do HUD, NPC crível sem cor de brinquedo, carro em proporção real
+   e sombra de contato legível. Detalhe em `docs/REFINO-8.md`;
+   prova é preview + A56 antes de expandir.

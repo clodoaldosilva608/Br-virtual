@@ -636,3 +636,99 @@ body.hud-collapsed h1 { font-size: clamp(17px, 3vw, 24px); }
 @media (max-width: 760px) {
   .panel-select select { min-height: 48px; font-size: 16px; }
 }
+
+/* Refino 8 — interior/HUD do carro (screenshot do A56: controles
+   sobre o cluster, botao Interior cortado pela toolbar externa
+   da Vercel na borda direita). No modo carro os chips de
+   referencia somem (voltam a pe) e a fileira de controles desce
+   para logo acima da atribuicao, liberando a faixa do cluster
+   3D (26-41% da altura do quadro no retrato). A coluna direita
+   (Sair/Interior) entra 48 px para dentro da borda, fora do
+   alcance da toolbar, e sobe para nao cobrir o cluster. O
+   velocimetro HUD vai para cima dos botoes de direcao, a
+   esquerda, longe de pedais e do cluster. Sem sobreposicao
+   conferida por caixa em 360/390/540 de largura no retrato e
+   em paisagem curta (altura <= 500 px). */
+@media (pointer: coarse) {
+  body.car-mode #landmarks { display: none; }
+}
+@media (pointer: coarse) and (max-width: 760px) {
+  body.car-mode #car-controls .car-steer {
+    left: 10px; gap: 8px;
+    bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-steer button {
+    width: 54px; height: 54px; font-size: 22px;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    width: 56px; height: 56px; font-size: 11px; line-height: 1.15;
+    bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals {
+    right: 24px; gap: 8px;
+    bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals button {
+    width: 58px; height: 76px; border-radius: 18px; font-size: 12.5px;
+  }
+  body.car-mode #car-controls .car-pedals .pedal-gas { height: 88px; }
+  /* Velocimetro HUD compacto acima da direcao, sem cobrir o
+     cluster 3D nem os pedais. */
+  body.car-mode #speed {
+    left: 12px; right: auto;
+    bottom: calc(114px + env(safe-area-inset-bottom));
+    padding: 6px 10px; border-radius: 12px;
+  }
+  body.car-mode #speed b { font-size: 20px; }
+  /* Coluna Sair/Interior inteira e para dentro da borda direita
+     (toolbar externa), acima da faixa do cluster. */
+  body.car-mode #touch-actions {
+    right: 48px;
+    bottom: min(430px, 46dvh);
+    gap: 9px;
+  }
+  body.car-mode #touch-actions button {
+    width: 56px; height: 56px; font-size: 12px;
+  }
+}
+/* Paisagem curta: tudo desce e encolhe; a coluna direita fica
+   acima dos pedais e abaixo do HUD, sem encostar no prompt. */
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  body.car-mode #car-controls .car-steer {
+    left: 12px; gap: 8px;
+    bottom: calc(40px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-steer button {
+    width: 54px; height: 54px; font-size: 22px;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    width: 56px; height: 56px; font-size: 11px; line-height: 1.15;
+    bottom: calc(40px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals {
+    right: 24px; gap: 8px;
+    bottom: calc(40px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals button {
+    width: 58px; height: 66px; border-radius: 16px; font-size: 12px;
+  }
+  body.car-mode #car-controls .car-pedals .pedal-gas { height: 76px; }
+  body.car-mode #speed {
+    left: 12px; right: auto;
+    bottom: calc(102px + env(safe-area-inset-bottom));
+    padding: 6px 10px; border-radius: 12px;
+  }
+  body.car-mode #speed b { font-size: 20px; }
+  body.car-mode #touch-actions {
+    right: 48px;
+    bottom: calc(128px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  body.car-mode #touch-actions button {
+    width: 52px; height: 52px; font-size: 11.5px;
+  }
+  body.car-mode #prompt {
+    top: calc(76px + env(safe-area-inset-top));
+    max-width: min(56vw, 420px);
+  }
+}
