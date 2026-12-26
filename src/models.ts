@@ -885,6 +885,66 @@ function buildCarDetails(): THREE.Group {
   const box = (w: number, h: number, d: number, m: THREE.Material) =>
     new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
 
+  // Painel por perfil lateral (z,y) extrudado na largura, como
+  // o profile() do carro procedural: shape x vira mundo z.
+  const profilePanel = (
+    points: [number, number][], width: number, material: THREE.Material,
+    bevel = 0.012,
+  ): THREE.Mesh => {
+    const shape = new THREE.Shape();
+    points.forEach(([z, y], i) => {
+      if (i === 0) shape.moveTo(z, y);
+      else shape.lineTo(z, y);
+    });
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: width, bevelEnabled: true,
+      bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2,
+      steps: 1,
+    });
+    geometry.rotateY(-Math.PI / 2);
+    geometry.translate(width / 2, 0, 0);
+    return new THREE.Mesh(geometry, material);
+  };
+
+  // ---- Fechamento da carroceria (Refino 9) ----
+  // A casca GLB tem recortes no alpha da textura (vidros) e o
+  // screenshot externo mostrava tampa/vidro traseiro ausentes
+  // expondo o interior/estepe e o vão do capô com motor preto.
+  // Painéis sólidos nas superfícies medidas fecham os vãos sem
+  // depender do alpha: capô pintado seguindo a inclinação
+  // (y 1,005 em z=0,92 -> 0,885 em z=1,66, borda frontal acima
+  // da grade), tampa traseira pintada + vidro escuro inset
+  // sobre o plano da vigia (topo y1,45/z-1,36 -> base
+  // y1,05/z-1,78, acima das lanternas) e núcleo escuro da
+  // cabine recuado do vidro, para nenhuma vista externa
+  // atravessar a cabine oca. Na câmera interior o main oculta
+  // tudo que não é cockpit, então nada bloqueia o olho.
+  const hoodPanel = profilePanel([
+    [1.76, 0.835], [1.66, 0.885], [1.10, 0.97], [0.92, 1.005],
+    [0.90, 0.96], [1.62, 0.83], [1.72, 0.79],
+  ], 1.12, paint);
+  hoodPanel.name = "hood-panel";
+  const hatchFrame = profilePanel([
+    [-1.34, 1.455], [-1.80, 1.055], [-1.74, 1.015], [-1.28, 1.395],
+  ], 1.10, paint);
+  hatchFrame.name = "hatch-frame";
+  const hatchGlass = profilePanel([
+    [-1.37, 1.44], [-1.79, 1.07], [-1.76, 1.04], [-1.34, 1.40],
+  ], 0.96, new THREE.MeshPhysicalMaterial({
+    color: 0x101c26, roughness: 0.08, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.4,
+  }), 0.008);
+  hatchGlass.name = "hatch-glass";
+  const cabinCore = profilePanel([
+    [0.80, 0.98], [0.24, 1.40], [-1.00, 1.42], [-1.60, 1.02],
+    [-1.64, 0.58], [0.80, 0.58],
+  ], 1.04, new THREE.MeshStandardMaterial({
+    color: 0x14171c, roughness: 0.95,
+  }), 0.02);
+  cabinCore.name = "cabin-core";
+  group.add(hoodPanel, hatchFrame, hatchGlass, cabinCore);
+
   // Grade preta horizontal entre os faróis, inclinada acompanhando
   // a frente (z recua de 1,81 em y=0,75 para 1,76 em y=0,85).
   const grilleGroup = new THREE.Group();
@@ -1112,7 +1172,7 @@ function buildCarDetails(): THREE.Group {
   // Vidros com formato certo e reflexo de ambiente.
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x16242f, roughness: 0.06, metalness: 0,
-    transparent: true, opacity: 0.46, depthWrite: false,
+    transparent: true, opacity: 0.62, depthWrite: false,
     side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.40,
   });
   // Para-brisa rente à superfície: base (y1,06 z0,98) -> topo

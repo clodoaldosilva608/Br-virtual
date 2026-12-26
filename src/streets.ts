@@ -721,6 +721,9 @@ export function buildStreets(
   const apron = newRibbon();
   const markings = newRibbon();
   const grid = new BuildingGrid(buildings);
+  // Grade de vias para a saia/talude não invadir a via cruzada
+  // nem a calçada do outro lado da esquina (Refino 9).
+  const roadGrid = new RoadGrid(roads);
 
   for (const road of roads) {
     const pedestrian = PEDESTRIAN.has(road.kind);
@@ -817,21 +820,44 @@ export function buildStreets(
       return [x, v.y + yOff - crossfall * dist, z];
     };
     // Saia/talude: fecha a diferenca entre a borda externa (calcada
-    // ou pista) e o terreno ao lado, 0,7 m para fora e 0,25 m abaixo
-    // da cota do terreno — sem fresta flutuante nem parede de terra
-    // cortando a rua. So onde a diferenca passa de 0,12 m.
+    // ou pista) e o terreno ao lado, ate 0,7 m para fora e 0,25 m
+    // abaixo da cota do terreno — sem fresta flutuante nem parede
+    // de terra cortando a rua. So onde a diferenca passa de 0,12 m.
+    // Refino 9: o avanco e recortado pelo vao livre real ate a
+    // fachada (clear) e proibido sobre planta ou outra via: antes
+    // os 0,7 m fixos passavam da fachada ajustada e desenhavam a
+    // cunha triangular verde sobre rua/calcada nas esquinas e no
+    // Alto da Se, onde a calcada afunila entre dois trechos.
     const apronSide = (
       a: RoadVertex, b: RoadVertex, side: number,
       distA: number, distB: number, yOff: number, crossfall: number,
     ): void => {
+      const clearA = side > 0 ? a.clearPlus : a.clearMinus;
+      const clearB = side > 0 ? b.clearPlus : b.clearMinus;
+      // Sem vao alem da borda (fachada rente) nao ha saia.
+      let ext = Math.min(0.7, clearA - distA - 0.04, clearB - distB - 0.04);
       const edgeA = corner(a, side, distA, yOff, crossfall);
       const edgeB = corner(b, side, distB, yOff, crossfall);
-      const outA: [number, number, number] = [
-        a.x + a.nx * side * (distA + 0.7), 0, a.z + a.nz * side * (distA + 0.7),
+      const outAt = (v: RoadVertex, dist: number): [number, number, number] => [
+        v.x + v.nx * side * (dist + ext), 0, v.z + v.nz * side * (dist + ext),
       ];
-      const outB: [number, number, number] = [
-        b.x + b.nx * side * (distB + 0.7), 0, b.z + b.nz * side * (distB + 0.7),
-      ];
+      let outA = outAt(a, distA);
+      let outB = outAt(b, distB);
+      // Recolhe ate sair de planta/via cruzada; se nem 0,15 m
+      // couber, o trecho fica sem saia em vez de invadir.
+      while (ext >= 0.15) {
+        const midX = (outA[0] + outB[0]) / 2, midZ = (outA[2] + outB[2]) / 2;
+        const invades = grid.contains(outA[0], outA[2]) ||
+          grid.contains(outB[0], outB[2]) || grid.contains(midX, midZ) ||
+          roadGrid.onRoad(outA[0], outA[2], 0.02, road.id) ||
+          roadGrid.onRoad(outB[0], outB[2], 0.02, road.id) ||
+          roadGrid.onRoad(midX, midZ, 0.02, road.id);
+        if (!invades) break;
+        ext -= 0.18;
+        outA = outAt(a, distA);
+        outB = outAt(b, distB);
+      }
+      if (ext < 0.15) return;
       outA[1] = heightAt(outA[0], outA[2]) - 0.25;
       outB[1] = heightAt(outB[0], outB[2]) - 0.25;
       if (Math.abs(edgeA[1] - (outA[1] + 0.25)) < 0.12 &&
@@ -1749,7 +1775,8 @@ export function buildVegetation(
     );
     shadows.name = "vegetation-contact-shadows";
     spots.forEach((spot, i) => {
-      const radius = spot.kind === "palm" ? 1.7
+      const radius = spot.pit ? 1.45
+        : spot.kind === "palm" ? 1.7
         : spot.kind === "mangrove" ? 3.1 : 2.7;
       euler.set(0, seeded(i, 91) * Math.PI, 0);
       quaternion.setFromEuler(euler);
@@ -1818,7 +1845,8 @@ export function buildVegetation(
         const x = minX + random() * (maxX - minX);
         const z = minZ + random() * (maxZ - minZ);
         if (!pointInPolygon(x, z, area.polygon)) continue;
-        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.2)) continue;
+        // Folga pelo raio do tufo: centro fora da via nao basta.
+        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.55)) continue;
         tuftSpots.push({
           x, y: heightAt(x, z) + 0.30, z, dry: area.kind === "beach",
         });
@@ -1884,6 +1912,7 @@ export function buildVegetation(
   {
     interface PatchSpot {
       x: number; y: number; z: number; kind: string; groundY: number;
+      radius: number;
     }
     const patchSpots: PatchSpot[] = [];
     const shrubSpots: PatchSpot[] = [];
@@ -1909,16 +1938,29 @@ export function buildVegetation(
         const x = minX + random() * (maxX - minX);
         const z = minZ + random() * (maxZ - minZ);
         if (!pointInPolygon(x, z, area.polygon)) continue;
-        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.25)) continue;
+        // Refino 9: mancha menor (1,3–3,4 m) e folga pelo raio —
+        // o disco de até 6,5 m com centro válido invadia rua,
+        // calçada e planta e lia como cunha verde sobre o passeio.
+        const radius = 1.3 + random() * 2.1;
+        if (grid.contains(x, z) ||
+            roadGrid.onRoad(x, z, radius * 0.82)) continue;
+        if (grid.contains(x + radius * 0.8, z) ||
+            grid.contains(x - radius * 0.8, z) ||
+            grid.contains(x, z + radius * 0.8) ||
+            grid.contains(x, z - radius * 0.8)) continue;
         const groundY = heightAt(x, z);
         if (patchSpots.length < 800) {
-          patchSpots.push({ x, y: groundY + 0.34, z, kind: area.kind, groundY });
+          patchSpots.push({
+            x, y: groundY + 0.34, z, kind: area.kind, groundY, radius,
+          });
         }
         // Arbusto só onde a área sustenta mato (não em gramado/praia).
         if (shrubSpots.length < 420 && random() < 0.42 &&
             ["scrub", "heath", "wood", "forest", "park", "wetland",
              "mangrove", "cemetery"].includes(area.kind)) {
-          shrubSpots.push({ x, y: groundY + 0.52, z, kind: area.kind, groundY });
+          shrubSpots.push({
+            x, y: groundY + 0.52, z, kind: area.kind, groundY, radius: 1,
+          });
         }
         placedHere++;
       }
@@ -1939,8 +1981,8 @@ export function buildVegetation(
         euler.set(0, seeded(i, 441) * Math.PI * 2, 0);
         quaternion.setFromEuler(euler);
         position.set(spot.x, spot.y, spot.z);
-        const radius = 2.1 + seeded(i, 442) * 4.4;
-        scale.set(radius, 1, radius * (0.5 + seeded(i, 443) * 0.55));
+        const radius = spot.radius;
+        scale.set(radius, 1, radius * (0.55 + seeded(i, 443) * 0.4));
         matrix.compose(position, quaternion, scale);
         patches.setMatrixAt(i, matrix);
         const wet = spot.kind === "wetland" || spot.kind === "mangrove" ||

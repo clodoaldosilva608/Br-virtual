@@ -12,6 +12,7 @@ import {
   CollisionWorld, buildEnterables, buildDoorMarkers, buildInterior,
   buildPins, createAvatar, createCar, createSign, disposeGroup,
   pointInPolygon, GROUP_COLORS, GROUP_LABELS,
+  findSafeCarSpawn, findCarExitPoint,
   type Avatar, type Enterable,
 } from "./gameplay";
 import { TileWorld } from "./tiles";
@@ -330,7 +331,9 @@ function buildTerrain(world: World): THREE.Group {
   const dryGrass = new THREE.Color(0x9aa065);
   const hill = new THREE.Color(0x5f8552);
   const rock = new THREE.Color(0x8a7a68);
-  const haze = new THREE.Color(0xaec6c4);
+  const haze = new THREE.Color(0x8fa8a0);
+  const edgeEstuary = new THREE.Color(0x49665e);
+  const edgeUrban = new THREE.Color(0x77755f);
   const centerX = (t.minX + t.maxX) / 2;
   const centerZ = (t.minZ + t.maxZ) / 2;
   // Cores de trabalho reutilizadas: 213 mil vértices sem clone
@@ -442,16 +445,25 @@ function buildTerrain(world: World): THREE.Group {
     // Microvariação correlacionada (não ruído uniforme): brilho e
     // calor variam juntos em manchas de dezenas de metros.
     color.multiplyScalar(0.94 + micro * 0.11 + (patch - 0.5) * 0.05);
-    // Borda do bbox: fade irregular (warp de ±260 m) para a
-    // neblina; a saia externa (abaixo) continua a cor da borda,
-    // então não sobra a reta do retângulo nem o slab norte.
+    // Refino 10 — borda do bbox sem placa branca: o fade antigo
+    // (94% para névoa clara em 780 m) pintava a faixa sul/sudeste
+    // — nodata oceânico/estuário preenchido — como slab
+    // branco-cinza listrado no A56. Agora o destino do fade é o
+    // contexto real da célula (leito/estuário escuro na cota
+    // baixa e na orla, urbano/morro gasto na terra alta), com
+    // força menor e faixa mais curta: a reta some sem virar
+    // maquete cortada nem inventar geografia fora do recorte.
     const edgeDist = Math.min(
       wx - t.minX, t.maxX - wx, wz - t.minZ, t.maxZ - wz,
     );
-    if (edgeDist < 1100) {
+    if (edgeDist < 900) {
       const warpedEdge = edgeDist + (fbm2(wx, wz, 270, 83) - 0.5) * 520;
-      const edgeT = 1 - smoothstep(0, 780, warpedEdge);
-      color.lerp(haze, edgeT * 0.94);
+      const edgeT = 1 - smoothstep(0, 620, warpedEdge);
+      const lowEdge = Math.max(
+        1 - smoothstep(0.4, 2.2, h), coastMask * 0.85);
+      scratch.copy(edgeUrban).lerp(haze, smoothstep(18, 55, h) * 0.55)
+        .lerp(edgeEstuary, lowEdge);
+      color.lerp(scratch, edgeT * 0.62);
     }
     colors.set([color.r, color.g, color.b], i * 3);
   }
@@ -518,8 +530,17 @@ function buildTerrain(world: World): THREE.Group {
   const apronCol: number[] = [];
   const apronUv: number[] = [];
   const apronIdx: number[] = [];
-  const hazeSea = new THREE.Color(0x9fc2c8);
-  const hazeLand = new THREE.Color(0xa9b8a4);
+  // Refino 10: destino da saia por lado/contexto, nunca névoa
+  // clara uniforme — leste/norte vira mar/estuário escuro, sul
+  // (Recife/porto fora do recorte) estuário urbano gasto e
+  // oeste/norte terra vegetada/urbana. Manchas fbm de dezenas a
+  // centenas de metros quebram as listras radiais dos vértices
+  // da borda que desenhavam o slab branco ao sul.
+  const apronSea = new THREE.Color(0x2f5b5e);
+  const apronSouth = new THREE.Color(0x5d6a58);
+  const apronLand = new THREE.Color(0x5f7057);
+  const apronUrban = new THREE.Color(0x7a7663);
+  const apronChannel = new THREE.Color(0x2c4a42);
   for (const dist of ringDist) {
     for (const p of perimeter) {
       const warpDist = dist === 0 ? 0 :
@@ -532,12 +553,22 @@ function buildTerrain(world: World): THREE.Group {
         Math.min(7, Math.max(0, p.y) * 0.3) * (1 - t);
       const y = THREE.MathUtils.lerp(p.y, -0.35, Math.pow(t, 1.3)) +
         relief;
-      // Leste/norte desbota para névoa de mar; oeste/sul, de terra.
       const seaSide = THREE.MathUtils.clamp(
         0.5 + (p.ox - p.oz) * 0.5, 0, 1);
-      scratch.copy(hazeLand).lerp(hazeSea, seaSide);
-      color.setRGB(p.r, p.g, p.b).lerp(scratch, smoothstep(50, 1150, dist));
-      const microApron = 0.96 + fbm2(x, z, 120, 139) * 0.08;
+      const southSide = THREE.MathUtils.clamp(p.oz, 0, 1);
+      scratch.copy(apronLand).lerp(apronSouth, southSide)
+        .lerp(apronSea, seaSide * seaSide);
+      // Manchas correlacionadas (quadra/mangue/canal) sobre o
+      // destino: sem elas cada vértice da borda vira uma listra
+      // radial até o fim da saia.
+      const patchApron = fbm2(x, z, 330, 141);
+      scratch.lerp(apronUrban,
+        smoothstep(0.55, 0.85, patchApron) * (1 - seaSide) * 0.55);
+      const channelApron = smoothstep(0.90, 0.985,
+        1 - Math.abs(fbm2(x * 0.45, z, 170, 149) - 0.5) * 2);
+      scratch.lerp(apronChannel, channelApron * 0.65);
+      color.setRGB(p.r, p.g, p.b).lerp(scratch, smoothstep(40, 900, dist));
+      const microApron = 0.92 + fbm2(x, z, 120, 139) * 0.16;
       apronPos.push(x, y, z);
       apronCol.push(
         color.r * microApron, color.g * microApron, color.b * microApron);
@@ -1052,8 +1083,8 @@ function buildAreas(
           float alpha = smoothstep(0.10, 0.34, depth);
           if (alpha < 0.004) discard;
           float deepMix = clamp(depth / 4.5, 0.0, 1.0);
-          vec3 shallow = vec3(0.012, 0.280, 0.320);
-          vec3 mid = vec3(0.006, 0.150, 0.270);
+          vec3 shallow = vec3(0.008, 0.205, 0.245);
+          vec3 mid = vec3(0.004, 0.105, 0.205);
           vec3 deep = vec3(0.002, 0.065, 0.200);
           vec3 col = mix(shallow, mid, smoothstep(0.0, 0.45, deepMix));
           col = mix(col, deep, smoothstep(0.4, 1.0, deepMix));
@@ -1077,7 +1108,7 @@ function buildAreas(
             (n2 - 0.5) * 0.72 * waveFade));
           vec3 viewDir = normalize(cameraPosition - vWorld);
           float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
-          col = mix(col, uSkyColor, fresnel * 0.34);
+          col = mix(col, uSkyColor, fresnel * 0.20);
           // Noite: agua escura azulada; crepusculo tinge o raso.
           col = mix(col, vec3(0.004, 0.018, 0.045), uNight * 0.82);
           col = mix(col, vec3(0.30, 0.16, 0.10),
@@ -1110,7 +1141,7 @@ function buildAreas(
           // do quadrado de 9,6 km).
           float camDist = distance(cameraPosition, vWorld);
           float fogMix = smoothstep(uFogNear * 0.7, uFogFar * 0.8, camDist);
-          col = mix(col, uFogColor, fogMix * 0.92);
+          col = mix(col, uFogColor, fogMix * 0.78);
           float planeEdgeDist = 4800.0 -
             max(abs(vWorld.x - 700.0), abs(vWorld.z - 1300.0));
           float edgeFade = smoothstep(0.0, 950.0,
@@ -1334,6 +1365,7 @@ async function main(): Promise<void> {
     ax: number; az: number; bx: number; bz: number;
     ay: number; by: number; // cota do perfil suavizado (Refino 2)
     half: number; walk: number; name: string | null; pedestrian: boolean;
+    lift: number; // prioridade de altura desenhada (ver surfaceY)
   }
   const surfaceSegments: SurfaceSegment[] = [];
   const surfaceGrid = new Map<string, number[]>();
@@ -1344,6 +1376,13 @@ async function main(): Promise<void> {
       ? 0
       : MAJOR_KINDS.has(road.kind) ? 2.3 : 1.5;
     const profile = roadGradePoints(road, heightAt);
+    // Refino 9: espelha a prioridade de altura que streets.ts
+    // desenha (via maior +0,03, demais +0,015, pedestre 0, mais
+    // (id%7)*0,002 contra z-fighting no cruzamento). Sem ela o
+    // pé assentava até ~4 cm abaixo do pavimento desenhado.
+    const lift = (MAJOR_KINDS.has(road.kind) ? 0.03
+      : PEDESTRIAN_KINDS.has(road.kind) ? 0 : 0.015) +
+      (Math.abs(road.id) % 7) * 0.002;
     for (let i = 0; i < profile.length - 1; i++) {
       const a = profile[i];
       const b = profile[i + 1];
@@ -1351,6 +1390,7 @@ async function main(): Promise<void> {
       surfaceSegments.push({
         ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, half, walk,
         name: road.name, pedestrian: PEDESTRIAN_KINDS.has(road.kind),
+        lift,
       });
       const pad = half + walk + 1.4;
       for (let cx = Math.floor((Math.min(a.x, b.x) - pad) / SURFACE_CELL);
@@ -1403,6 +1443,7 @@ async function main(): Promise<void> {
     // desempatam pela superficie mais alta, que e a desenhada por cima.
     let best = ground;
     let bestScore = Infinity;
+    let coverMax = -Infinity;
     const key = `${Math.floor(x / SURFACE_CELL)},${Math.floor(z / SURFACE_CELL)}`;
     for (const index of surfaceGrid.get(key) ?? []) {
       const s = surfaceSegments[index];
@@ -1415,11 +1456,19 @@ async function main(): Promise<void> {
       const reach = s.half + s.walk;
       if (dist > reach + 0.45) continue;
       const gradeY = s.ay + (s.by - s.ay) * tt;
-      const roadY = gradeY + 0.34 - ROAD_CROSSFALL * Math.min(dist, s.half);
+      const roadY = gradeY + 0.34 + s.lift -
+        ROAD_CROSSFALL * Math.min(dist, s.half);
       let surf: number;
       if (s.walk > 0) {
-        const walkY = gradeY + 0.48 - ROAD_CROSSFALL * s.half -
-          WALK_CROSSFALL * Math.max(0, dist - s.half);
+        // Refino 9: mesma conta da fita desenhada em streets.ts —
+        // walkOff = 0,48+lift+ROAD_CROSSFALL*inner e o canto cai
+        // WALK_CROSSFALL*dist a partir do eixo. A fórmula antiga
+        // subtraía o abaulamento (0,48−0,02*half−…): em avenida
+        // larga da Encruzilhada (half≈7 m) o pé ficava ~0,25 m
+        // abaixo da calçada desenhada — pé truncado e blob de
+        // contato (a +0,03 do grupo) enterrado junto, sem sombra.
+        const walkY = gradeY + 0.48 + s.lift +
+          ROAD_CROSSFALL * s.half - WALK_CROSSFALL * dist;
         if (dist <= s.half - 0.45) surf = roadY;
         else if (dist >= s.half + 0.45) surf = walkY;
         else {
@@ -1440,8 +1489,16 @@ async function main(): Promise<void> {
         best = surf;
         bestScore = Math.min(bestScore, score);
       }
+      // Refino 9: no cruzamento as fitas se sobrepõem e quem
+      // aparece é a mais alta desenhada sobre o ponto — assentar
+      // só pela via "mais central" enterrava o pé na fita vizinha
+      // mais alta (Encruzilhada). Teto de +0,30 m sobre a escolhida
+      // para fita estreitada pela fachada não levantar o pé no ar.
+      if (dist <= reach && surf > coverMax) coverMax = surf;
     }
-    if (bestScore < Infinity) return Math.max(best, ground);
+    if (bestScore < Infinity) {
+      return Math.max(best, Math.min(coverMax, best + 0.30), ground);
+    }
     let lift = 0;
     for (const { area, minX, maxX, minZ, maxZ } of surfaceAreas) {
       if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
@@ -1603,8 +1660,8 @@ async function main(): Promise<void> {
         depthWrite: false,
         fog: false,
         uniforms: {
-          uLand: { value: new THREE.Color(0x5c6b57) },
-          uHaze: { value: new THREE.Color(0xd3e4ec) },
+          uLand: { value: new THREE.Color(0x4e5f4c) },
+          uHaze: { value: new THREE.Color(0xa9c0c4) },
           uCenter: {
             value: new THREE.Vector2(
               (t.minX + t.maxX) / 2, (t.minZ + t.maxZ) / 2,
@@ -1644,11 +1701,23 @@ async function main(): Promise<void> {
             float warped = d + (fbm(vWorld.xz * 0.0011 + 19.3) - 0.5) * 800.0;
             // Terra distante com manchas de vegetação/quadra, não
             // um verde único chapado até o horizonte.
-            vec3 col = uLand * (0.86 + fbm(vWorld.xz * 0.0022) * 0.28);
-            col = mix(col, uLand * vec3(1.18, 1.12, 0.94),
-              smoothstep(0.55, 0.85, fbm(vWorld.xz * 0.0014 + 43.9)) * 0.5);
-            col = mix(col, uHaze, smoothstep(1300.0, 4400.0, warped));
-            float alpha = 1.0 - smoothstep(2500.0, 4550.0,
+            // Refino 10: entorno com manchas de vegetação,
+            // quadra gasta e canal/estuário em escalas largas;
+            // névoa só no horizonte. Antes o fade começava a
+            // 1,3 km do centro e quase todo o fundo da vista
+            // aérea era um verde-cinza chapado de maquete.
+            float patchA = fbm(vWorld.xz * 0.0022);
+            float patchB = fbm(vWorld.xz * 0.0009 + 43.9);
+            vec3 col = uLand * (0.78 + patchA * 0.42);
+            col = mix(col, uLand * vec3(1.35, 1.26, 1.02),
+              smoothstep(0.55, 0.85, patchB) * 0.55);
+            float channelBand = smoothstep(0.90, 0.985,
+              1.0 - abs(fbm(vec2(vWorld.x * 0.00045, vWorld.z * 0.0011)
+                + 71.7) - 0.5) * 2.0);
+            col = mix(col, uLand * vec3(0.45, 0.72, 0.68),
+              channelBand * 0.6);
+            col = mix(col, uHaze, smoothstep(2800.0, 5000.0, warped));
+            float alpha = 1.0 - smoothstep(3600.0, 4900.0,
               d + fbm(vWorld.xz * 0.0011 + 19.3) * 800.0);
             gl_FragColor = vec4(col, alpha);
             #include <colorspace_fragment>
@@ -1798,50 +1867,20 @@ async function main(): Promise<void> {
     }
   };
 
-  // Carro estacionado perto dos Quatro Cantos: segmento de via de
-  // veículos mais próximo do ponto-alvo, yaw alinhado à rua e
-  // deslocado para a faixa da direita do sentido de marcha.
+  // Carro estacionado perto dos Quatro Cantos (Refino 9): pose só
+  // aceita com footprint inteiro livre e saída segura; sem pose
+  // segura, maior folga + resolve de círculos como último recurso.
   {
-    const targetX = start.x + 16;
-    const targetZ = start.z + 12;
-    let best: SurfaceSegment | null = null;
-    let bestD2 = Infinity;
-    let projX = targetX, projZ = targetZ;
-    for (const s of surfaceSegments) {
-      if (s.pedestrian) continue;
-      const dx = s.bx - s.ax;
-      const dz = s.bz - s.az;
-      if (dx * dx + dz * dz < 64) continue; // segmento curto demais p/ alinhar
-      const d2 = segmentDistance2(targetX, targetZ, s);
-      if (d2 >= bestD2) continue;
-      const len2 = dx * dx + dz * dz || 1;
-      const tt = THREE.MathUtils.clamp(
-        ((targetX - s.ax) * dx + (targetZ - s.az) * dz) / len2, 0, 1,
-      );
-      best = s;
-      bestD2 = d2;
-      projX = s.ax + dx * tt;
-      projZ = s.az + dz * tt;
-    }
-    if (best) {
-      let dirX = best.bx - best.ax;
-      let dirZ = best.bz - best.az;
-      const len = Math.hypot(dirX, dirZ) || 1;
-      dirX /= len; dirZ /= len;
-      // Frente voltada para o lado dos Quatro Cantos ao longo da rua.
-      if (dirX * (start.x - projX) + dirZ * (start.z - projZ) < 0) {
-        dirX = -dirX; dirZ = -dirZ;
-      }
-      const lane = Math.min(best.half * 0.45, 1.7, Math.max(0, best.half - 0.95));
-      // Direita do sentido de marcha (frente +z local, direita = -x).
-      const rightX = -dirZ;
-      const rightZ = dirX;
-      car.group.position.set(projX + rightX * lane, 0, projZ + rightZ * lane);
-      car.group.rotation.y = Math.atan2(dirX, dirZ);
+    const pose = findSafeCarSpawn(collision, surfaceSegments,
+      start.x + 16, start.z + 12, start.x, start.z);
+    if (pose) {
+      car.group.position.set(pose.x, 0, pose.z);
+      car.group.rotation.y = pose.yaw;
+      if (!pose.safe) resolveCarCollision();
     } else {
       car.group.position.set(start.x + 14, 0, start.z + 10);
+      resolveCarCollision();
     }
-    resolveCarCollision();
     settleCarOnWheels(true);
   }
   scene.add(car.group);
@@ -1924,14 +1963,96 @@ async function main(): Promise<void> {
   // dentro do mesmo nível, o mais perto da câmera ganha. Quem
   // perde a colisão (HUD ou outro rótulo) some inteiro — nunca
   // fica sob busca/Vista aérea/toolbar nem cortado com ellipsis.
+  // Refino 9: ponto específico sem categoria/grupo mas com
+  // numeral/ordinal no nome (7º/RO) também ganha de bairro
+  // (Guadalupe): antes os dois empatavam em 1 e a colisão
+  // deslocava os dois até se encavalarem na tela.
+  // Refino 10 — densidade de rótulos por zoom (screenshots A56
+  // 26/12 15:53: ~24 pílulas ao mesmo tempo, ponto laranja de
+  // uma sobre o texto da outra). Três níveis: 0 = marcos que
+  // orientam de longe (Sítio Histórico + eixo), 1 = bairro/
+  // ponto conhecido, 2 = nome longo/local. Longe só nível 0;
+  // nível 1 entra ao aproximar; nível 2 só perto. Teto de
+  // pílulas por faixa de distância e largura de tela (abaixo).
+  const LABEL_TIER0 = new Set([
+    "Quatro Cantos", "Alto da Sé", "Encruzilhada", "Campo Grande",
+    "Arruda", "Aflitos", "Salgadinho", "Peixinhos",
+  ]);
+  const LABEL_TIER1 = new Set([
+    "Carmo", "Bonsucesso", "Varadouro", "Milagres",
+    "Praia dos Milagres", "Praia del Chifre", "Espinheiro",
+    "Hipódromo", "Rosarinho", "Torreão", "Jaqueira", "Tamarineira",
+    "Campina do Barreto", "Jardim Brasil", "Vila Popular",
+    "Sítio Novo", "Amparo", "Monte", "Santa Tereza",
+    "Mercado da Ribeira", "Mercado Eufrásio Barbosa",
+    "Casa dos Bonecos Gigantes", "Amaro Branco", "Ponto de Parada",
+  ]);
+  const labelTier = (place: Place): number => {
+    if (LABEL_TIER0.has(place.name)) return 0;
+    if (LABEL_TIER1.has(place.name)) return 1;
+    if (place.name.length > 24) return 2;
+    if (place.category || place.group) return 1;
+    return 2;
+  };
   const labelPriority = (place: Place): number => {
     if (place.name === "Quatro Cantos" || place.name === "Alto da Sé") {
       return 3;
     }
-    if (place.category || place.group) return 2;
+    if (place.category || place.group || /\d/.test(place.name)) return 2;
     return 1;
   };
-  const labelItems = world.landmarks.map((place) => {
+  // Refino 9 — dedupe semântico de rótulos. As camadas deduplicam
+  // landmark só por nome exato: variante de acento/caixa do mesmo
+  // lugar e par bairro×ponto contido (Milagres × Praia dos
+  // Milagres) nasciam como dois rótulos brigando pelo mesmo
+  // pedaço de tela. Nome normalizado idêntico: fica um só (o de
+  // maior prioridade; empate, o com categoria). Nome contido no
+  // outro com âncoras a <700 m: mesmo cluster — por frame só um
+  // aparece (o posicionador suprime o outro), sem apagar o ponto
+  // do mapa/busca.
+  const normalizeLabel = (name: string): string => name
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const labelTokens = (name: string): Set<string> => new Set(
+    normalizeLabel(name).split(" ")
+      .filter((tok) => tok.length > 2 &&
+        !["dos", "das", "de", "do", "da"].includes(tok)),
+  );
+  const dedupedLandmarks: Place[] = [];
+  {
+    const byName = new Map<string, number>();
+    for (const place of world.landmarks) {
+      const key = normalizeLabel(place.name);
+      const at = byName.get(key);
+      if (at === undefined) {
+        byName.set(key, dedupedLandmarks.length);
+        dedupedLandmarks.push(place);
+      } else if (labelPriority(place) >
+          labelPriority(dedupedLandmarks[at])) {
+        dedupedLandmarks[at] = place;
+      }
+    }
+  }
+  const labelCluster = new Map<Place, number>();
+  {
+    const tokenSets = dedupedLandmarks.map((p) => labelTokens(p.name));
+    let nextCluster = 0;
+    for (let i = 0; i < dedupedLandmarks.length; i++) {
+      for (let j = i + 1; j < dedupedLandmarks.length; j++) {
+        const a = dedupedLandmarks[i], b = dedupedLandmarks[j];
+        if (Math.hypot(a.x - b.x, a.z - b.z) > 700) continue;
+        const ta = tokenSets[i], tb = tokenSets[j];
+        const contained = [...ta].every((tok) => tb.has(tok)) ||
+          [...tb].every((tok) => ta.has(tok));
+        if (!contained) continue;
+        const cluster = labelCluster.get(a) ?? labelCluster.get(b) ??
+          nextCluster++;
+        labelCluster.set(a, cluster);
+        labelCluster.set(b, cluster);
+      }
+    }
+  }
+  const labelItems = dedupedLandmarks.map((place) => {
     const el = document.createElement("div");
     el.className = "label";
     el.textContent = place.name;
@@ -1953,9 +2074,20 @@ async function main(): Promise<void> {
       : place.y + 9;
     return {
       place, el, labelY: roofY + 2.5,
-      priority: labelPriority(place), w: 0, h: 0,
+      priority: labelPriority(place), tier: labelTier(place),
+      w: 0, h: 0,
+      cluster: labelCluster.get(place) ?? -1,
+      // Dentro do cluster ganha o nome mais específico (Praia dos
+      // Milagres > Milagres) no mesmo nível de prioridade.
+      specificity: labelTokens(place.name).size,
     };
   });
+  // Fonte que troca depois do boot muda a largura da pílula: a
+  // medida em cache ficava menor que o desenho e rótulos
+  // "sem colisão" se encavalavam. Remede na próxima passagem.
+  document.fonts?.ready.then(() => {
+    for (const item of labelItems) item.w = 0;
+  }).catch(() => undefined);
 
   // Estado de jogo (Fase 3).
   type Mode = "andar" | "voar" | "carro";
@@ -2167,6 +2299,27 @@ async function main(): Promise<void> {
   // usa relogio real do aparelho; manual fixa hora de Recife.
   const timeModeSelect =
     document.querySelector<HTMLSelectElement>("#time-mode")!;
+  // Refino 9: "Automático (relógio do aparelho)" truncava no
+  // select do painel no A56 (fonte 16px em tela estreita). Texto
+  // curto que cabe inteiro, completo no title/aria; caixa do
+  // select contida no painel (min-width:0 + ellipsis de segurança
+  // só se um aparelho ainda mais estreito aparecer). Idem
+  // Qualidade, preventivo. Hook p/ style.css/index.html: encurtar
+  // a opção na fonte e min-width:0 em .panel-select select.
+  for (const option of timeModeSelect.options) {
+    if (option.value === "auto") {
+      option.title = option.textContent ?? "";
+      option.textContent = "Automático (relógio)";
+    }
+  }
+  timeModeSelect.title = "Horário do ciclo de luz";
+  const containSelect = (select: HTMLSelectElement): void => {
+    select.style.minWidth = "0";
+    select.style.maxWidth = "100%";
+    select.style.boxSizing = "border-box";
+    select.style.textOverflow = "ellipsis";
+  };
+  containSelect(timeModeSelect);
   timeModeSelect.addEventListener("change", () => {
     daylightMode = timeModeSelect.value === "auto"
       ? "auto" : Number(timeModeSelect.value);
@@ -2207,6 +2360,7 @@ async function main(): Promise<void> {
   applyQuality(qualityStep);
   const qualityModeSelect =
     document.querySelector<HTMLSelectElement>("#quality-mode")!;
+  containSelect(qualityModeSelect);
   qualityModeSelect.addEventListener("change", () => {
     qualityMode = qualityModeSelect.value === "auto"
       ? "auto" : Number(qualityModeSelect.value);
@@ -2758,34 +2912,15 @@ async function main(): Promise<void> {
   }
   function exitCar(): void {
     mode = "andar";
-    const side = new THREE.Vector3(1, 0, 0)
-      .applyAxisAngle(new THREE.Vector3(0, 1, 0), car.group.rotation.y);
-    player.position.copy(car.group.position).addScaledVector(side, 2.2);
-    // Ponto de landmark/POI pode cair dentro de edificação derivada
-    // do LiDAR (Refino 1: centroide de bairro sobre casa real).
-    // Procura em espiral o ponto livre mais perto antes de pousar.
-    if (collision.buildingAt(player.position.x, player.position.z)) {
-      const ox = player.position.x, oz = player.position.z;
-      outer: for (let r = 2; r <= 42; r += 2) {
-        for (let i = 0; i < 16; i++) {
-          const a = (i / 16) * Math.PI * 2;
-          const nx = ox + Math.cos(a) * r, nz = oz + Math.sin(a) * r;
-          // livre com folga de 3 m (não pousar no beco entre casas)
-          const clear = !collision.buildingAt(nx, nz) &&
-            [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
-              const aa = (k / 8) * Math.PI * 2;
-              return !collision.buildingAt(
-                nx + Math.cos(aa) * 3, nz + Math.sin(aa) * 3);
-            });
-          if (clear) {
-            player.position.x = nx; player.position.z = nz;
-            break outer;
-          }
-        }
-      }
+    // Refino 9: ponto livre seguro ao redor do carro (folga de
+    // parede), nunca espremido entre parede e lataria.
+    const exit = findCarExitPoint(collision,
+      car.group.position.x, car.group.position.z, car.group.rotation.y);
+    player.position.set(exit.x, 0, exit.z);
+    if (!exit.safe) {
+      collision.resolve(player.position, 0.45);
+      resolvePlayerVsCar();
     }
-    collision.resolve(player.position, 0.45);
-    resolvePlayerVsCar();
     player.position.y = surfaceY(player.position.x, player.position.z);
     carSpeed = 0;
     carVel.x = 0; carVel.z = 0;
@@ -3321,11 +3456,49 @@ async function main(): Promise<void> {
   streamingEl.setAttribute("role", "status");
   streamingEl.hidden = true;
   document.body.appendChild(streamingEl);
-  if (bootWarnings.length) {
+  // Refino 9: o indicador caía sobre os créditos (desktop/narrow:
+  // pill centrada a 18px do fundo sobre a atribuição de 1–2
+  // linhas; texto longo ainda cortava em nowrap). Runtime mede
+  // os dois retângulos: sem sobreposição, vale o CSS (mobile já
+  // põe no topo); com sobreposição, a pill sobe para logo acima
+  // da atribuição. Largura contida e quebra de linha sempre.
+  // Hook p/ style.css: bottom acima da atribuição na fonte.
+  const placeStreaming = (): void => {
+    if (streamingEl.hidden) return;
+    streamingEl.style.maxWidth = "min(94vw, 640px)";
+    streamingEl.style.whiteSpace = "normal";
+    streamingEl.style.textAlign = "center";
+    streamingEl.style.boxSizing = "border-box";
+    streamingEl.style.top = "";
+    streamingEl.style.bottom = "";
+    const credit = attributionEl.getBoundingClientRect();
+    const pill = streamingEl.getBoundingClientRect();
+    const overlapsCredit = pill.bottom > credit.top - 8 &&
+      pill.top < credit.bottom &&
+      pill.right > credit.left && pill.left < credit.right;
+    if (overlapsCredit) {
+      streamingEl.style.top = "auto";
+      streamingEl.style.bottom =
+        `${Math.round(window.innerHeight - credit.top + 8)}px`;
+    }
+  };
+  const setStreaming = (text: string | null): void => {
+    if (text === null) {
+      streamingEl.hidden = true;
+      return;
+    }
     streamingEl.hidden = false;
-    streamingEl.textContent =
+    if (streamingEl.textContent !== text) {
+      streamingEl.textContent = text;
+    }
+    placeStreaming();
+  };
+  window.addEventListener("resize", placeStreaming);
+  if (bootWarnings.length) {
+    setStreaming(
       `${bootWarnings.length} camada(s) nao carregaram; ` +
-      "o restante do mundo abriu. Detalhe no console/stats.";
+      "o restante do mundo abriu. Detalhe no console/stats.",
+    );
     setTimeout(() => { streamingEl.hidden = true; }, 9000);
   }
   let derivedLoaded = derivedFiles.length === 0;
@@ -3368,10 +3541,10 @@ async function main(): Promise<void> {
       await yieldFrame();
     }
     if (derivedFailed) {
-      streamingEl.hidden = false;
-      streamingEl.textContent =
+      setStreaming(
         `${derivedFailed} arquivo(s) de edificacoes PE3D nao carregaram; ` +
-        "o restante do mundo segue aberto.";
+        "o restante do mundo segue aberto.",
+      );
       setTimeout(() => { streamingEl.hidden = true; }, 9000);
     }
     derivedLoaded = true;
@@ -3391,6 +3564,7 @@ async function main(): Promise<void> {
   if (tilesDebugEl) tilesDebugEl.hidden = false;
   const clock = new THREE.Clock();
   let elapsed = 0;
+  let shadowFixFrame = 0;
   // Refino 8: retângulos reais do HUD para os rótulos nunca
   // ficarem sob topo/busca/Vista aérea/toolbar direita/barra
   // inferior. Lidos no máximo 8x/s (e ao mudar o viewport) para
@@ -3431,6 +3605,9 @@ async function main(): Promise<void> {
   };
   const labelVector = new THREE.Vector3();
   const labelWorld = new THREE.Vector3();
+  // Retângulo de tela da placa 3D "Seu carro" (Refino 9): entra
+  // como bloqueador dos rótulos DOM e decide pill×placa.
+  let carSignRect: ScreenRect | null = null;
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const movement = new THREE.Vector3();
@@ -3889,21 +4066,61 @@ async function main(): Promise<void> {
       car.group.position.x - player.position.x,
       car.group.position.z - player.position.z,
     );
-    carSign.visible = mode !== "carro" && carDist < 200;
+    // Refino 9: pill do HUD e placa 3D diziam "Seu carro" ao
+    // mesmo tempo. Agora é um ou outro: placa inteira dentro da
+    // tela (com margem) dispensa a pill; placa fora do quadro,
+    // atrás da câmera, cortada na margem ou longe demais
+    // (>=200 m) some e a pill com distância/seta assume. O
+    // retângulo projetado da placa também bloqueia os rótulos
+    // DOM abaixo (nenhum nome por cima dela).
+    const pulse = 1 + Math.sin(performance.now() * 0.0032) * 0.07;
+    const distScale = THREE.MathUtils.clamp(carDist / 45, 1, 2.2);
+    const signScale = 0.72 * distScale * pulse;
+    carSign.scale.setScalar(signScale);
+    carSignRect = null;
+    let signOnScreen = false;
+    if (mode !== "carro" && carDist < 200) {
+      labelWorld.copy(carSign.position);
+      camera.getWorldDirection(forward);
+      const inFront = labelVector.copy(labelWorld)
+        .sub(camera.position).dot(forward) > 0;
+      if (inFront) {
+        labelVector.copy(labelWorld).project(camera);
+        const vwNow = window.innerWidth, vhNow = window.innerHeight;
+        const sx = (labelVector.x * 0.5 + 0.5) * vwNow;
+        const sy = (-labelVector.y * 0.5 + 0.5) * vhNow;
+        const camDistSign = Math.max(
+          1, camera.position.distanceTo(labelWorld));
+        const pxPerMeter = (vhNow / 2) /
+          (Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) *
+            camDistSign);
+        const signW = 3.4 * signScale * pxPerMeter;
+        const signH = 0.64 * signScale * pxPerMeter;
+        const rect: ScreenRect = {
+          left: sx - signW / 2 - 8, top: sy - signH / 2 - 8,
+          right: sx + signW / 2 + 8, bottom: sy + signH / 2 + 8,
+        };
+        signOnScreen = rect.left >= 6 && rect.top >= 6 &&
+          rect.right <= vwNow - 6 && rect.bottom <= vhNow - 6;
+        if (signOnScreen) carSignRect = rect;
+      }
+    }
+    carSign.visible = signOnScreen;
     if (carSign.visible) {
       carSign.lookAt(camera.position.x, carSign.position.y, camera.position.z);
-      // Pulso suave + escala com a distância (legível até ~200 m).
-      const pulse = 1 + Math.sin(performance.now() * 0.0032) * 0.07;
-      const distScale = THREE.MathUtils.clamp(carDist / 45, 1, 2.2);
-      carSign.scale.setScalar(0.72 * distScale * pulse);
     }
-    // Chip do carro (throttle ~8x/s): some dentro do carro e
-    // colado nele (<6 m a placa/prompt já resolvem).
+    // Chip do carro: some dentro do carro, colado nele (<6 m a
+    // placa/prompt já resolvem) e quando a placa 3D está legível
+    // na tela. Mostrar/esconder é por frame (sem janela de
+    // duplicidade); texto/seta seguem em throttle ~8x/s.
+    const showChip = mode !== "carro" && carDist >= 6 && !signOnScreen;
+    const chipDisplay = showChip ? "flex" : "none";
+    if (carChip.style.display !== chipDisplay) {
+      carChip.style.display = chipDisplay;
+    }
     const chipNow = performance.now();
     if (chipNow - lastCarChipUpdate > 120) {
       lastCarChipUpdate = chipNow;
-      const showChip = mode !== "carro" && carDist >= 6;
-      carChip.style.display = showChip ? "flex" : "none";
       if (showChip) {
         carChipText.textContent = `🚗 Seu carro · ${Math.round(carDist)} m`;
         // Direção relativa à câmera: 0 = à frente, + = à direita.
@@ -3922,14 +4139,41 @@ async function main(): Promise<void> {
       }
     }
 
-    // Caixa de sombra acompanha o alvo, encaixada numa grade de 16 m
-    // para a sombra não tremer enquanto anda.
+    // Caixa de sombra acompanha quem projeta (avatar/carro no
+    // chão; centro do enquadramento na vista aérea), encaixada
+    // numa grade de 16 m para a sombra não tremer enquanto anda.
+    // Antes era sempre controls.target: no ombro/1ª pessoa e em
+    // voo o avatar podia sair da caixa de ±55 m do celular e
+    // ficar sem sombra (Encruzilhada). O blob de contato volta a
+    // aparecer com o assentamento corrigido em surfaceY.
+    const shadowFocus = mode === "voar" ? controls.target
+      : mode === "carro" ? car.group.position : player.position;
     const snap = (v: number) => Math.round(v / 16) * 16;
     sun.target.position.set(
-      snap(controls.target.x), controls.target.y, snap(controls.target.z),
+      snap(shadowFocus.x), shadowFocus.y, snap(shadowFocus.z),
     );
     sun.position.copy(sun.target.position)
       .addScaledVector(SUN_DIRECTION, 900);
+    // GLB que substitui o procedural depois do boot pode nascer
+    // sem castShadow em parte das malhas: reaplica a cada ~90
+    // frames (barato, só avatar+carro) sem tocar em transparente
+    // nem no blob de contato — esse ganha renderOrder p/ não
+    // sumir sob faixa de pedestre desenhada acima da pista.
+    if (++shadowFixFrame >= 90) {
+      shadowFixFrame = 0;
+      for (const root of [player, car.group]) {
+        root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          if (obj.name === "contact-shadow") {
+            obj.castShadow = false;
+            obj.renderOrder = Math.max(obj.renderOrder, 4);
+            return;
+          }
+          const material = obj.material as THREE.Material;
+          if (!material.transparent) obj.castShadow = true;
+        });
+      }
+    }
 
     if (showLabels) {
       // Refino 8: rótulo nunca sob o HUD nem cortado. Antes só
@@ -3944,9 +4188,29 @@ async function main(): Promise<void> {
       // cabe na largura da tela não é desenhada.
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const blockers = refreshHudRects(performance.now());
+      // Placa 3D "Seu carro" também bloqueia (sem mutar o cache
+      // de retângulos do HUD).
+      const hudBlockers = refreshHudRects(performance.now());
+      const blockers = carSignRect
+        ? [...hudBlockers, carSignRect] : hudBlockers;
       const placed: ScreenRect[] = [];
+      const shownClusters = new Set<number>();
       camera.getWorldDirection(forward);
+      // Refino 10: faixa de zoom da vista aérea decide nível
+      // máximo e teto de pílulas. No celular o teto é menor —
+      // a tela dos screenshots não comporta 24 nomes legíveis.
+      const aerialDist = mode === "voar"
+        ? camera.position.distanceTo(controls.target) : 0;
+      const narrow = vw < 560;
+      const labelCap = mode !== "voar" ? 999
+        : aerialDist > 3800 ? (narrow ? 7 : 9)
+        : aerialDist > 2400 ? (narrow ? 10 : 14)
+        : aerialDist > 1400 ? (narrow ? 15 : 20)
+        : aerialDist > 800 ? (narrow ? 22 : 28)
+        : (narrow ? 30 : 40);
+      const labelMaxTier = mode !== "voar" ? 2
+        : aerialDist > 3000 ? 0
+        : aerialDist > 1500 ? 1 : 2;
       const candidates = labelItems.map((item) => {
         labelWorld.set(item.place.x, item.labelY, item.place.z);
         const dist = camera.position.distanceTo(labelWorld);
@@ -3964,21 +4228,35 @@ async function main(): Promise<void> {
           .dot(forward) > 0;
         return {
           item, dist, opacity, inFront,
+          // Perto do centro do enquadramento ganha do rótulo da
+          // borda no mesmo nível (vista aérea); no chão, câmera.
+          centerDist: mode === "voar"
+            ? Math.hypot(item.place.x - controls.target.x,
+                item.place.z - controls.target.z)
+            : dist,
           sx: (labelVector.x * 0.5 + 0.5) * vw,
           sy: (-labelVector.y * 0.5 + 0.5) * vh,
           behind: labelVector.z >= 1,
         };
       }).sort((a, b) =>
-        b.item.priority - a.item.priority || a.dist - b.dist);
+        a.item.tier - b.item.tier ||
+        b.item.priority - a.item.priority ||
+        b.item.specificity - a.item.specificity ||
+        a.centerDist - b.centerDist);
       const overlaps = (a: ScreenRect, b: ScreenRect): boolean =>
         a.left < b.right && a.right > b.left &&
         a.top < b.bottom && a.bottom > b.top;
       for (const cand of candidates) {
         const { el } = cand.item;
         let visible = cand.opacity > 0.02 && cand.inFront &&
-          !cand.behind &&
-          cand.sx > -60 && cand.sx < vw + 60 &&
-          cand.sy > -40 && cand.sy < vh + 40;
+          !cand.behind && cand.item.tier <= labelMaxTier &&
+          placed.length < labelCap &&
+          cand.sx > -40 && cand.sx < vw + 40 &&
+          cand.sy > -40 && cand.sy < vh + 40 &&
+          // Cluster semântico (Milagres×Praia dos Milagres): só o
+          // primeiro que de fato coube aparece neste frame.
+          !(cand.item.cluster >= 0 &&
+            shownClusters.has(cand.item.cluster));
         if (visible) {
           if (!cand.item.w ||
               el.dataset.vw !== `${vw}x${vh}`) {
@@ -3990,7 +4268,11 @@ async function main(): Promise<void> {
             el.style.visibility = "";
           }
           const w = cand.item.w;
-          const hgt = cand.item.h;
+          // Altura efetiva inclui o ponto laranja sob a pílula
+          // (a pé): ele entra na colisão e nunca pousa sobre o
+          // texto de outro rótulo. Na vista aérea o ponto some
+          // (CSS) — pílula deslocada não aponta lugar nenhum.
+          const hgt = cand.item.h + (mode === "voar" ? 0 : 13);
           if (w > vw - 12) {
             visible = false; // não cabe inteiro: some, sem corte
           } else {
@@ -4007,32 +4289,55 @@ async function main(): Promise<void> {
             const nearBlockers = blockers.filter((b) => overlaps(reach, b));
             const nearPlaced = placed.filter((p) => overlaps(reach, p));
             const tries: [number, number][] = [[0, 0]];
-            for (const rect of nearBlockers) {
+            // Deslocamentos derivados de HUD E de rótulo já posto
+            // (Prefeitura×Mercado, Guadalupe×7º/RO): encostar
+            // logo abaixo/acima/ao lado de quem ocupa, não só
+            // degraus fixos a partir da própria âncora.
+            for (const rect of [...nearBlockers, ...nearPlaced]) {
               tries.push(
-                [0, rect.bottom + 4 - baseTop],
-                [0, rect.top - hgt - 4 - baseTop],
-                [rect.right + 4 - baseLeft, 0],
-                [rect.left - w - 4 - baseLeft, 0],
+                [0, rect.bottom + 6 - baseTop],
+                [0, rect.top - hgt - 6 - baseTop],
+                [rect.right + 6 - baseLeft, 0],
+                [rect.left - w - 6 - baseLeft, 0],
+                [rect.right + 6 - baseLeft, rect.bottom + 6 - baseTop],
+                [rect.left - w - 6 - baseLeft, rect.bottom + 6 - baseTop],
               );
             }
             for (const dy of [hgt + 10, -(hgt + 10),
-              2 * (hgt + 10), -2 * (hgt + 10)]) {
-              tries.push([0, dy], [w * 0.55, dy], [-w * 0.55, dy]);
+              2 * (hgt + 10), -2 * (hgt + 10),
+              3 * (hgt + 10), -3 * (hgt + 10)]) {
+              tries.push([0, dy], [w * 0.55, dy], [-w * 0.55, dy],
+                [w * 1.1, dy], [-w * 1.1, dy]);
             }
             tries.sort((a, b) =>
               Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
             let chosen: ScreenRect | null = null;
             for (const [dx, dy] of tries) {
-              if (Math.hypot(dx, dy) > 150) continue;
+              if (Math.hypot(dx, dy) > 160) continue;
+              // Margem de respiro de 10 px (Varadouro encostado/
+              // cortado na borda) e teto de deslocamento medido
+              // DEPOIS do clamp: antes o clamp de margem podia
+              // arrastar a pílula para longe da âncora por cima
+              // de outro rótulo sem contar no limite.
               const rect: ScreenRect = {
-                left: THREE.MathUtils.clamp(baseLeft + dx, 6, vw - w - 6),
-                top: THREE.MathUtils.clamp(baseTop + dy, 6, vh - hgt - 6),
+                left: THREE.MathUtils.clamp(baseLeft + dx, 10, vw - w - 10),
+                top: THREE.MathUtils.clamp(baseTop + dy, 10, vh - hgt - 10),
                 right: 0, bottom: 0,
               };
+              if (Math.hypot(rect.left - baseLeft,
+                  rect.top - baseTop) > 160) {
+                continue;
+              }
               rect.right = rect.left + w;
               rect.bottom = rect.top + hgt;
+              // Respiro de 4 px entre pílulas: encostadas leem
+              // como uma só mesmo sem sobreposição geométrica.
+              const padded: ScreenRect = {
+                left: rect.left - 4, top: rect.top - 4,
+                right: rect.right + 4, bottom: rect.bottom + 4,
+              };
               if (nearBlockers.some((b) => overlaps(rect, b)) ||
-                  nearPlaced.some((p) => overlaps(rect, p))) {
+                  nearPlaced.some((p) => overlaps(padded, p))) {
                 continue;
               }
               chosen = rect;
@@ -4040,11 +4345,15 @@ async function main(): Promise<void> {
             }
             if (chosen) {
               placed.push(chosen);
+              if (cand.item.cluster >= 0) {
+                shownClusters.add(cand.item.cluster);
+              }
               el.style.opacity = cand.opacity.toFixed(2);
               // Âncora do transform: centro x, y = topo + 1,3*h.
               el.style.transform =
                 `translate(${chosen.left + w / 2}px, ` +
-                `${chosen.top + hgt * 1.3}px) translate(-50%, -130%)`;
+                `${chosen.top + cand.item.h * 1.3}px) ` +
+                "translate(-50%, -130%)";
             } else {
               visible = false;
             }
@@ -4060,7 +4369,7 @@ async function main(): Promise<void> {
     // somem afastado e voltam ao aproximar do bairro.
     pins.mesh.visible = showPins && !inside &&
       (mode !== "voar" ||
-        camera.position.distanceTo(controls.target) < 1500);
+        camera.position.distanceTo(controls.target) < 900);
     if (pins.mesh.visible) {
       pinsVisible = pins.update(
         mode === "carro" ? car.group.position : player.position, camera,
@@ -4106,13 +4415,13 @@ async function main(): Promise<void> {
         : 100;
       if (!derivedLoaded || streamStats.pendingTiles > 0 ||
           streamStats.queued > 0) {
-        streamingEl.hidden = false;
-        streamingEl.textContent =
+        setStreaming(
           `Carregando construções… ${pct}% ` +
           `(${streamStats.buildingsBuilt.toLocaleString("pt-BR")} de ` +
-          `${totalBuildings.toLocaleString("pt-BR")})`;
+          `${totalBuildings.toLocaleString("pt-BR")})`,
+        );
       } else {
-        streamingEl.hidden = true;
+        setStreaming(null);
       }
     }
     // Refino 6: sinalização/tráfego/pedestres seguem o foco em

@@ -222,7 +222,7 @@ function signTexture(kind: GenericSpot["kind"]): THREE.CanvasTexture {
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
     ctx.fillStyle = "#ffffff";
-    ctx.font = "800 58px Arial, sans-serif";
+    ctx.font = "800 66px Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("PARE", 128, 132);
@@ -359,27 +359,59 @@ export function buildSignage(
     const y = Math.floor(slot / atlasCols) * SIGNAGE_CAPS.atlasCellHeight;
     const w = SIGNAGE_CAPS.atlasCellWidth;
     const h = SIGNAGE_CAPS.atlasCellHeight;
-    atlasCtx.fillStyle = "#174f86";
+    // Azul mais fechado + borda grossa: contraste alto mesmo com
+    // o sombreamento do shader e o fog (Refino 9).
+    atlasCtx.fillStyle = "#0d3d6e";
     atlasCtx.fillRect(x, y, w, h);
     atlasCtx.strokeStyle = "#ffffff";
-    atlasCtx.lineWidth = 4;
-    atlasCtx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+    atlasCtx.lineWidth = 6;
+    atlasCtx.strokeRect(x + 4, y + 4, w - 8, h - 8);
     atlasCtx.fillStyle = "#ffffff";
     atlasCtx.textAlign = "center";
     atlasCtx.textBaseline = "middle";
-    let size = 30;
-    atlasCtx.font = `800 ${size}px Arial, sans-serif`;
-    while (atlasCtx.measureText(name).width > w - 34 && size > 15) {
-      size -= 2;
+    const fitSize = (text: string, start: number): number => {
+      let size = start;
       atlasCtx.font = `800 ${size}px Arial, sans-serif`;
+      while (atlasCtx.measureText(text).width > w - 30 && size > 17) {
+        size -= 1;
+        atlasCtx.font = `800 ${size}px Arial, sans-serif`;
+      }
+      return size;
+    };
+    // Nome longo quebra em duas linhas equilibradas em vez de
+    // encolher/espremer numa linha só ilegível. O nome continua
+    // sendo exatamente o do OSM, só muda a quebra.
+    atlasCtx.font = "800 32px Arial, sans-serif";
+    if (atlasCtx.measureText(name).width > w - 30 && name.includes(" ")) {
+      const words = name.split(" ");
+      let split = 1;
+      let bestBalance = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const balance = Math.abs(
+          words.slice(0, i).join(" ").length -
+          words.slice(i).join(" ").length,
+        );
+        if (balance < bestBalance) { bestBalance = balance; split = i; }
+      }
+      const lineA = words.slice(0, split).join(" ");
+      const lineB = words.slice(split).join(" ");
+      const size = Math.min(fitSize(lineA, 27), fitSize(lineB, 27));
+      atlasCtx.font = `800 ${size}px Arial, sans-serif`;
+      atlasCtx.fillText(lineA, x + w / 2, y + h / 2 - size * 0.56);
+      atlasCtx.fillText(lineB, x + w / 2, y + h / 2 + size * 0.56);
+    } else {
+      const size = fitSize(name, 34);
+      atlasCtx.font = `800 ${size}px Arial, sans-serif`;
+      atlasCtx.fillText(name, x + w / 2, y + h / 2 + 1);
     }
-    atlasCtx.fillText(name, x + w / 2, y + h / 2 + 1, w - 28);
   };
   const uvRects = new THREE.InstancedBufferAttribute(
     new Float32Array(SIGNAGE_CAPS.namePlates * 2 * 4), 4,
   );
   uvRects.setUsage(THREE.DynamicDrawUsage);
-  const plateGeo = new THREE.PlaneGeometry(1, 0.30);
+  // Lâmina 0,42 m de altura (antes 0,30): letra ~40% maior na
+  // mesma distância, sem draw/triângulo novo.
+  const plateGeo = new THREE.PlaneGeometry(1, 0.42);
   plateGeo.setAttribute("uvRect", uvRects);
   const plateMaterial = new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([
@@ -396,7 +428,7 @@ export function buildSignage(
         vUv = uvRect.xy + uv * uvRect.zw;
         vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         vec3 normalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-        vShade = 0.72 + 0.28 * clamp(normalW.x * 0.45 - normalW.z * 0.25 + 0.55, 0.0, 1.0);
+        vShade = 0.88 + 0.12 * clamp(normalW.x * 0.45 - normalW.z * 0.25 + 0.55, 0.0, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
@@ -447,29 +479,31 @@ export function buildSignage(
   let activeHeads: ActiveHead[] = [];
 
   // ---- Placas genéricas ------------------------------------------
-  const genericPostGeo = new THREE.CylinderGeometry(0.035, 0.045, 2.85, 7);
-  genericPostGeo.translate(0, 1.42, 0);
+  const genericPostGeo = new THREE.CylinderGeometry(0.035, 0.045, 2.95, 7);
+  genericPostGeo.translate(0, 1.47, 0);
   const genericPosts = instanced(
     "generic-sign-posts", genericPostGeo, metal,
     SIGNAGE_CAPS.stopSigns + SIGNAGE_CAPS.yieldSigns +
       SIGNAGE_CAPS.crossingSigns,
   );
-  const genericPlateGeo = new THREE.PlaneGeometry(0.76, 0.76);
-  genericPlateGeo.translate(0, 2.48, 0.025);
+  // Placa genérica 0,90 m (antes 0,76): leitura a distância de
+  // aproximação sem custo novo de geometria.
+  const genericPlateGeo = new THREE.PlaneGeometry(0.9, 0.9);
+  genericPlateGeo.translate(0, 2.52, 0.025);
   const genericMeshes = {
     stop: instanced("stop-signs", genericPlateGeo,
       new THREE.MeshBasicMaterial({
-        map: signTexture("stop"), transparent: true, alphaTest: 0.35,
+        map: signTexture("stop"), transparent: true, alphaTest: 0.35, toneMapped: false,
         side: THREE.DoubleSide,
       }), SIGNAGE_CAPS.stopSigns * 2),
     yield: instanced("yield-signs", genericPlateGeo,
       new THREE.MeshBasicMaterial({
-        map: signTexture("yield"), transparent: true, alphaTest: 0.35,
+        map: signTexture("yield"), transparent: true, alphaTest: 0.35, toneMapped: false,
         side: THREE.DoubleSide,
       }), SIGNAGE_CAPS.yieldSigns * 2),
     crossing: instanced("crossing-signs", genericPlateGeo,
       new THREE.MeshBasicMaterial({
-        map: signTexture("crossing"), transparent: true, alphaTest: 0.35,
+        map: signTexture("crossing"), transparent: true, alphaTest: 0.35, toneMapped: false,
         side: THREE.DoubleSide,
       }), SIGNAGE_CAPS.crossingSigns * 2),
   };
@@ -525,8 +559,11 @@ export function buildSignage(
     ): T[] => items
       .map((item) => ({
         item,
+        // Peso de prioridade menor (Refino 9): placa perto do
+        // jogador ganha da placa importante longe — legibilidade
+        // é onde ele está, não no cruzamento a 300 m.
         score: Math.hypot(item.x - focusX, item.z - focusZ) -
-          item.priority * 1.7,
+          item.priority * 0.8,
         dist: Math.hypot(item.x - focusX, item.z - focusZ),
       }))
       .filter((entry) => entry.dist <= radius)
@@ -572,9 +609,9 @@ export function buildSignage(
         const slot = slotByName.get(item.name);
         if (slot === undefined) return;
         const length = THREE.MathUtils.clamp(
-          1.25 + item.name.length * 0.055, 1.55, 2.75,
+          1.45 + item.name.length * 0.06, 1.8, 3.15,
         );
-        const y = groundY + 2.72 - level * 0.36;
+        const y = groundY + 2.78 - level * 0.48;
         const col = slot % atlasCols;
         const row = Math.floor(slot / atlasCols);
         const u = col / atlasCols;

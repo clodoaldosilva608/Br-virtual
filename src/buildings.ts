@@ -219,30 +219,101 @@ type UseClass =
 
 interface RoofFrame {
   axis: Vec2; perp: Vec2; halfLen: number; halfWid: number;
+  /** Centro do retângulo envolvente (não o centroide de vértices). */
+  center: Vec2;
 }
 
-/** Eixo principal pela maior aresta: cumeeira ao longo dele. */
+/**
+ * Eixo da cumeeira pelo retângulo envolvente de área mínima
+ * alinhado a uma aresta da planta (Refino 9). Antes o eixo era a
+ * maior aresta: em planta quase quadrada ou em L a extensão
+ * perpendicular passava da longitudinal, a cumeeira colapsava num
+ * ápice e a casa virava pirâmide grande e pontiaguda sobre o
+ * vizinho (13,6 mil plantas do eixo nessa condição). O retângulo
+ * de área mínima garante halfLen >= halfWid e o centro real da
+ * planta, então a cumeeira nasce dentro do lote.
+ */
 function roofFrame(polygon: Vec2[], centroid: Vec2): RoofFrame {
-  let axis: Vec2 = [1, 0];
-  let best = -1;
+  let best: RoofFrame | null = null;
+  let bestArea = Infinity;
   for (let i = 0; i < polygon.length; i++) {
     const a = polygon[i], b = polygon[(i + 1) % polygon.length];
     const dx = b[0] - a[0], dz = b[1] - a[1];
     const len = Math.hypot(dx, dz);
-    if (len > best) { best = len; axis = [dx / len, dz / len]; }
+    if (len < 0.5) continue;
+    const axis: Vec2 = [dx / len, dz / len];
+    const perp: Vec2 = [-axis[1], axis[0]];
+    let minA = Infinity, maxA = -Infinity, minP = Infinity, maxP = -Infinity;
+    for (const p of polygon) {
+      const da = (p[0] - centroid[0]) * axis[0] + (p[1] - centroid[1]) * axis[1];
+      const dp = (p[0] - centroid[0]) * perp[0] + (p[1] - centroid[1]) * perp[1];
+      minA = Math.min(minA, da); maxA = Math.max(maxA, da);
+      minP = Math.min(minP, dp); maxP = Math.max(maxP, dp);
+    }
+    const halfLen = (maxA - minA) / 2, halfWid = (maxP - minP) / 2;
+    const area = halfLen * halfWid;
+    if (area >= bestArea) continue;
+    bestArea = area;
+    const midA = (minA + maxA) / 2, midP = (minP + maxP) / 2;
+    best = {
+      axis, perp, halfLen, halfWid,
+      center: [
+        centroid[0] + axis[0] * midA + perp[0] * midP,
+        centroid[1] + axis[1] * midA + perp[1] * midP,
+      ],
+    };
   }
-  const perp: Vec2 = [-axis[1], axis[0]];
-  let minA = Infinity, maxA = -Infinity, minP = Infinity, maxP = -Infinity;
-  for (const p of polygon) {
-    const da = (p[0] - centroid[0]) * axis[0] + (p[1] - centroid[1]) * axis[1];
-    const dp = (p[0] - centroid[0]) * perp[0] + (p[1] - centroid[1]) * perp[1];
-    minA = Math.min(minA, da); maxA = Math.max(maxA, da);
-    minP = Math.min(minP, dp); maxP = Math.max(maxP, dp);
-  }
-  return {
-    axis, perp,
-    halfLen: (maxA - minA) / 2, halfWid: (maxP - minP) / 2,
+  return best ?? {
+    axis: [1, 0], perp: [0, 1], halfLen: 1, halfWid: 1, center: centroid,
   };
+}
+
+/** Ponto dentro da planta (centroide de área pode cair fora em L). */
+function pointInPlant(x: number, z: number, polygon: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, zi] = polygon[i];
+    const [xj, zj] = polygon[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Centro seguro do telhado: centro do retângulo envolvente se
+ * estiver na planta; senão o ponto interior mais afastado das
+ * bordas numa grade 7x7 da caixa (só planta côncava paga a busca).
+ */
+function roofCenter(polygon: Vec2[], frame: RoofFrame): Vec2 {
+  if (pointInPlant(frame.center[0], frame.center[1], polygon)) {
+    return frame.center;
+  }
+  const xs = polygon.map((p) => p[0]), zs = polygon.map((p) => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  let best: Vec2 = frame.center;
+  let bestDist = -1;
+  for (let i = 1; i < 7; i++) {
+    for (let j = 1; j < 7; j++) {
+      const x = minX + ((maxX - minX) * i) / 7;
+      const z = minZ + ((maxZ - minZ) * j) / 7;
+      if (!pointInPlant(x, z, polygon)) continue;
+      let dist = Infinity;
+      for (let k = 0; k < polygon.length; k++) {
+        const a = polygon[k], b = polygon[(k + 1) % polygon.length];
+        const ex = b[0] - a[0], ez = b[1] - a[1];
+        const len2 = ex * ex + ez * ez || 1;
+        const t = THREE.MathUtils.clamp(
+          ((x - a[0]) * ex + (z - a[1]) * ez) / len2, 0, 1,
+        );
+        dist = Math.min(dist, Math.hypot(x - (a[0] + ex * t), z - (a[1] + ez * t)));
+      }
+      if (dist > bestDist) { bestDist = dist; best = [x, z]; }
+    }
+  }
+  return best;
 }
 
 interface BuildingStyle {
@@ -313,21 +384,30 @@ function buildingStyle(
       : Math.max(building.height, 1.8);
 
   // --- Forma do telhado coerente com altura/uso/planta ---
+  // Pirâmide só em planta pequena e quase quadrada (Refino 9):
+  // planta grande "quadrada" com ápice único era o telhado
+  // pontiagudo de Campo Grande/Arruda. Planta larga vira laje,
+  // meia-água cortada ou quatro águas com cumeeira de verdade.
   const squareish = frame.halfWid > 0 &&
-    frame.halfLen / frame.halfWid < 1.35;
+    frame.halfLen / frame.halfWid < 1.28;
+  const wideSpan = frame.halfWid > 6.2;
   const roll = seeded(building.id, 62);
   let roofForm: RoofForm;
   if (church) roofForm = "hip";
   else if (useClass === "apartment" || totalHeight >= 13) {
-    roofForm = roll < 0.8 ? "flat" : roll < 0.92 ? "half-hip" : "hip";
+    roofForm = roll < 0.88 ? "flat" : "half-hip";
   } else if (useClass === "service") {
     roofForm = roll < 0.45 ? "shed" : roll < 0.8 ? "flat" : "gable";
   } else if (useClass === "commercial" || useClass === "institutional") {
-    roofForm = roll < 0.42 ? "flat"
-      : roll < 0.58 ? "shed"
-      : roll < 0.82 ? "hip" : "half-hip";
-  } else if (squareish && area < 190 && roll < 0.3) {
+    roofForm = wideSpan
+      ? (roll < 0.62 ? "flat" : roll < 0.82 ? "half-hip" : "shed")
+      : roll < 0.42 ? "flat"
+        : roll < 0.58 ? "shed"
+        : roll < 0.82 ? "hip" : "half-hip";
+  } else if (squareish && area < 115 && frame.halfWid <= 5.4 && roll < 0.26) {
     roofForm = "pyramid";
+  } else if (wideSpan && !historic) {
+    roofForm = roll < 0.45 ? "flat" : roll < 0.78 ? "half-hip" : "hip";
   } else if (historic) {
     roofForm = roll < 0.52 ? "hip" : roll < 0.78 ? "half-hip" : "gable";
   } else {
@@ -341,25 +421,32 @@ function buildingStyle(
     : historic && !church
       ? seeded(building.id, 15) < 0.3 + block.parapetBias * 0.34
       : seeded(building.id, 63) < 0.1 + block.parapetBias * 0.12;
-  // Inclinação por vão real: casa estreita não ganha telhado de
-  // igreja e prédio largo não ganha chapéu achatado de 30% da altura.
+  // Inclinação por vão real (Refino 9): a altura do telhado cresce
+  // com o vão mas com retorno decrescente — vão largo achata a
+  // inclinação em vez de subir um chapéu de 3,1 m, e pirâmide tem
+  // teto próprio baixo. Casa estreita mantém a água íngreme típica.
   const slope = historic || church
-    ? 0.44 + seeded(building.id, 64) * 0.16
-    : 0.36 + seeded(building.id, 64) * 0.16;
+    ? 0.42 + seeded(building.id, 64) * 0.14
+    : 0.34 + seeded(building.id, 64) * 0.13;
+  const spanDamping = THREE.MathUtils.clamp(5.2 / Math.max(1, frame.halfWid), 0.52, 1);
   let roofHeight: number;
   if (roofForm === "flat") roofHeight = 0.22;
   else if (roofForm === "shed") {
-    roofHeight = THREE.MathUtils.clamp(frame.halfWid * 0.34, 0.55, 1.7);
+    roofHeight = THREE.MathUtils.clamp(frame.halfWid * 0.26, 0.5, 1.35);
+  } else if (roofForm === "pyramid") {
+    roofHeight = THREE.MathUtils.clamp(frame.halfWid * slope * 0.82, 0.65, 1.85);
   } else {
     roofHeight = THREE.MathUtils.clamp(
-      frame.halfWid * slope, 0.7, church ? 4.4 : 3.1,
+      frame.halfWid * slope * spanDamping, 0.65, church ? 4.2 : 2.35,
     );
   }
   roofHeight = Math.min(roofHeight, Math.max(0.35, totalHeight - 2.3));
   const wallHeight = totalHeight - roofHeight;
-  const eave = parapet ? 0.12
-    : roofForm === "shed" ? 0.3
-    : 0.34 + seeded(building.id, 65) * 0.3;
+  // Beiral contido: dois beirais vizinhos não se sobrepõem em
+  // lote geminado nem avançam sobre a calçada estreita.
+  const eave = parapet ? 0.1
+    : roofForm === "shed" ? 0.24
+    : 0.26 + seeded(building.id, 65) * 0.18;
 
   // --- Cor da parede: família do quarteirão + idade do imóvel ---
   let wall: THREE.Color;
@@ -430,6 +517,14 @@ function buildingStyle(
     ].clone();
   }
   plinth.multiplyScalar(1 - age * 0.18);
+  // Piso de luminosidade (Refino 9): idade + sorteio não podem
+  // fechar a parede num bloco escuro sem leitura (Encruzilhada).
+  // Reboco pintado sob sol forte nunca lê quase preto.
+  if (!church) {
+    const hsl = { h: 0, s: 0, l: 0 };
+    wall.getHSL(hsl);
+    if (hsl.l < 0.44) wall.offsetHSL(0, -0.04, 0.44 - hsl.l);
+  }
 
   // Telhado: cor medida na orto manda; senão família do quarteirão
   // com tom do imóvel e gasto pela idade (musgo entra por água).
@@ -441,6 +536,13 @@ function buildingStyle(
       ].clone()
         .lerp(new THREE.Color(0x8a7a68), age * 0.2)
         .offsetHSL(0, -age * 0.04, (seeded(building.id, 66) - 0.5) * 0.04);
+  // Cor medida na orto pode vir em sombra e fechar a laje num
+  // retângulo preto; levanta o piso sem trocar o matiz medido.
+  {
+    const hsl = { h: 0, s: 0, l: 0 };
+    roof.getHSL(hsl);
+    if (hsl.l < 0.21) roof.offsetHSL(0, -0.05, 0.21 - hsl.l);
+  }
   const shutter = SHUTTERS[
     Math.floor(seeded(building.id, 3) * SHUTTERS.length)
   ].clone().lerp(CAL, age * 0.18);
@@ -452,18 +554,18 @@ function buildingStyle(
 
   // --- Ritmo de fachada por uso/altura, modulado pelo quarteirão ---
   const spacingBase = useClass === "historic-house" ? 2.85
-    : useClass === "apartment" ? 3.7
-    : useClass === "commercial" || useClass === "institutional" ? 3.9
-    : useClass === "service" ? 4.4 : 3.3;
+    : useClass === "apartment" ? 3.35
+    : useClass === "commercial" || useClass === "institutional" ? 3.55
+    : useClass === "service" ? 4.0 : 3.1;
   const spacing = spacingBase * block.spacingScale *
     (0.94 + seeded(building.id, 67) * 0.12);
   const floorHeight = useClass === "historic-house" ? 3.15
     : useClass === "apartment" ? 2.95
     : useClass === "commercial" || useClass === "service" ? 3.5 : 3.05;
   const windowW = useClass === "historic-house" ? 0.94
-    : useClass === "apartment" ? 1.25
-    : useClass === "commercial" ? 1.45
-    : useClass === "service" ? 0.9 : 1.08;
+    : useClass === "apartment" ? 1.38
+    : useClass === "commercial" ? 1.5
+    : useClass === "service" ? 0.95 : 1.12;
   const windowH = useClass === "historic-house" ? 1.75
     : useClass === "apartment" ? 1.35
     : useClass === "commercial" ? 1.5
@@ -496,7 +598,10 @@ function buildingStyle(
     storefront: (building.kind === "retail" || building.kind === "commercial") ||
       (useClass === "commercial" && seeded(building.id, 75) < 0.55),
     tileScale: block.tileScale,
-    sideBlank: seeded(building.id, 76) < 0.22,
+    // Refino 9: lateral "cega" vira lateral esparsa (ritmo ralo),
+    // nunca parede lisa sem nenhum vão — fachada cega de verdade
+    // só existe onde a planta não tem parede para a rua.
+    sideBlank: seeded(building.id, 76) < 0.16,
   };
 }
 
@@ -1158,19 +1263,23 @@ export function buildBuildings(
     // novo por forma; o que muda é onde a cumeeira começa/termina.
     const { axis, perp, halfLen, halfWid } = style.frame;
     if (style.roofForm !== "flat") {
+      // Cumeeira com comprimento mínimo (Refino 9): quatro águas
+      // de planta quase quadrada mantém trecho reto em vez de
+      // colapsar no ápice da pirâmide.
       const ridgeHalf = style.roofForm === "pyramid" ? 0
-        : style.roofForm === "gable" ? Math.max(0.3, halfLen * 0.94)
+        : style.roofForm === "gable" ? Math.max(0.3, halfLen * 0.9)
         : style.roofForm === "half-hip"
-          ? Math.max(0.2, halfLen - halfWid * 0.42)
-          : style.roofForm === "shed" ? Math.max(0.2, halfLen * 0.88)
-          : Math.max(0, halfLen - halfWid * 0.85);
+          ? Math.max(halfLen * 0.55, halfLen - halfWid * 0.42)
+          : style.roofForm === "shed" ? Math.max(0.2, halfLen * 0.86)
+          : Math.max(halfLen * 0.4, halfLen - halfWid * 0.85);
       // Uma água: cumeeira deslocada para um lado, água longa
-      // dominante e água curta íngreme do outro.
+      // dominante e água curta do outro (sem íngreme de pirâmide).
       const ridgeOffset = style.roofForm === "shed"
-        ? (seeded(building.id, 77) > 0.5 ? 1 : -1) * halfWid * 0.58
+        ? (seeded(building.id, 77) > 0.5 ? 1 : -1) * halfWid * 0.42
         : 0;
-      const ridgeCx = centroid[0] + perp[0] * ridgeOffset;
-      const ridgeCz = centroid[1] + perp[1] * ridgeOffset;
+      const center = roofCenter(polygon, style.frame);
+      const ridgeCx = center[0] + perp[0] * ridgeOffset;
+      const ridgeCz = center[1] + perp[1] * ridgeOffset;
       const ridgeA: Vec3 = [
         ridgeCx - axis[0] * ridgeHalf, wallTop + roofHeight,
         ridgeCz - axis[1] * ridgeHalf,
@@ -1179,13 +1288,39 @@ export function buildBuildings(
         ridgeCx + axis[0] * ridgeHalf, wallTop + roofHeight,
         ridgeCz + axis[1] * ridgeHalf,
       ];
-      const eave = polygon.map((pt): Vec3 => {
-        const dx = pt[0] - centroid[0], dz = pt[1] - centroid[1];
-        const d = Math.hypot(dx, dz) || 1;
-        // Platibanda esconde o beiral; sem ela o beiral salienta
-        // conforme o estilo (0,34–0,64 m) e projeta sombra na parede.
-        const grow = Math.min(style.eave, d * 0.09 + 0.08);
-        return [pt[0] + (dx / d) * grow, wallTop + 0.05, pt[1] + (dz / d) * grow];
+      // Extremo de cumeeira fora da planta (planta em L) recolhe
+      // até entrar: água nenhuma nasce sobre o lote vizinho.
+      for (const ridgeEnd of [ridgeA, ridgeB]) {
+        for (let shrink = 0; shrink < 6 &&
+             !pointInPlant(ridgeEnd[0], ridgeEnd[2], polygon); shrink++) {
+          ridgeEnd[0] = ridgeCx + (ridgeEnd[0] - ridgeCx) * 0.72;
+          ridgeEnd[2] = ridgeCz + (ridgeEnd[2] - ridgeCz) * 0.72;
+        }
+      }
+      // Beiral pela bissetriz das arestas do vértice (Refino 9):
+      // o avanço radial a partir do centroide empurrava canto
+      // côncavo para dentro da rua e canto agudo sobre o vizinho.
+      // A bissetriz segue a planta; em canto côncavo não avança.
+      const eave = polygon.map((pt, i): Vec3 => {
+        const prev = polygon[(i + polygon.length - 1) % polygon.length];
+        const next = polygon[(i + 1) % polygon.length];
+        const edgeNormal = (a: Vec2, b: Vec2): Vec2 => {
+          const dx = b[0] - a[0], dz = b[1] - a[1];
+          const len = Math.hypot(dx, dz) || 1;
+          let nx = dz / len, nz = -dx / len;
+          const mx = (a[0] + b[0]) / 2 - center[0];
+          const mz = (a[1] + b[1]) / 2 - center[1];
+          if (mx * nx + mz * nz < 0) { nx = -nx; nz = -nz; }
+          return [nx, nz];
+        };
+        const n1 = edgeNormal(prev, pt);
+        const n2 = edgeNormal(pt, next);
+        let bx = n1[0] + n2[0], bz = n1[1] + n2[1];
+        const bl = Math.hypot(bx, bz);
+        if (bl < 0.35) return [pt[0], wallTop + 0.05, pt[1]]; // côncavo
+        bx /= bl; bz /= bl;
+        const grow = style.eave * Math.min(1, bl / 1.6);
+        return [pt[0] + bx * grow, wallTop + 0.05, pt[1] + bz * grow];
       });
       const underRoof = roofColor.clone().multiplyScalar(0.72);
       for (let i = 1; i < eave.length - 1; i++) {
@@ -1242,12 +1377,14 @@ export function buildBuildings(
           );
         }
       }
-      if (ridgeHalf > 0.35) {
-        // Cumeeira com tampa cerâmica; pirâmide não ganha caixa
-        // atravessada no ápice como antes.
+      const ridgeSpan = Math.hypot(ridgeB[0] - ridgeA[0], ridgeB[2] - ridgeA[2]);
+      if (ridgeSpan > 0.7) {
+        // Cumeeira com tampa cerâmica no trecho real (já recolhido
+        // para dentro da planta); pirâmide não ganha caixa no ápice.
         roofs.box(
-          [ridgeCx, 0, ridgeCz], axis, perp,
-          ridgeHalf * 2 + 0.34, 0.34,
+          [(ridgeA[0] + ridgeB[0]) / 2, 0, (ridgeA[2] + ridgeB[2]) / 2],
+          axis, perp,
+          ridgeSpan + 0.3, 0.32,
           wallTop + roofHeight - 0.07, wallTop + roofHeight + 0.11,
           RIDGE.clone().lerp(roofColor, 0.35),
         );
@@ -1300,7 +1437,7 @@ export function buildBuildings(
     const addLotWall = (doorAlong: number): void => {
       if (church || style.storefront || front.length < 6) return;
       const frontDist = distanceToRoad(grid, front.mid[0], front.mid[1]);
-      if (frontDist < 6.2 || seeded(building.id, 81) > 0.55) return;
+      if (frontDist < 6.2 || seeded(building.id, 81) > 0.74) return;
       const offset = frontDist > 7.6 ? 1.7 : 1.05;
       const wallH = 0.62 + seeded(building.id, 82) * 0.42;
       const wallColorLot = seeded(building.id, 83) < 0.5
@@ -1324,6 +1461,18 @@ export function buildBuildings(
           to - from, 0.15, base - 0.45, base + wallH, wallColorLot);
         details.box(center, front.tangent, front.normal,
           to - from, 0.24, base + wallH, base + wallH + 0.09, trim);
+        // Sebe baixa dentro do lote, atrás do muro (Refino 9):
+        // o recuo deixa de ler como faixa verde vazia entre
+        // calçada e fachada. Fica 0,42 m para dentro do muro,
+        // nunca sobre a calçada, e não inventa uso do lote.
+        if (to - from > 1.6 && seeded(building.id, 87) < 0.68) {
+          const hedge = pointAt((from + to) / 2, offset - 0.42);
+          details.box(hedge, front.tangent, front.normal,
+            to - from - 0.3, 0.4, base - 0.2,
+            base + wallH + 0.34 + seeded(building.id, 88) * 0.22,
+            new THREE.Color(0x3d6038).lerp(wallColor, 0.08)
+              .offsetHSL(0, 0, (seeded(building.id, 89) - 0.5) * 0.05));
+        }
       }
       // Pilares do portão e dos cantos + folha do portão.
       for (const along of [0.35, doorAlong - gateHalf,
@@ -1349,18 +1498,21 @@ export function buildBuildings(
       // quarteirão), em versão barata: recesso + vidro + peitoril
       // (6 tris, +verga na rua = 8). Planta/altura continuam as
       // medidas do LiDAR; o ritmo de vãos é típico declarado.
-      // Teto rígido por prédio: 56 janelas + 12 laterais.
+      // Teto rígido por prédio (Refino 9): 110 janelas de rua +
+      // 28 laterais. O teto antigo (56+12) esgotava nos primeiros
+      // vãos e deixava prédio alto/largo com parede lisa.
       const derivedFloors = Math.max(
         1, Math.round(wallHeight / style.floorHeight),
       );
       let derivedSideWindows = 0;
       let derivedWindows = 0;
       let derivedDoorAlong = front.length / 2;
+      let derivedFrontSlots = 0;
       for (const edge of edges) {
         const isFront = edge === front;
         const streetFacing =
           distanceToRoad(grid, edge.mid[0], edge.mid[1]) <= 11;
-        if (edge.length < 3.4) continue;
+        if (edge.length < (isFront ? 2.4 : 3.4)) continue;
         // Cornija/platibanda conforme o estilo, não faixa única.
         if (parapet) {
           facadeQuad(details, edge, edge.length / 2, wallTop - 0.04,
@@ -1374,13 +1526,15 @@ export function buildBuildings(
         facadeQuadGrad(details, edge, edge.length / 2, bottom - 0.05,
           base + 0.55, edge.length, 0.05,
           plinthColor.clone().multiplyScalar(0.45), plinthColor);
-        if (!isFront && !streetFacing && style.sideBlank) continue;
+        // Lateral esparsa (sideBlank) espaça o ritmo, não apaga.
         const spacing = isFront || streetFacing
-          ? style.spacing : style.spacing * 1.5;
+          ? style.spacing
+          : style.spacing * (style.sideBlank ? 2.4 : 1.5);
         const slots = Math.max(1, Math.min(
           Math.floor((edge.length - 1.2) / spacing),
-          Math.floor((edge.length - 1) / 2.3),
+          Math.floor((edge.length - 1) / 2.15),
         ));
+        if (isFront) derivedFrontSlots = slots;
         const doorSlot = isFront
           ? Math.round(style.doorBias * (slots - 1)) : -1;
         const gateSlot = isFront && style.gate && slots >= 3
@@ -1395,7 +1549,7 @@ export function buildBuildings(
           for (let floor = 0; floor < derivedFloors; floor++) {
             const floorBase = base + floor * (wallHeight / derivedFloors);
             if (!isFront && !streetFacing) {
-              if (derivedSideWindows >= 12) continue;
+              if (derivedSideWindows >= 28) continue;
               const sy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
               const sy1 = Math.min(sy0 + style.windowH * 0.9, wallTop - 0.6);
               if (sy1 - sy0 < 0.55) continue;
@@ -1406,7 +1560,7 @@ export function buildBuildings(
               derivedSideWindows++;
               continue;
             }
-            if (derivedWindows >= 56) continue;
+            if (derivedWindows >= 110) continue;
             if (floor === 0 && isFront && sIdx === doorSlot) {
               facadeQuad(details, edge, along, base + 0.02, base + 2.32,
                 1.18, 0.06, RECESS);
@@ -1453,6 +1607,19 @@ export function buildBuildings(
           }
         }
       }
+      // Frente de um vão só não fica só com a porta (fachada cega
+      // térrea): janela ao lado da porta quando a frente comporta.
+      if (derivedFrontSlots <= 1 && front.length >= 4.6 && !style.storefront) {
+        const side = derivedDoorAlong < front.length / 2 ? 1 : -1;
+        const along = THREE.MathUtils.clamp(
+          derivedDoorAlong + side * 1.55, 0.85, front.length - 0.85,
+        );
+        if (Math.abs(along - derivedDoorAlong) > 1.25) {
+          sideWindow(details, glazing, front, along, base + 1.05,
+            Math.min(base + 1.05 + style.windowH, wallTop - 0.6),
+            trim, glassBottom, glassTop, false, style.windowW, true);
+        }
+      }
       addLotWall(derivedDoorAlong);
       continue;
     }
@@ -1491,19 +1658,32 @@ export function buildBuildings(
         plinthColor);
     });
     if (!church && (historic || style.useClass === "commercial" ||
-        style.useClass === "institutional")) {
-      // Pilastras no ritmo dos vãos (não só nos cantos) e cinta
-      // entre pavimentos na fachada da rua.
-      const pilasterStep = Math.max(4.2, style.spacing * 1.6);
+        style.useClass === "institutional" ||
+        style.useClass === "apartment")) {
+      // Pilastras no ritmo dos vãos e cinta entre pavimentos
+      // (Refino 9: prédio alto dos Aflitos também ganha ritmo —
+      // antes só casarão/comércio, e a torre lia como bloco liso).
+      // Pilastra moderna usa a parede escurecida, não moldura
+      // branca sobre parede clara sem contraste.
+      const bandColor = historic ? trim
+        : wallColor.clone().multiplyScalar(0.8).lerp(trim, 0.25);
+      const pilasterStep = Math.max(3.6, style.spacing * 1.35);
       for (let along = 0.24; along < front.length - 0.1; along += pilasterStep) {
         facadeQuad(details, front, Math.min(along, front.length - 0.24),
-          base + 0.65, wallTop - 0.52, 0.34, 0.07, trim);
+          base + 0.65, wallTop - 0.52, 0.36, 0.07, bandColor);
       }
       const floorCount = Math.max(1, Math.round(wallHeight / style.floorHeight));
       for (let floor = 1; floor < floorCount; floor++) {
         const y = base + floor * (wallHeight / floorCount);
-        facadeQuad(details, front, front.length / 2, y - 0.08, y + 0.08,
-          front.length, 0.07, trim);
+        facadeQuad(details, front, front.length / 2, y - 0.09, y + 0.09,
+          front.length, 0.07, bandColor);
+        // Cinta também na lateral voltada à rua (esquina não
+        // volta a ser parede lisa de lado).
+        edges.forEach((edge, edgeIndex) => {
+          if (edge === front || !edgeStreet[edgeIndex] || edge.length < 4) return;
+          facadeQuad(details, edge, edge.length / 2, y - 0.09, y + 0.09,
+            edge.length, 0.06, bandColor);
+        });
       }
     }
 
@@ -1534,18 +1714,20 @@ export function buildBuildings(
     let sideWindows = 0;
     let frontWindows = 0;
     let doorAlong = front.length / 2;
+    let frontSlots = 0;
     edges.forEach((edge, edgeIndex) => {
-      if (edge.length < 3.2) return;
       const isFront = edge === front;
+      if (edge.length < (isFront ? 2.4 : 3.2)) return;
       const streetFacing = edgeStreet[edgeIndex];
       if (!isFront && !streetFacing) {
-        if (style.sideBlank) return;
+        // Lateral esparsa espaça o ritmo, nunca apaga a parede.
         const sideSlots = Math.max(1, Math.floor(
-          (edge.length - 1.4) / (style.spacing * 1.5),
+          (edge.length - 1.4) /
+            (style.spacing * (style.sideBlank ? 2.4 : 1.5)),
         ));
-        for (let sIdx = 0; sIdx < sideSlots && sideWindows < 16; sIdx++) {
+        for (let sIdx = 0; sIdx < sideSlots && sideWindows < 28; sIdx++) {
           const along = ((sIdx + 0.5) / sideSlots) * edge.length;
-          for (let floor = 0; floor < floors && sideWindows < 16; floor++) {
+          for (let floor = 0; floor < floors && sideWindows < 28; floor++) {
             const floorBase = base + floor * (wallHeight / floors);
             const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
             const wy1 = Math.min(wy0 + style.windowH * 0.9, wallTop - 0.7);
@@ -1564,9 +1746,9 @@ export function buildBuildings(
         const sideSlots = Math.max(1, Math.floor(
           (edge.length - 1.4) / (style.spacing * 1.15),
         ));
-        for (let sIdx = 0; sIdx < sideSlots && sideWindows < 20; sIdx++) {
+        for (let sIdx = 0; sIdx < sideSlots && sideWindows < 32; sIdx++) {
           const along = ((sIdx + 0.5) / sideSlots) * edge.length;
-          for (let floor = 0; floor < floors && sideWindows < 20; floor++) {
+          for (let floor = 0; floor < floors && sideWindows < 32; floor++) {
             const floorBase = base + floor * (wallHeight / floors);
             const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
             const wy1 = Math.min(wy0 + style.windowH, wallTop - 0.7);
@@ -1582,8 +1764,9 @@ export function buildBuildings(
       }
       const slots = Math.max(1, Math.min(
         Math.round((edge.length - 1.2) / style.spacing),
-        Math.floor((edge.length - 1) / 2.25),
+        Math.floor((edge.length - 1) / 2.1),
       ));
+      if (isFront) frontSlots = slots;
       const doorSlot = isFront ? Math.round(style.doorBias * (slots - 1)) : -1;
       const gateSlot = isFront && style.gate && slots >= 3
         ? (doorSlot < slots / 2 ? slots - 1 : 0) : -1;
@@ -1595,7 +1778,7 @@ export function buildBuildings(
         );
         if (isFront && sIdx === doorSlot) doorAlong = along;
         for (let floor = 0; floor < floors; floor++) {
-          if (frontWindows >= 72) break;
+          if (frontWindows >= 120) break;
           const floorBase = base + floor * (wallHeight / floors);
           const slotSeed = seeded(building.id + sIdx * 37 + floor * 101, 31);
           if (floor === 0 && isFront && sIdx === doorSlot) {
@@ -1767,6 +1950,19 @@ export function buildBuildings(
         const along = 0.45 + (bar / Math.max(1, bars)) * (front.length - 0.9);
         facadeQuad(details, front, along, slabY + 0.11, slabY + 0.82,
           0.03, 0.62, IRON);
+      }
+    }
+    // Frente de um vão só ganha janela ao lado da porta (sem
+    // fachada cega térrea quando a frente comporta os dois).
+    if (frontSlots <= 1 && front.length >= 4.6 && !style.storefront) {
+      const side = doorAlong < front.length / 2 ? 1 : -1;
+      const along = THREE.MathUtils.clamp(
+        doorAlong + side * 1.55, 0.85, front.length - 0.85,
+      );
+      if (Math.abs(along - doorAlong) > 1.25) {
+        sideWindow(details, glazing, front, along, base + 1.02,
+          Math.min(base + 1.02 + style.windowH, wallTop - 0.7),
+          trim, glassBottom, glassTop, false, style.windowW, true);
       }
     }
     addLotWall(doorAlong);
@@ -2201,26 +2397,34 @@ export function buildBuildingVolumes(
     // próximo + 2 triângulos de transição = n+2 tris de telhado,
     // em vez do ápice único que fazia toda casa virar pirâmide.
     const { axis, perp, halfLen, halfWid } = style.frame;
+    // Mesma cumeeira do build completo (Refino 9): comprimento
+    // mínimo e centro dentro da planta, sem ápice de pirâmide
+    // reaparecendo na troca de LOD.
     const ridgeHalf = style.roofForm === "pyramid" ? 0
       : style.roofForm === "flat" ? halfLen * 0.9
-      : style.roofForm === "gable" ? Math.max(0.3, halfLen * 0.94)
+      : style.roofForm === "gable" ? Math.max(0.3, halfLen * 0.9)
       : style.roofForm === "half-hip"
-        ? Math.max(0.2, halfLen - halfWid * 0.42)
-        : style.roofForm === "shed" ? Math.max(0.2, halfLen * 0.88)
-        : Math.max(0, halfLen - halfWid * 0.85);
+        ? Math.max(halfLen * 0.55, halfLen - halfWid * 0.42)
+        : style.roofForm === "shed" ? Math.max(0.2, halfLen * 0.86)
+        : Math.max(halfLen * 0.4, halfLen - halfWid * 0.85);
     const ridgeOffset = style.roofForm === "shed"
-      ? (seeded(building.id, 77) > 0.5 ? 1 : -1) * halfWid * 0.58 : 0;
-    const ridgeCx = centroid[0] + perp[0] * ridgeOffset;
-    const ridgeCz = centroid[1] + perp[1] * ridgeOffset;
+      ? (seeded(building.id, 77) > 0.5 ? 1 : -1) * halfWid * 0.42 : 0;
+    const center = roofCenter(polygon, style.frame);
+    const ridgeCx = center[0] + perp[0] * ridgeOffset;
+    const ridgeCz = center[1] + perp[1] * ridgeOffset;
     const ridgeY = wallTop + roofHeight;
-    const ridgeA = pushVert(
-      ridgeCx - axis[0] * ridgeHalf, ridgeY,
-      ridgeCz - axis[1] * ridgeHalf, roofColor, 0.02, -1,
-    );
-    const ridgeB = pushVert(
-      ridgeCx + axis[0] * ridgeHalf, ridgeY,
-      ridgeCz + axis[1] * ridgeHalf, roofColor, 0.02, -1,
-    );
+    const ridgeEnd = (sign: number): Vec2 => {
+      let x = ridgeCx + axis[0] * ridgeHalf * sign;
+      let z = ridgeCz + axis[1] * ridgeHalf * sign;
+      for (let shrink = 0; shrink < 6 && !pointInPlant(x, z, polygon); shrink++) {
+        x = ridgeCx + (x - ridgeCx) * 0.72;
+        z = ridgeCz + (z - ridgeCz) * 0.72;
+      }
+      return [x, z];
+    };
+    const endA = ridgeEnd(-1), endB = ridgeEnd(1);
+    const ridgeA = pushVert(endA[0], ridgeY, endA[1], roofColor, 0.02, -1);
+    const ridgeB = pushVert(endB[0], ridgeY, endB[1], roofColor, 0.02, -1);
     const edgeRidge: number[] = [];
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;

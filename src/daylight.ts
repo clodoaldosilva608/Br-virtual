@@ -76,7 +76,18 @@ export function registerNightMaterial(
 function applyNightEntry(entry: NightEntry, artificial: number): boolean {
   const material = entry.ref.deref();
   if (!material) return false;
-  const value = entry.day + (entry.night - entry.day) * artificial;
+  // Refino 9: postes/janelas/faróis ganham um reforço contido no
+  // auge da noite (emissivo +30%, halo/poça +30% com teto, uniform
+  // de janela até 1,25) para a rua ler como iluminada sem lavar a
+  // cena — quem sobe de verdade é o piso de luz ambiente/lua da
+  // paleta abaixo, não o brilho pontual. Cor (farol/lanterna do
+  // tráfego) não é reforçada: já é toneMapped=false.
+  const boost = entry.kind === "color"
+    ? artificial
+    : artificial * (1 + 0.3 * artificial);
+  let value = entry.day + (entry.night - entry.day) * boost;
+  if (entry.kind === "opacity") value = Math.min(0.45, value);
+  if (entry.kind === "uniform") value = Math.min(1.25, value);
   if (entry.kind === "uniform") {
     const uniform = (material.userData as {
       nightUniform?: { value: number };
@@ -214,13 +225,20 @@ interface PaletteStop {
   exposure: number; environment: number;
 }
 
+// Refino 9: a noite estava escura demais (avatar quase invisível
+// no A56). O piso noturno sobe — lua 0,34→0,62, hemisfério
+// 0,16→0,34 com céu/chão mais claros, exposição 0,92→1,02 e
+// reflexo ambiente 0,05→0,14 — e o crepúsculo acompanha em menor
+// grau. Os stops de dia (0/10/35°) não mudam: nada de lavar o dia
+// para compensar a noite. Céu/névoa noturnos clareiam um degrau
+// (azul de lua cheia urbana), sem virar entardecer.
 const PALETTE: PaletteStop[] = [
-  { elevation: -18, top: 0x050914, mid: 0x0a1424, horizon: 0x162235,
-    fog: 0x101b2a, sun: 0x9db8dd, hemiSky: 0x243650, hemiGround: 0x17130f,
-    sunIntensity: 0.34, hemiIntensity: 0.16, exposure: 0.92, environment: 0.05 },
-  { elevation: -6, top: 0x101d38, mid: 0x2c3d5c, horizon: 0x8a5a4a,
-    fog: 0x3a4054, sun: 0xff9a5c, hemiSky: 0x40557a, hemiGround: 0x2c2118,
-    sunIntensity: 0.55, hemiIntensity: 0.24, exposure: 0.96, environment: 0.09 },
+  { elevation: -18, top: 0x081120, mid: 0x12233a, horizon: 0x22344c,
+    fog: 0x1a2a3f, sun: 0xa9c4e8, hemiSky: 0x35507a, hemiGround: 0x2a2118,
+    sunIntensity: 0.62, hemiIntensity: 0.34, exposure: 1.02, environment: 0.14 },
+  { elevation: -6, top: 0x142440, mid: 0x35496a, horizon: 0x96634e,
+    fog: 0x454c60, sun: 0xff9a5c, hemiSky: 0x4a6288, hemiGround: 0x362a1e,
+    sunIntensity: 0.80, hemiIntensity: 0.38, exposure: 1.0, environment: 0.16 },
   { elevation: 0, top: 0x315f92, mid: 0x7d9db8, horizon: 0xf2b27c,
     fog: 0xb8a58e, sun: 0xffb36b, hemiSky: 0x7fa3c4, hemiGround: 0x5c4a36,
     sunIntensity: 1.65, hemiIntensity: 0.34, exposure: 1.0, environment: 0.18 },
@@ -319,7 +337,7 @@ export function applyDaylight(
       const u = material.uniforms;
       if (u.uHaze) u.uHaze.value.setHex(palette.fog);
       if (u.uLand) {
-        u.uLand.value.setHex(0x5c6b57)
+        u.uLand.value.setHex(0x4e5f4c)
           .lerp(new THREE.Color(palette.fog), 0.25 + state.night * 0.55);
       }
     }

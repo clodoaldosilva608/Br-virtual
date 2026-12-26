@@ -475,6 +475,308 @@ export class CollisionWorld {
       pos.z = room.z;
     }
   }
+
+  /**
+   * Refino 9 — folga assinada até a parede mais próxima (m):
+   * positiva fora, negativa dentro de footprint, limitada a
+   * `maxDist`. Corredor público liberado não conta como parede
+   * (mesma regra do resolve). É a medida que faltava para não
+   * nascer/sair espremido entre parede e carro: resolve() só
+   * empurra para fora de um prédio por vez e o empurrão seguinte
+   * (carro) devolvia o avatar para dentro da parede.
+   */
+  pointClearance(x: number, z: number, maxDist = 4): number {
+    let best = maxDist;
+    const seen = new Set<number>();
+    const cx = Math.floor(x / this.cell);
+    const cz = Math.floor(z / this.cell);
+    // Células vizinhas: footprint a até ~3 m pode não estar
+    // indexado na célula do ponto (pad de indexação é 3 m).
+    for (let gx = cx - 1; gx <= cx + 1; gx++) {
+      for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        for (const index of this.grid.get(`${gx},${gz}`) ?? []) {
+          if (seen.has(index)) continue;
+          seen.add(index);
+          const building = this.buildings[index];
+          if (this.inPublicCorridor(x, z, building)) continue;
+          const poly = building.polygon;
+          let d2 = Infinity;
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length];
+            const c = closestOnSegment(x, z, a[0], a[1], b[0], b[1]);
+            if (c.d2 < d2) d2 = c.d2;
+          }
+          const dist = Math.sqrt(d2);
+          const signed = pointInPolygon(x, z, poly) ? -dist : dist;
+          if (signed < best) best = signed;
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Folga do footprint inteiro do carro (OBB amostrado no
+   * perímetro, passo ~0,35 m) até a parede mais próxima.
+   * Os dois círculos de colisão do main (r=0,85 em z=±0,95)
+   * alcançam só z=±1,80: o canto traseiro (z=-1,99, x=±0,88)
+   * penetrava a parede com os círculos livres — o carro
+   * nascia diagonal com a traseira na parede.
+   */
+  carFootprintClearance(
+    x: number, z: number, yaw: number,
+    halfWidth = CAR_HALF_WIDTH, halfLength = CAR_HALF_LENGTH,
+  ): number {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw); // eixo local +x
+    let best = Infinity;
+    const sample = (lx: number, lz: number): void => {
+      const c = this.pointClearance(
+        x + rx * lx + fx * lz, z + rz * lx + fz * lz, 3,
+      );
+      if (c < best) best = c;
+    };
+    const stepL = 0.35, stepW = 0.35;
+    for (let lz = -halfLength; lz <= halfLength + 0.001; lz += stepL) {
+      sample(-halfWidth, Math.min(lz, halfLength));
+      sample(halfWidth, Math.min(lz, halfLength));
+    }
+    for (let lx = -halfWidth; lx <= halfWidth + 0.001; lx += stepW) {
+      sample(Math.min(lx, halfWidth), -halfLength);
+      sample(Math.min(lx, halfWidth), halfLength);
+    }
+    sample(0, 0);
+    return best;
+  }
+}
+
+/** Meia-largura/comprimento reais do hatch (1,76 x 3,98 m). */
+export const CAR_HALF_WIDTH = 0.88;
+export const CAR_HALF_LENGTH = 1.99;
+/** Folga mínima do centro do avatar até parede/carro ao sair. */
+export const SAFE_EXIT_CLEARANCE = 0.62;
+
+export interface SafePoint {
+  x: number;
+  z: number;
+  /** Folga até a parede mais próxima no ponto escolhido. */
+  clearance: number;
+  /** true se clearance >= SAFE_EXIT_CLEARANCE (sem clipping). */
+  safe: boolean;
+}
+
+/**
+ * Ponto livre mais perto de (x,z) com folga de verdade:
+ * amostra anéis ao redor e só aceita ponto com
+ * clearance >= minClearance e fora dos círculos `avoid`
+ * (raio já incluindo a margem do avatar). Sem ponto seguro no
+ * raio, devolve o de maior folga (safe=false) em vez de um
+ * ponto dentro da parede.
+ */
+export function findSafePointNear(
+  collision: CollisionWorld, x: number, z: number,
+  options: {
+    minClearance?: number;
+    searchRadius?: number;
+    avoid?: { x: number; z: number; radius: number }[];
+  } = {},
+): SafePoint {
+  const minClearance = options.minClearance ?? SAFE_EXIT_CLEARANCE;
+  const searchRadius = options.searchRadius ?? 9;
+  const avoid = options.avoid ?? [];
+  let bestSafe: (SafePoint & { score: number }) | null = null;
+  let bestAny: (SafePoint & { score: number }) | null = null;
+  const consider = (px: number, pz: number): void => {
+    for (const a of avoid) {
+      if (Math.hypot(px - a.x, pz - a.z) < a.radius) return;
+    }
+    const clearance = collision.pointClearance(px, pz);
+    const dist = Math.hypot(px - x, pz - z);
+    const score = dist - Math.min(clearance, 1.4) * 0.3;
+    if (!bestAny || clearance > bestAny.clearance + 0.05 ||
+        (clearance >= bestAny.clearance - 0.05 && score < bestAny.score)) {
+      bestAny = { x: px, z: pz, clearance, safe: clearance >= minClearance, score };
+    }
+    if (clearance >= minClearance &&
+        (!bestSafe || score < bestSafe.score)) {
+      bestSafe = { x: px, z: pz, clearance, safe: true, score };
+    }
+  };
+  consider(x, z);
+  for (let r = 0.5; r <= searchRadius; r += 0.5) {
+    const steps = Math.max(12, Math.round(r * 8));
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      consider(x + Math.cos(a) * r, z + Math.sin(a) * r);
+    }
+    // Achou seguro perto: anéis seguintes só pioram a distância.
+    const found = bestSafe as (SafePoint & { score: number }) | null;
+    if (found && r > Math.hypot(found.x - x, found.z - z) + 1) break;
+  }
+  const chosen = bestSafe ?? bestAny ?? { x, z, clearance: -Infinity, safe: false };
+  return { x: chosen.x, z: chosen.z, clearance: chosen.clearance, safe: chosen.safe };
+}
+
+/**
+ * Ponto de saída do carro: prefere a lateral do motorista
+ * (+x local), depois a outra lateral, frente e traseira —
+ * sempre fora do footprint expandido e com folga >= 0,62 m
+ * até a parede. Substitui o "2,2 m para o lado + resolve"
+ * que espremia o avatar entre parede e lataria.
+ */
+export function findCarExitPoint(
+  collision: CollisionWorld, carX: number, carZ: number, yaw: number,
+): SafePoint {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  let bestSafe: (SafePoint & { score: number }) | null = null;
+  let bestAny: (SafePoint & { score: number }) | null = null;
+  const consider = (lx: number, lz: number, preference: number): void => {
+    const px = carX + rx * lx + fx * lz;
+    const pz = carZ + rz * lx + fz * lz;
+    const clearance = collision.pointClearance(px, pz);
+    const score = preference - Math.min(clearance, 1.4) * 0.35;
+    if (!bestAny || clearance > bestAny.clearance + 0.05 ||
+        (clearance >= bestAny.clearance - 0.05 && score < bestAny.score)) {
+      bestAny = {
+        x: px, z: pz, clearance,
+        safe: clearance >= SAFE_EXIT_CLEARANCE, score,
+      };
+    }
+    if (clearance >= SAFE_EXIT_CLEARANCE &&
+        (!bestSafe || score < bestSafe.score)) {
+      bestSafe = { x: px, z: pz, clearance, safe: true, score };
+    }
+  };
+  for (const side of [1, -1]) {
+    for (const lateral of [1.45, 1.7, 2.0, 2.35, 2.75, 3.2]) {
+      for (const lz of [-1.6, -1.1, -0.55, 0, 0.55, 1.1, 1.6]) {
+        consider(
+          side * lateral, lz,
+          (side > 0 ? 0 : 1.2) + (lateral - 1.45) * 0.8 + Math.abs(lz) * 0.12,
+        );
+      }
+    }
+  }
+  for (const end of [1, -1]) {
+    for (const longitudinal of [2.55, 2.95, 3.4]) {
+      for (const lx of [-0.7, 0, 0.7]) {
+        consider(
+          lx, end * longitudinal,
+          2.4 + (longitudinal - 2.55) * 0.8 + Math.abs(lx) * 0.2,
+        );
+      }
+    }
+  }
+  const chosen = bestSafe ?? bestAny!;
+  return { x: chosen.x, z: chosen.z, clearance: chosen.clearance, safe: chosen.safe };
+}
+
+/** Segmento de via para o spawn do carro (forma do main). */
+export interface CarSpawnSegment {
+  ax: number; az: number; bx: number; bz: number;
+  /** Meia-largura da via. */
+  half: number;
+  pedestrian?: boolean;
+}
+
+export interface CarSpawnPose {
+  x: number;
+  z: number;
+  yaw: number;
+  /** Folga do footprint inteiro até a parede mais próxima. */
+  footprintClearance: number;
+  /** Ponto de saída seguro junto a esta pose. */
+  exit: SafePoint;
+  /** true se footprint >= 0,35 m e saída segura existem. */
+  safe: boolean;
+}
+
+/**
+ * Pose de spawn do carro íntegra: testa segmentos de via perto
+ * do alvo (projeção, deslocamentos ao longo da rua, faixas e
+ * os dois sentidos) e só aceita pose com o footprint inteiro
+ * a >= 0,35 m de qualquer parede E ponto de saída seguro.
+ * Sem pose segura, devolve a de maior folga (safe=false) para
+ * o main aplicar o resolve de círculos como último recurso —
+ * nunca a primeira pose diagonal com a traseira na parede.
+ */
+export function findSafeCarSpawn(
+  collision: CollisionWorld,
+  segments: CarSpawnSegment[],
+  targetX: number, targetZ: number,
+  faceX: number, faceZ: number,
+): CarSpawnPose | null {
+  const usable = segments
+    .filter((s) => !s.pedestrian &&
+      Math.hypot(s.bx - s.ax, s.bz - s.az) >= 8)
+    .map((s) => {
+      const dx = s.bx - s.ax, dz = s.bz - s.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const t = THREE.MathUtils.clamp(
+        ((targetX - s.ax) * dx + (targetZ - s.az) * dz) / len2, 0, 1,
+      );
+      const px = s.ax + dx * t, pz = s.az + dz * t;
+      return { s, t, dist: Math.hypot(px - targetX, pz - targetZ) };
+    })
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 10);
+  let bestSafe: (CarSpawnPose & { score: number }) | null = null;
+  let bestAny: (CarSpawnPose & { score: number }) | null = null;
+  for (const { s, t: t0 } of usable) {
+    const ux = (s.bx - s.ax) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1);
+    const uz = (s.bz - s.az) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1);
+    const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+    const projX = s.ax + ux * len * t0;
+    const projZ = s.az + uz * len * t0;
+    // Sentido preferido: frente voltada para o ponto de referência.
+    const facing = ux * (faceX - projX) + uz * (faceZ - projZ) < 0 ? -1 : 1;
+    const dirX = ux * facing, dirZ = uz * facing;
+    const lanePref = Math.min(s.half * 0.45, 1.7, Math.max(0, s.half - 0.95));
+    // Direita do sentido de marcha (frente +z local, direita = -x).
+    const rightX = -dirZ, rightZ = dirX;
+    for (const flip of [false, true]) {
+      const yaw = Math.atan2(dirX, dirZ) + (flip ? Math.PI : 0);
+      const laneSign = flip ? -1 : 1;
+      for (const offset of [0, 2.5, -2.5, 5, -5, 8.5, -8.5]) {
+        const baseX = projX + dirX * offset;
+        const baseZ = projZ + dirZ * offset;
+        const along = (baseX - s.ax) * ux + (baseZ - s.az) * uz;
+        if (along < 2.3 || along > len - 2.3) continue;
+        for (const lane of [lanePref, lanePref * 0.55, 0, -lanePref * 0.55]) {
+          const x = baseX + rightX * lane * laneSign;
+          const z = baseZ + rightZ * lane * laneSign;
+          const footprintClearance = collision.carFootprintClearance(x, z, yaw);
+          const score = Math.hypot(x - targetX, z - targetZ) +
+            Math.abs(lane - lanePref) * 1.5 + (flip ? 6 : 0) +
+            Math.abs(offset) * 0.15 -
+            Math.min(footprintClearance, 1.2) * 0.4;
+          if (footprintClearance >= 0.35) {
+            const exit = findCarExitPoint(collision, x, z, yaw);
+            if (exit.safe && (!bestSafe || score < bestSafe.score)) {
+              bestSafe = {
+                x, z, yaw, footprintClearance, exit, safe: true, score,
+              };
+            }
+          }
+          if (!bestAny || footprintClearance > bestAny.footprintClearance + 0.05 ||
+              (footprintClearance >= bestAny.footprintClearance - 0.05 &&
+               score < bestAny.score)) {
+            bestAny = {
+              x, z, yaw, footprintClearance,
+              exit: findCarExitPoint(collision, x, z, yaw),
+              safe: false, score,
+            };
+          }
+        }
+      }
+    }
+  }
+  const chosen = bestSafe ?? bestAny;
+  if (!chosen) return null;
+  const { score: _score, ...pose } = chosen;
+  void _score;
+  return pose;
 }
 
 /**
@@ -1376,11 +1678,15 @@ function screenTexture(): THREE.CanvasTexture {
 
 /**
  * Quadro de instrumentos: velocímetro e conta-giros com agulhas.
- * Refino 8: textura 1024x384 desenhada para o plano 0,32x0,12 m
- * do cluster (mesma proporção 2,667 — sem esticar), números
- * grandes e poucos traços para continuar legível no retrato do
- * A56, onde o quadro inteiro ocupa ~24° dos ~31° horizontais.
- * Valores mostrados são os mesmos de antes (nada inventado).
+ * Refino 8: textura 1024x384 para o plano do cluster na mesma
+ * proporção 2,667 — sem esticar. Refino 9: números sobrepostos
+ * corrigidos na causa — antes fonte 46 px num raio de 70 px,
+ * onde "200" (~80 px) não cabia na corda de 63 px entre marcas
+ * vizinhas (54°). Agora números a 78 px do centro com fonte
+ * 38 px ("200" ≈ 64 px < corda de 71 px), traços fora do anel
+ * dos números, mostradores afastados (centros 240/784) para o
+ * odômetro central não invadir os aros. Valores os mesmos de
+ * antes (nada inventado).
  */
 function clusterTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -1397,22 +1703,22 @@ function clusterTexture(): THREE.CanvasTexture {
     ctx.lineWidth = 8;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     const angle = (v: number) => Math.PI * 0.75 + (v / max) * Math.PI * 1.5;
-    // Arco vermelho da faixa final.
+    // Arco vermelho da faixa final, fora do anel dos números.
     ctx.strokeStyle = "#c02418";
-    ctx.lineWidth = 13;
-    ctx.beginPath(); ctx.arc(cx, cy, r - 16, angle(redFrom), angle(max)); ctx.stroke();
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 34, angle(redFrom), angle(max)); ctx.stroke();
     ctx.fillStyle = "#f2f6f9";
-    ctx.font = "700 46px system-ui, sans-serif";
+    ctx.font = "700 38px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (let v = 0; v <= max; v += step) {
       const a = angle(v);
-      const x1 = cx + Math.cos(a) * (r - 30), y1 = cy + Math.sin(a) * (r - 30);
-      const x2 = cx + Math.cos(a) * (r - 52), y2 = cy + Math.sin(a) * (r - 52);
+      const x1 = cx + Math.cos(a) * (r - 14), y1 = cy + Math.sin(a) * (r - 14);
+      const x2 = cx + Math.cos(a) * (r - 38), y2 = cy + Math.sin(a) * (r - 38);
       ctx.strokeStyle = "#d7e1e8";
       ctx.lineWidth = 6;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.fillText(String(v), cx + Math.cos(a) * (r - 88), cy + Math.sin(a) * (r - 88));
+      ctx.fillText(String(v), cx + Math.cos(a) * (r - 80), cy + Math.sin(a) * (r - 80));
     }
     // Agulha.
     const a = angle(value);
@@ -1421,27 +1727,28 @@ function clusterTexture(): THREE.CanvasTexture {
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(cx - Math.cos(a) * 28, cy - Math.sin(a) * 28);
-    ctx.lineTo(cx + Math.cos(a) * (r - 44), cy + Math.sin(a) * (r - 44));
+    ctx.lineTo(cx + Math.cos(a) * (r - 52), cy + Math.sin(a) * (r - 52));
     ctx.stroke();
     ctx.fillStyle = "#232a33";
     ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#a9bcc9";
-    ctx.font = "600 34px system-ui, sans-serif";
-    ctx.fillText(label, cx, cy + 92);
+    ctx.font = "600 32px system-ui, sans-serif";
+    ctx.fillText(label, cx, cy + 98);
   };
-  dial(252, 200, 40, 38, "km/h", 170);
-  dial(772, 8, 2, 2.4, "x1000 rpm", 6);
-  // Luzes de aviso e odômetro no centro, grandes.
+  dial(240, 200, 40, 38, "km/h", 170);
+  dial(784, 8, 2, 2.4, "x1000 rpm", 6);
+  // Luzes de aviso e odômetro no centro, sem invadir os aros
+  // (aros terminam em x=398/626; odômetro ocupa ~412-612).
   ctx.fillStyle = "#7ee2a0";
-  ctx.font = "700 40px system-ui, sans-serif";
+  ctx.font = "700 36px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("◀ ▶", 512, 108);
+  ctx.fillText("◀ ▶", 512, 100);
   ctx.fillStyle = "#ffb03a";
-  ctx.fillText("⛽", 512, 182);
+  ctx.fillText("⛽", 512, 172);
   ctx.fillStyle = "#eef4f8";
-  ctx.font = "700 42px system-ui, sans-serif";
-  ctx.fillText("42 318 km", 512, 278);
+  ctx.font = "700 38px system-ui, sans-serif";
+  ctx.fillText("42 318 km", 512, 264);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
@@ -1689,22 +1996,26 @@ export function buildCockpit(): {
   screen.position.z = 0.001;
   screenGroup.add(screenFrame, screen);
 
-  // ---- Cluster: afastado (z=0,62), centro a 1,12 m e virado
-  // para o olho, inteiro acima do arco do volante e da zona dos
-  // pedais do HUD. Capela fina por cima, laterais e apoio até o
-  // tampo do painel — nada flutuando, nada sobre os mostradores.
-  pushBox(geoDash, 0.30, 0.20, 0.10, 0.38, 1.005, 0.60, -0.18); // apoio
+  // ---- Cluster (Refino 9): centro a 1,16 m, z=0,64, plano
+  // 0,34x0,128. Projetado do olho do main (0,38; 1,31; -0,06,
+  // cockpit GLB -0,038): centro a -15,0°, base a -20,2°, bordas
+  // a ±13,7° horizontais — inteiro dentro do retrato (meio-campo
+  // horizontal 18,1°) e acima do topo do volante novo (-20,4°),
+  // sem a coluna de direção sobre o mostrador esquerdo.
+  // Capela fina por cima, laterais e apoio até o tampo do
+  // painel — nada flutuando, nada sobre os mostradores.
+  pushBox(geoDash, 0.30, 0.22, 0.10, 0.38, 1.03, 0.62, -0.18); // apoio
   const clusterGroup = new THREE.Group();
-  clusterGroup.position.set(0.38, 1.12, 0.62);
+  clusterGroup.position.set(0.38, 1.16, 0.64);
   group.add(clusterGroup);
   clusterGroup.lookAt(eye);
   const clusterHousing = new THREE.Mesh(
-    new THREE.BoxGeometry(0.34, 0.14, 0.05), fabricDark,
+    new THREE.BoxGeometry(0.36, 0.15, 0.05), fabricDark,
   );
   clusterHousing.position.z = -0.028;
   const clusterTex = clusterTexture();
   const clusterFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.32, 0.12),
+    new THREE.PlaneGeometry(0.34, 0.128),
     new THREE.MeshStandardMaterial({
       map: clusterTex, emissive: 0xffffff, emissiveMap: clusterTex,
       emissiveIntensity: 0.85, roughness: 0.35, toneMapped: false,
@@ -1712,44 +2023,49 @@ export function buildCockpit(): {
   );
   clusterFace.position.z = 0.001;
   const clusterTrim: THREE.BufferGeometry[] = [];
-  pushBox(clusterTrim, 0.36, 0.018, 0.17, 0, 0.082, 0.005); // capela fina
+  pushBox(clusterTrim, 0.38, 0.018, 0.17, 0, 0.088, 0.005); // capela fina
   for (const side of [-1, 1]) {
-    pushBox(clusterTrim, 0.018, 0.14, 0.15, side * 0.175, 0, -0.01);
+    pushBox(clusterTrim, 0.018, 0.15, 0.15, side * 0.185, 0, -0.01);
   }
   clusterGroup.add(clusterHousing, clusterFace);
   flush(clusterTrim, dashTop, clusterGroup);
 
-  // ---- Volante menor e mais baixo: centro (0,38; 0,99; 0,32),
-  // R=0,15. O centro fica logo abaixo da base do quadro no
-  // retrato; arco superior, raios e mãos entram sem cobrir o
-  // cluster. Costura/botões fundidos num mesh cada. ----
+  // ---- Volante inteiro no quadro (Refino 9): centro
+  // (0,38; 1,03; 0,50), R=0,132. Antes (0,99; 0,32, R=0,15) as
+  // laterais caíam a ±23,7° — fora do meio-campo horizontal do
+  // retrato (18,1°) — e a base a -49,5°, abaixo do quadro nos
+  // dois formatos: volante cortado dos três lados. Agora
+  // laterais a ±14,9° (x 8,8-91,2% no retrato 360), topo a
+  // -20,4° (logo abaixo da base do cluster, -20,2°) e base a
+  // -36,4°, dentro do retrato (-43°) e da paisagem (-38°).
+  // Costura/botões fundidos num mesh cada. ----
   const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0.38, 0.99, 0.32);
+  steeringWheel.position.set(0.38, 1.03, 0.50);
   steeringWheel.rotation.x = -0.32;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.017, 12, 36), dashMat);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.016, 12, 36), dashMat);
   steeringWheel.add(rim);
   const stitchGeos: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 36; i++) {
     const a = (i / 36) * Math.PI * 2;
     pushBox(
-      stitchGeos, 0.014, 0.004, 0.004,
-      Math.cos(a) * 0.137, Math.sin(a) * 0.137, -0.010, 0, 0, a + Math.PI / 2,
+      stitchGeos, 0.013, 0.004, 0.004,
+      Math.cos(a) * 0.120, Math.sin(a) * 0.120, -0.009, 0, 0, a + Math.PI / 2,
     );
   }
   flush(stitchGeos, mat(0xc9a876, 0.8), steeringWheel);
   const spokeGeos: THREE.BufferGeometry[] = [];
-  pushBox(spokeGeos, 0.27, 0.032, 0.028, 0, -0.008, 0);
-  pushBox(spokeGeos, 0.032, 0.14, 0.028, 0, -0.075, 0);
+  pushBox(spokeGeos, 0.24, 0.030, 0.026, 0, -0.008, 0);
+  pushBox(spokeGeos, 0.030, 0.12, 0.026, 0, -0.065, 0);
   flush(spokeGeos, dashTop, steeringWheel);
   const padGeos: THREE.BufferGeometry[] = [];
   const buttonGeos: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    pushBox(padGeos, 0.075, 0.05, 0.016, side * 0.092, -0.006, -0.020);
+    pushBox(padGeos, 0.068, 0.046, 0.015, side * 0.082, -0.006, -0.019);
     for (let i = 0; i < 4; i++) {
       pushBox(
-        buttonGeos, 0.024, 0.014, 0.009,
-        side * 0.092 + (i % 2 === 0 ? -0.017 : 0.017),
-        -0.006 + (i < 2 ? 0.012 : -0.012), -0.031,
+        buttonGeos, 0.022, 0.013, 0.009,
+        side * 0.082 + (i % 2 === 0 ? -0.016 : 0.016),
+        -0.006 + (i < 2 ? 0.011 : -0.011), -0.029,
       );
     }
   }
@@ -1765,44 +2081,56 @@ export function buildCockpit(): {
   hubBadge.position.z = -0.028;
   steeringWheel.add(hub, hubBadge);
   group.add(steeringWheel);
-  // Coluna com capa até o painel e alavancas finas na coluna.
-  pushBox(geoDash, 0.12, 0.08, 0.22, 0.38, 0.94, 0.46, -0.32);
+  // Coluna estreita e baixa até o painel (Refino 9: era capa
+  // de 0,12 m subindo sobre o mostrador esquerdo do cluster) e
+  // alavancas finas curtas, tudo abaixo de -28° do olho.
+  pushBox(geoDash, 0.09, 0.07, 0.20, 0.38, 0.96, 0.56, -0.32);
   geoDash.push(cylGeo(
-    new THREE.Vector3(0.38, 0.92, 0.52), new THREE.Vector3(0.38, 0.985, 0.345), 0.028,
+    new THREE.Vector3(0.38, 0.93, 0.62), new THREE.Vector3(0.38, 1.015, 0.515), 0.021,
   ));
   geoDash.push(cylGeo(
-    new THREE.Vector3(0.44, 0.98, 0.42), new THREE.Vector3(0.56, 1.01, 0.39), 0.010,
+    new THREE.Vector3(0.44, 1.00, 0.52), new THREE.Vector3(0.54, 1.03, 0.49), 0.009,
   ));
   geoDash.push(cylGeo(
-    new THREE.Vector3(0.32, 0.98, 0.42), new THREE.Vector3(0.20, 1.005, 0.39), 0.010,
+    new THREE.Vector3(0.32, 1.00, 0.52), new THREE.Vector3(0.22, 1.03, 0.49), 0.009,
   ));
 
-  // ---- Braços do avatar: manga off-white, antebraço direito
-  // tatuado, mãos a 10h/14h sobre o aro novo. Mãos + trecho do
-  // antebraço são FILHOS do volante (grupo `hands`) e acompanham
-  // o giro; o restante fica fixo e baixo, com esfera de emenda.
-  // Raiz da manga atrás do olho (z=-0,30) e a 0,80 m: nada de
-  // braço cruzando a frente do olho como no screenshot. ----
-  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.62, envMapIntensity: 0.45 });
+  // ---- Braços/mãos do avatar (Refino 9): manga off-white,
+  // antebraço direito tatuado, mãos a 10h/14h AGARRANDO o aro —
+  // palma achatada atrás do aro, quatro dedos em cápsula
+  // enrolando por cima até a frente e polegar na face interna.
+  // Antes eram esferas de 0,044 m ("blocos marrons") sobre o
+  // aro. Mãos + trecho do antebraço são FILHOS do volante
+  // (grupo `hands`) e acompanham o giro; raiz da manga atrás
+  // do olho (z=-0,30), nada cruzando a frente do olho. ----
+  const skin = new THREE.MeshStandardMaterial({
+    color: 0x8a5638, roughness: 0.55, envMapIntensity: 0.6,
+  });
   const tattooSkin = new THREE.MeshStandardMaterial({
-    map: tattooTexture("#8a5638"), roughness: 0.58,
+    map: tattooTexture("#8a5638"), roughness: 0.52, envMapIntensity: 0.6,
   });
   const sleeve = new THREE.MeshStandardMaterial({ color: 0xefe9dd, roughness: 0.94 });
-  const handL = new THREE.Vector3(0.486, 1.091, 0.287);
-  const handR = new THREE.Vector3(0.274, 1.091, 0.287);
+  // Centros das mãos sobre o aro novo (R=0,132, 60° do topo).
+  const handL = new THREE.Vector3(0.494, 1.096, 0.479);
+  const handR = new THREE.Vector3(0.266, 1.096, 0.479);
   const elbowL = new THREE.Vector3(0.64, 0.82, 0.02);
   const elbowR = new THREE.Vector3(0.12, 0.82, 0.02);
   const jointL = elbowL.clone().lerp(handL, 0.55);
   const jointR = elbowR.clone().lerp(handR, 0.55);
   const sleeveGeos = [
-    cylGeo(new THREE.Vector3(0.68, 0.80, -0.30), elbowL, 0.050, 12),
-    cylGeo(new THREE.Vector3(0.08, 0.80, -0.30), elbowR, 0.050, 12),
+    cylGeo(new THREE.Vector3(0.68, 0.80, -0.30), elbowL, 0.048, 12),
+    cylGeo(new THREE.Vector3(0.08, 0.80, -0.30), elbowR, 0.048, 12),
+    // Punho da manga no cotovelo (esfera achatada, sem bola solta).
+    place(new THREE.SphereGeometry(0.052, 12, 10),
+      elbowL.x, elbowL.y, elbowL.z, 0, 0, 0, 1, 0.82, 1),
+    place(new THREE.SphereGeometry(0.052, 12, 10),
+      elbowR.x, elbowR.y, elbowR.z, 0, 0, 0, 1, 0.82, 1),
   ];
   flush(sleeveGeos, sleeve);
-  group.add(limb(elbowL, jointL, 0.040, skin));
-  group.add(limb(elbowR, jointR, 0.040, tattooSkin));
+  group.add(limb(elbowL, jointL, 0.035, skin));
+  group.add(limb(elbowR, jointR, 0.035, tattooSkin));
   const jointGeos = [jointL, jointR].map((joint) => place(
-    new THREE.SphereGeometry(0.042, 12, 10), joint.x, joint.y, joint.z,
+    new THREE.SphereGeometry(0.036, 12, 10), joint.x, joint.y, joint.z,
   ));
   flush(jointGeos, skin);
   const hands = new THREE.Group();
@@ -1812,19 +2140,75 @@ export function buildCockpit(): {
   group.updateMatrixWorld(true);
   const toWheel = (p: THREE.Vector3): THREE.Vector3 =>
     steeringWheel.worldToLocal(p.clone());
-  hands.add(limb(toWheel(jointL), toWheel(handL), 0.040, skin));
-  hands.add(limb(toWheel(jointR), toWheel(handR), 0.040, tattooSkin));
-  const fistGeos = [handL, handR].map((hand) => {
-    const p = toWheel(hand);
-    return place(
-      new THREE.SphereGeometry(0.044, 14, 10), p.x, p.y, p.z,
-      0, 0, 0, 0.85, 1.05, 1.15,
+  hands.add(limb(toWheel(jointL), toWheel(handL), 0.034, skin));
+  hands.add(limb(toWheel(jointR), toWheel(handR), 0.034, tattooSkin));
+  // Mão agarrando: geometrias fundidas num mesh só (palma +
+  // 4 dedos + polegar de cada mão, no espaço local do volante).
+  const capsuleBetween = (
+    from: THREE.Vector3, to: THREE.Vector3, radius: number,
+  ): THREE.BufferGeometry => {
+    const dir = to.clone().sub(from);
+    const len = Math.max(0.01, dir.length() - radius * 2);
+    const geo = new THREE.CapsuleGeometry(radius, len, 4, 10);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), dir.normalize(),
     );
-  });
-  flush(fistGeos, skin, hands);
-  const watch = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.014, 8, 18),
+    geo.applyMatrix4(new THREE.Matrix4().compose(
+      from.clone().add(to).multiplyScalar(0.5), quat,
+      new THREE.Vector3(1, 1, 1),
+    ));
+    return geo;
+  };
+  const handGeos: THREE.BufferGeometry[] = [];
+  for (const side of [1, -1]) {
+    // Centro no aro, radial para fora, tangente ao longo do aro.
+    const center = new THREE.Vector3(side * 0.114, 0.066, 0);
+    const radial = center.clone().setZ(0).normalize();
+    const tangent = new THREE.Vector3(-radial.y, radial.x, 0);
+    // Palma achatada atrás do aro (lado do painel, +z local),
+    // eixo longo ao longo da tangente.
+    const palm = new THREE.SphereGeometry(0.045, 14, 10);
+    const palmPos = center.clone()
+      .addScaledVector(radial, 0.010).add(new THREE.Vector3(0, 0, 0.020));
+    palm.applyMatrix4(new THREE.Matrix4().compose(
+      palmPos,
+      new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, 0, Math.atan2(tangent.y, tangent.x) - Math.PI / 2),
+      ),
+      new THREE.Vector3(0.78, 1.08, 0.52),
+    ));
+    handGeos.push(palm);
+    // Quatro dedos enrolando: nascem atrás/fora do aro e
+    // terminam na face do motorista (-z local), pontas para
+    // dentro. Comprimentos variados (médio mais longo).
+    const fingerLens = [0.92, 1.08, 1.0, 0.8];
+    for (let i = 0; i < 4; i++) {
+      const off = (i - 1.5) * 0.0195 * side;
+      const start = center.clone()
+        .addScaledVector(tangent, off)
+        .addScaledVector(radial, 0.020)
+        .add(new THREE.Vector3(0, 0, 0.024));
+      const end = center.clone()
+        .addScaledVector(tangent, off * 0.92)
+        .addScaledVector(radial, -0.012 * fingerLens[i])
+        .add(new THREE.Vector3(0, 0, -0.028));
+      handGeos.push(capsuleBetween(start, end, 0.0092));
+    }
+    // Polegar na face do motorista, apontando para o cubo.
+    const thumbStart = center.clone()
+      .addScaledVector(tangent, -side * 0.034)
+      .addScaledVector(radial, -0.006)
+      .add(new THREE.Vector3(0, 0, -0.014));
+    const thumbEnd = center.clone()
+      .addScaledVector(tangent, -side * 0.010)
+      .addScaledVector(radial, -0.052)
+      .add(new THREE.Vector3(0, 0, -0.024));
+    handGeos.push(capsuleBetween(thumbStart, thumbEnd, 0.0102));
+  }
+  flush(handGeos, skin, hands);
+  const watch = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.012, 8, 18),
     mat(0x141518, 0.5));
-  watch.position.copy(toWheel(new THREE.Vector3(0.52, 1.03, 0.24)));
+  watch.position.copy(toWheel(new THREE.Vector3(0.512, 1.069, 0.433)));
   watch.rotation.set(0.9, 0.3, 0);
   hands.add(watch);
 
@@ -1936,7 +2320,7 @@ export function createCar(): Car {
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x1a2836, roughness: 0.07, metalness: 0.15,
     clearcoat: 1, clearcoatRoughness: 0.05,
-    transparent: true, opacity: 0.42, depthWrite: false,
+    transparent: true, opacity: 0.55, depthWrite: false,
     side: THREE.DoubleSide,
   });
   const trim = mat(0x17191c, 0.6);
@@ -1984,6 +2368,16 @@ export function createCar(): Car {
     [0.86, 0.98], [0.22, 1.44], [-1.02, 1.465], [-1.68, 1.06],
     [-1.72, 0.99], [0.82, 0.96],
   ], 1.24, glass, 0.035);
+  // Núcleo escuro da cabine (Refino 9): sem ele, pelo vidro
+  // via-se a cabine oca de um lado ao outro (e o vão traseiro
+  // expunha o interior/estepe). Silhueta recuada ~6 cm do
+  // vidro; some na câmera interior junto da casca externa
+  // (main oculta tudo que não é cockpit/contact-shadow).
+  const cabinCore = profile([
+    [0.80, 0.98], [0.24, 1.40], [-1.00, 1.42], [-1.60, 1.02],
+    [-1.64, 0.58], [0.80, 0.58],
+  ], 1.08, mat(0x14171c, 0.95), 0.02);
+  cabinCore.name = "cabin-core";
   // Teto pintado reto sobre a cabine.
   profile([
     [0.14, 1.375], [-1.16, 1.405], [-1.04, 1.47], [0.26, 1.44],
@@ -2191,6 +2585,105 @@ export function createCar(): Car {
     cockpitHands: cockpit.hands,
   };
 }
+
+/**
+ * Refino 9 — botão Entrar nunca é clique morto.
+ *
+ * O interact() do main só age perto da porta/carro (prompt
+ * "E ou botão: ..." visível), dentro do carro (Sair) ou perto
+ * da porta por dentro; fora disso retornava em silêncio e o
+ * dono tocava sem nenhuma resposta. Este instalador lê só o
+ * estado que o HUD já publica no DOM (#prompt, #car-chip com
+ * distância/seta, classes do body) e, quando o clique NÃO vai
+ * ter efeito, explica o porquê e orienta: distância e direção
+ * do carro, contornar parede, voltar à porta ou sair da vista
+ * aérea. Quando a ação vai acontecer, não interfere.
+ * Instalado na importação do módulo (guard contra duplicar);
+ * o main pode chamar installInteractGuidance() explicitamente
+ * sem duplicar o listener.
+ */
+let interactGuidanceInstalled = false;
+export function installInteractGuidance(): void {
+  if (interactGuidanceInstalled || typeof document === "undefined") return;
+  const button = document.querySelector<HTMLButtonElement>("#btn-interact");
+  if (!button) return;
+  interactGuidanceInstalled = true;
+  const guide = document.createElement("div");
+  guide.id = "interact-guide";
+  guide.setAttribute("role", "status");
+  guide.setAttribute("aria-live", "polite");
+  guide.hidden = true;
+  document.body.appendChild(guide);
+  let hideTimer = 0;
+  const show = (message: string): void => {
+    guide.textContent = message;
+    guide.hidden = false;
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => { guide.hidden = true; }, 5200);
+    // Pisca o chip do carro: é ele que tem a seta para seguir.
+    const chip = document.querySelector<HTMLElement>("#car-chip");
+    if (chip && chip.style.display !== "none") {
+      chip.classList.add("guide-flash");
+      window.setTimeout(() => chip.classList.remove("guide-flash"), 1700);
+    }
+  };
+  const maybeGuide = (): void => {
+    const body = document.body;
+    // Dentro do carro o botão é Sair e sempre funciona.
+    if (body.classList.contains("car-mode")) return;
+    if (body.classList.contains("aerial-mode")) {
+      show("Você está na vista aérea: toque em “Descer aqui” ou " +
+        "“Voltar ao avatar” e depois chegue junto ao carro ou a " +
+        "uma porta para entrar.");
+      return;
+    }
+    const prompt = document.querySelector<HTMLElement>("#prompt");
+    const promptText = prompt?.textContent ?? "";
+    const promptVisible = !!prompt && prompt.style.display !== "none" &&
+      promptText.trim() !== "";
+    // Prompt de interação visível = o clique vai funcionar.
+    if (promptVisible && promptText.startsWith("E ou botão")) return;
+    if ((button.textContent ?? "").trim() === "Sair") {
+      // Dentro de um prédio, longe da porta.
+      show("Para sair, volte até a porta deste ponto: o botão " +
+        "Sair só funciona junto a ela (até 4 m).");
+      return;
+    }
+    const chip = document.querySelector<HTMLElement>("#car-chip");
+    const chipText = chip?.textContent ?? "";
+    const distMatch = chipText.match(/(\d+)\s*m/);
+    if (chip && chip.style.display !== "none" && distMatch) {
+      const arrow = document.querySelector<HTMLElement>("#car-chip-arrow");
+      const rotMatch = (arrow?.style.transform ?? "")
+        .match(/rotate\((-?[\d.]+)rad\)/);
+      const rel = rotMatch ? Number(rotMatch[1]) : 0;
+      const direction = Math.abs(rel) < 0.6 ? "à frente"
+        : Math.abs(rel) > 2.5 ? "atrás de você"
+        : rel > 0 ? "à sua direita" : "à sua esquerda";
+      show(`Ainda não dá para entrar: seu carro está a ` +
+        `${distMatch[1]} m, ${direction}. Siga a seta do aviso ` +
+        `🚗 e aproxime até aparecer “entrar no carro” (até 4 m). ` +
+        `Para um prédio, chegue junto à porta do ponto.`);
+      return;
+    }
+    // Chip oculto a pé = carro a menos de 6 m, mas fora do
+    // alcance de 4,5 m ou sem linha de vista (parede no meio).
+    show("Você está perto do carro (menos de 6 m), mas fora do " +
+      "alcance ou com uma parede no caminho. Contorne até " +
+      "aparecer “entrar no carro” — ou chegue junto à porta de " +
+      "um ponto para entrar nele.");
+  };
+  button.addEventListener("click", maybeGuide);
+  document.addEventListener("keydown", (event) => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "e") return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+    maybeGuide();
+  });
+}
+installInteractGuidance();
 
 /**
  * Interior simples gerado sob demanda dentro do footprint real.

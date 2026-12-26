@@ -732,3 +732,207 @@ body.hud-collapsed h1 { font-size: clamp(17px, 3vw, 24px); }
     max-width: min(56vw, 420px);
   }
 }
+
+/* Refino 9 — fileira de controles do carro íntegra.
+   Causas dos cortes: (1) pedais/direção/handbrake eram três
+   blocos absolutos independentes — em 360 px sobravam 4 px
+   entre freio de mão e pedais e o Acelerar encostava na borda
+   direita (toolbar externa); (2) o padding genérico de botão
+   (9x13 px) deixava 32 px de conteúdo num pedal de 58 px e o
+   texto "Acelerar" transbordava/cortava. Agora é UMA fileira
+   flex de largura total com margens seguras (10 px esquerda,
+   18 px + safe-area direita), tamanhos por vw com teto e
+   padding mínimo: largura total medida 346 px em 360,
+   370 px em 390 e 400 px em 540 (retrato), sem sobreposição
+   entre grupos nem com a atribuição (landmarks somem no modo
+   carro desde o Refino 8). */
+@media (pointer: coarse) {
+  body.car-mode #car-controls {
+    left: 0; right: 0;
+    bottom: calc(46px + env(safe-area-inset-bottom));
+    display: flex; align-items: flex-end;
+    justify-content: space-between; gap: 8px;
+    padding-left: calc(10px + env(safe-area-inset-left));
+    padding-right: calc(18px + env(safe-area-inset-right));
+  }
+  body.car-mode #car-controls .car-steer,
+  body.car-mode #car-controls .car-pedals {
+    position: static; display: flex; gap: 8px; flex: none;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    position: static; transform: none; flex: none;
+  }
+  body.car-mode #car-controls button {
+    padding: 2px; line-height: 1.1; overflow: hidden;
+  }
+  body.car-mode #car-controls .car-steer button {
+    width: clamp(50px, 15vw, 64px);
+    height: clamp(50px, 15vw, 64px);
+    font-size: 22px;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    width: clamp(52px, 15vw, 64px);
+    height: clamp(52px, 15vw, 64px);
+    font-size: 11px; white-space: normal;
+  }
+  body.car-mode #car-controls .car-pedals button {
+    width: clamp(58px, 17.2vw, 74px);
+    height: 74px; border-radius: 18px;
+    font-size: 12px; letter-spacing: -0.2px; white-space: normal;
+  }
+  body.car-mode #car-controls .car-pedals .pedal-gas { height: 88px; }
+  /* Velocímetro compacto no topo esquerdo, abaixo do card:
+     fora da faixa do cluster 3D (62-70% da altura no retrato)
+     e dos pedais. Prompt do modo carro encosta à direita
+     para não colidir com ele. */
+  body.car-mode #speed {
+    left: 10px; right: auto;
+    top: calc(94px + env(safe-area-inset-top)); bottom: auto;
+    padding: 6px 10px; border-radius: 12px; white-space: nowrap;
+  }
+  body.car-mode #speed b { display: inline; font-size: 19px; }
+  body.car-mode #speed span { margin-left: 4px; }
+  body.car-mode #prompt {
+    left: auto; right: 10px; transform: none;
+    max-width: min(62vw, 340px);
+  }
+}
+/* Paisagem curta: mesma fileira, mais baixa; velocímetro e
+   prompt no topo sem tocar a coluna Sair/Câmera nem o cluster
+   (62-72% da altura). Largura total ~342 px: cabe de 540 px
+   de largura para cima com folga dos dois lados. */
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  body.car-mode #car-controls {
+    bottom: calc(44px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-steer button {
+    width: 54px; height: 54px;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    width: 54px; height: 54px;
+  }
+  body.car-mode #car-controls .car-pedals button {
+    width: 60px; height: 64px; font-size: 12px;
+  }
+  body.car-mode #car-controls .car-pedals .pedal-gas { height: 74px; }
+  body.car-mode #speed {
+    top: calc(80px + env(safe-area-inset-top));
+  }
+  body.car-mode #prompt {
+    top: calc(76px + env(safe-area-inset-top));
+    max-width: min(56vw, 420px);
+  }
+}
+
+/* Refino 9 — select Horário sem truncar: coluna do painel não
+   encolhe abaixo do conteúdo e o rótulo longo foi encurtado
+   no index.html ("Automático (relógio)"); seta com respiro. */
+.environment-row { grid-template-columns: minmax(0, 1fr); }
+.panel-select { min-width: 0; }
+.panel-select select {
+  min-width: 0; max-width: 100%;
+  padding-right: 28px; text-overflow: ellipsis;
+}
+
+/* Refino 9 — streaming nunca sobre os créditos: sai da base
+   (onde cobria a atribuição) para o topo no desktop e para
+   acima da fileira de controles/joystick no celular, sempre
+   com largura limitada e texto quebrando em linhas. */
+#streaming {
+  top: calc(118px + env(safe-area-inset-top)); bottom: auto;
+  max-width: min(46vw, 520px);
+  white-space: normal; text-align: center; line-height: 1.3;
+}
+@media (max-width: 760px) {
+  #streaming {
+    top: auto;
+    bottom: calc(224px + env(safe-area-inset-bottom));
+    max-width: min(62vw, 340px);
+  }
+  body.aerial-mode #streaming {
+    top: auto;
+    bottom: calc(224px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #streaming, body.aerial-mode #streaming {
+    top: auto;
+    bottom: calc(128px + env(safe-area-inset-bottom));
+    max-width: min(44vw, 420px);
+  }
+}
+
+/* Refino 9 — guia do botão Entrar (gameplay.ts): aparece só
+   quando o clique não teria efeito, explicando distância/
+   direção. Mesmo vidro do prompt, borda âmbar; nunca sobre
+   prompt/chip/créditos. */
+#interact-guide {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(170px + env(safe-area-inset-bottom)); z-index: 9;
+  max-width: min(92vw, 460px); padding: 10px 16px;
+  border-radius: 16px; text-align: center; line-height: 1.35;
+  background: rgba(23,54,93,.95); color: #fff; font-weight: 700;
+  font-size: 14px; border: 2px solid #f2c230;
+  box-shadow: 0 10px 28px rgba(20,40,70,.4); pointer-events: none;
+}
+#interact-guide[hidden] { display: none; }
+@media (max-width: 760px) {
+  #interact-guide {
+    top: calc(222px + env(safe-area-inset-top)); bottom: auto;
+    font-size: 13px; padding: 9px 14px;
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #interact-guide {
+    top: calc(124px + env(safe-area-inset-top)); bottom: auto;
+    max-width: min(62vw, 460px);
+  }
+}
+#car-chip.guide-flash {
+  outline: 3px solid #f2c230; outline-offset: 2px;
+}
+
+/* Refino 10 — vista aérea legível no A56 (screenshots 26/12
+   15:53): ponto laranja da pílula some na vista aérea (pílula
+   deslocada pela colisão fazia o ponto pousar sobre o texto de
+   outro rótulo), pílula menor, e barra de ações em UMA fileira
+   compacta com margem segura — antes Mapa inteiro/Descer aqui/
+   Norte/Voltar ao avatar ocupavam ~1/5 da altura da tela. A
+   toolbar cortada na direita é chrome do preview da Vercel,
+   não do app; os controles próprios mantêm 8px de margem. */
+body.aerial-mode .label::after { display: none; }
+body.aerial-mode .label {
+  padding: 2px 7px; font-size: 10.5px;
+  background: rgba(255,255,255,.94);
+  box-shadow: 0 1px 6px rgba(20,40,70,.22);
+}
+#aerial-bar {
+  display: none;
+  left: 50%; right: auto; transform: translateX(-50%);
+  width: min(640px, calc(100vw - 16px));
+  bottom: calc(46px + env(safe-area-inset-bottom));
+  gap: 6px; flex-wrap: nowrap;
+}
+body.aerial-mode #aerial-bar { display: flex; }
+#aerial-bar button {
+  flex: 1 1 0; min-width: 0; min-height: 44px;
+  padding: 6px 4px; font-size: 12.5px; line-height: 1.15;
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  #aerial-bar {
+    left: 8px; right: 8px; transform: none; width: auto;
+    bottom: calc(44px + env(safe-area-inset-bottom));
+  }
+  #aerial-bar button { min-height: 44px; padding: 5px 3px; font-size: 11.5px; }
+  body.aerial-mode #streaming {
+    bottom: calc(102px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #aerial-bar { bottom: calc(40px + env(safe-area-inset-bottom)); }
+  #aerial-bar button { min-height: 40px; font-size: 12px; }
+  body.aerial-mode #streaming {
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+}

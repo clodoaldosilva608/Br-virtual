@@ -75,3 +75,19 @@ com palavra específica do dono.
    do HUD, NPC crível sem cor de brinquedo, carro em proporção real
    e sombra de contato legível. Detalhe em `docs/REFINO-8.md`;
    prova é preview + A56 antes de expandir.
+
+9. **Refino 9 (26/12, prova mobile/desktop)**: Acelerar/HUD íntegros,
+   cluster/volante/mãos legíveis, Entrar com guia, spawn/saída seguros,
+   carro externo fechado, rótulos deduplicados, noite legível, pés e
+   sombra assentados, telhados sem ápice/sobreposição, cunhas verdes
+   recortadas e placas maiores. Detalhe em `docs/REFINO-9.md`; sem
+   deploy até teste A56 do Refino 8 e palavra para próximo preview.
+
+10. **Refino 10 (26/12, screenshots A56 15:53)**: vista aérea com
+    densidade de rótulos por zoom (níveis 0/1/2 + teto por faixa/
+    tela, ponto laranja fora da vista aérea e dentro da colisão a
+    pé), placa branca ao sul corrigida na causa (fade de borda e
+    saia por contexto escuro com manchas, disco manchado com névoa
+    só no horizonte, mar mais profundo) e barra aérea em uma
+    fileira de 44 px. Detalhe em `docs/REFINO-10.md`; sem deploy
+    até palavra do dono para preview único Refino 9+10.
