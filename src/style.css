@@ -547,3 +547,92 @@ body.hud-collapsed h1 { font-size: clamp(17px, 3vw, 24px); }
   body.hud-collapsed h1 { font-size: 16px; }
   #btn-aerial { padding: 10px 14px; font-size: 15px; }
 }
+
+/* Correcao 25/12 (screenshots do dono no A56): controles do carro
+   sem sobreposicao no retrato, botoes proporcionais, card de
+   instrucoes menor e fileira de atalhos sem cortar o 1o item. */
+#landmarks {
+  mask-image: linear-gradient(90deg, black, black calc(100% - 18px), transparent);
+  scroll-padding-left: 8px;
+}
+@media (pointer: coarse) and (max-width: 760px) {
+  #prompt {
+    top: calc(104px + env(safe-area-inset-top));
+    max-width: min(92vw, 340px);
+    font-size: 12px; line-height: 1.25; padding: 7px 12px;
+  }
+  body.car-mode #car-controls .car-steer {
+    left: 8px; gap: 8px;
+    bottom: calc(118px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-steer button {
+    width: 56px; height: 56px; font-size: 22px;
+  }
+  body.car-mode #car-controls .car-handbrake {
+    width: 60px; height: 60px; font-size: 11.5px; line-height: 1.15;
+    bottom: calc(118px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals {
+    right: 8px; gap: 8px;
+    bottom: calc(118px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #car-controls .car-pedals button {
+    width: 62px; height: 76px; border-radius: 18px; font-size: 12.5px;
+  }
+  body.car-mode #car-controls .car-pedals .pedal-gas { height: 88px; }
+  /* Velocimetro acima dos pedais, sem cobrir Sair/Interior. */
+  body.car-mode #speed {
+    right: 12px;
+    bottom: calc(216px + env(safe-area-inset-bottom));
+  }
+  body.car-mode #touch-actions {
+    bottom: calc(292px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Refino 4: rotulo de bairro legivel (contraste, sem reticencias)
+   e chips sem corte do primeiro/ultimo item. */
+.label {
+  background: rgba(255,255,255,.96);
+  border: 1px solid rgba(23,54,93,.28);
+  color: #12325c;
+  font-weight: 800;
+  box-shadow: 0 3px 12px rgba(15,35,65,.32);
+  max-width: min(78vw, 280px);
+  overflow: visible;
+  text-overflow: clip;
+}
+#landmarks {
+  mask-image: none;
+  padding-left: 8px;
+  padding-right: 8px;
+  scroll-padding-inline: 8px;
+}
+#landmarks button:last-child { margin-right: 2px; }
+
+/* Refino 6: som opcional dentro do painel, sem cobrir controles. */
+.sound-row { align-items: center; }
+.sound-volume {
+  display: flex !important; grid-template-columns: auto 1fr;
+  align-items: center; gap: 8px; flex: 1 1 130px; min-width: 0;
+}
+.sound-volume input {
+  width: 100%; min-width: 64px; padding: 0; accent-color: #d94f26;
+}
+@media (max-width: 760px) {
+  .sound-row button { min-height: 44px; }
+  .sound-volume input { min-height: 44px; }
+}
+
+/* Refino 7: horario/qualidade no painel existente, sem nova camada
+   sobre joystick/pedais/chips. */
+.environment-row { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.panel-select { display: grid; gap: 5px; font-size: 12px; font-weight: 800; }
+.panel-select select {
+  width: 100%; min-height: 44px; border-radius: 12px;
+  border: 1px solid #cfd9e6; background: white; color: #17365d;
+  font: inherit; font-size: 13px; padding: 8px 10px;
+}
+@media (max-width: 760px) {
+  .panel-select select { min-height: 48px; font-size: 16px; }
+}

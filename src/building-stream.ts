@@ -90,6 +90,15 @@ export class BuildingStream {
     this.batchSize = options.batchSize ?? 90;
   }
 
+  /** Refino 7: raio completo acompanha a qualidade sem reiniciar. */
+  setFullRadius(fullRadius: number): void {
+    this.options.fullRadius = fullRadius;
+    this.options.downgradeRadius = Math.max(
+      this.options.downgradeRadius, fullRadius + 320,
+    );
+    this.lastPlanAt = 0;
+  }
+
   /** Agrupa prédios por tile. Tile já construído é marcado p/ refazer. */
   addBuildings(buildings: Building[]): void {
     for (const building of buildings) {

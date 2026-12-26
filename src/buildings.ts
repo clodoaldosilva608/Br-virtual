@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { derivePbr, type PbrOptions } from "./materials";
+import { currentArtificialLight, registerNightUniform } from "./daylight";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export type Vec2 = [number, number];
@@ -80,13 +82,19 @@ const TRIM_WHITE = new THREE.Color(0xf7f3e8);
 const TRIM_DARK = [0x24466b, 0x1f5c46, 0x6b4232].map((c) => new THREE.Color(c));
 const PLINTHS = [0x8a8378, 0x7a5a44, 0x6e6257].map((c) => new THREE.Color(c));
 
+// Refino 4: bairro comum nao e so bege palido (o eixo lia lavado
+// contra a camada antiga). Quentes, cinzas e cores de bairro
+// dessaturadas entram na mesma paleta dos dois lados da costura.
 const MODERN_WALLS = [
   0xf2ede2, 0xe8dfce, 0xdfe5e8, 0xe6d5c3, 0xd9e2d0,
-  0xead9d9, 0xf6e7c8, 0xd7dee6,
+  0xead9d9, 0xf6e7c8, 0xd7dee6, 0xe3c9a8, 0xc9d4c5,
+  0xd8c7b8, 0xbccbd4, 0xe8d8b0, 0xd4b8a6,
 ].map((c) => muted(c));
 
 // Terracota do dossiê: base/clara/escura + musgo raro.
-const ROOFS = [0xb4552f, 0xc96f3e, 0x8f3f26, 0xb4552f, 0xc96f3e, 0x6e6b4a]
+// Telha sem medicao de orto aproxima da media medida (mais
+// marrom/cinza, menos laranja de desenho).
+const ROOFS = [0xa85a38, 0xb96f45, 0x8a4a30, 0xa85a38, 0x9c6a4a, 0x6e6b4a]
   .map((c) => muted(c));
 const RIDGE = new THREE.Color(0x7c3a24);
 const SHUTTERS = [0x1e5b43, 0x26547c, 0x5c3a28, 0x7a2e2e, 0xf4efe3]
@@ -241,7 +249,10 @@ class MeshBuilder {
   }
 }
 
-interface SurfaceTexture { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
+interface SurfaceTexture {
+  map: THREE.CanvasTexture; bump: THREE.CanvasTexture;
+  rough: THREE.CanvasTexture; normal?: THREE.CanvasTexture;
+}
 
 function seededRandom(seedStart: number): () => number {
   let seed = seedStart;
@@ -254,6 +265,7 @@ function seededRandom(seedStart: number): () => number {
 function makeTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+  pbr: PbrOptions = { roughDark: 0.80, roughLight: 0.97 },
 ): SurfaceTexture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -267,7 +279,8 @@ function makeTexture(
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.anisotropy = typeof window !== "undefined" &&
     window.matchMedia("(pointer: coarse)").matches ? 2 : 4;
-  return { map, bump };
+  const derived = derivePbr(canvas, pbr);
+  return { map, bump, rough: derived.rough, normal: derived.normal };
 }
 
 /**
@@ -340,7 +353,7 @@ function tileTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 12},${shade - 26},0.5)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  });
+  }, { roughDark: 0.62, roughLight: 0.94, normalStrength: 2.4 });
 }
 
 /**
@@ -413,7 +426,7 @@ function stuccoTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 6},${shade - 18},0.55)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  });
+  }, { roughDark: 0.72, roughLight: 0.97, normalStrength: 1.2 });
 }
 
 /** Atlas de esquadria: metade veneziana (lamelas), metade porta
@@ -476,7 +489,7 @@ function joineryTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 5},${shade - 14},0.4)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  });
+  }, { roughDark: 0.48, roughLight: 0.82, normalStrength: 1.0 });
 }
 
 interface Edge {
@@ -613,6 +626,23 @@ function facadeArchBand(
   }
 }
 
+/**
+ * Janela barata de lateral/fundo (Refino 4): recesso + vidro +
+ * peitoril = 6 triangulos, sem moldura/arco. Ritmo tipico
+ * declarado, como o restante do detalhe fora do nucleo.
+ */
+function sideWindow(
+  details: MeshBuilder, glazing: MeshBuilder, edge: Edge,
+  along: number, wy0: number, wy1: number,
+  trim: THREE.Color, glassBottom: THREE.Color, glassTop: THREE.Color,
+  dark: boolean,
+): void {
+  facadeQuad(details, edge, along, wy0 - 0.04, wy1 + 0.04, 1.08, 0.05, RECESS);
+  facadeQuadGrad(glazing, edge, along, wy0, wy1, 0.94, 0.075,
+    dark ? RECESS : glassBottom, dark ? RECESS : glassTop);
+  facadeQuad(details, edge, along, wy0 - 0.15, wy0 - 0.05, 1.24, 0.13, trim);
+}
+
 export interface BuildBuildingsOptions {
   /** Grade de vias pré-computada (streaming por tile reutiliza). */
   roadGrid?: RoadGrid;
@@ -728,7 +758,11 @@ export function buildBuildings(
       wallColor = MODERN_WALLS[
         Math.floor(seeded(building.id) * MODERN_WALLS.length)
       ].clone();
-      wallColor.offsetHSL(0, 0, (seeded(building.id, 10) - 0.5) * 0.04);
+      wallColor.offsetHSL(
+        (seeded(building.id, 17) - 0.5) * 0.02,
+        (seeded(building.id, 18) - 0.5) * 0.06,
+        (seeded(building.id, 10) - 0.5) * 0.05,
+      );
       trim = TRIM_WHITE;
       plinthColor = PLINTH;
     }
@@ -930,23 +964,38 @@ export function buildBuildings(
       // medidas do LiDAR; o ritmo de vaos e tipico declarado, sem
       // fonte casa a casa (ver docs/REFINO-3.md).
       const derivedFloors = Math.max(1, Math.round(wallHeight / 3.0));
+      // Refino 4: lateral/fundo tambem ganha janela barata, com
+      // teto por predio para o lote completo nao explodir no A56.
+      let derivedSideWindows = 0;
       for (const edge of edges) {
         const isFront = edge === front;
-        if (!isFront && distanceToRoad(grid, edge.mid[0], edge.mid[1]) > 11) {
-          continue;
-        }
+        const streetFacing =
+          distanceToRoad(grid, edge.mid[0], edge.mid[1]) <= 11;
         if (edge.length < 3.4) continue;
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.32,
           wallTop - 0.04, edge.length, 0.07, trim);
         facadeQuadGrad(details, edge, edge.length / 2, bottom - 0.05,
           base + 0.55, edge.length, 0.05,
           plinthColor.clone().multiplyScalar(0.45), plinthColor);
-        const slots = Math.max(1, Math.floor((edge.length - 1.4) / 3.4));
+        const slots = Math.max(1, Math.floor(
+          (edge.length - 1.4) / (isFront || streetFacing ? 3.4 : 4.8),
+        ));
         for (let sIdx = 0; sIdx < slots; sIdx++) {
           const along = ((sIdx + 0.5) / slots) * edge.length;
           const centerSlot = Math.abs(along - edge.length / 2) < 1.7;
           for (let floor = 0; floor < derivedFloors; floor++) {
             const floorBase = base + floor * (wallHeight / derivedFloors);
+            if (!isFront && !streetFacing) {
+              if (derivedSideWindows >= 12) continue;
+              const sy0 = floorBase + (floor === 0 ? 1.0 : 0.8);
+              const sy1 = Math.min(sy0 + 1.3, wallTop - 0.6);
+              if (sy1 - sy0 < 0.6) continue;
+              sideWindow(details, glazing, edge, along, sy0, sy1,
+                trim, glassBottom, glassTop,
+                seeded(building.id + sIdx * 41 + floor * 103, 33) > 0.88);
+              derivedSideWindows++;
+              continue;
+            }
             if (floor === 0 && isFront && centerSlot) {
               facadeQuad(details, edge, along, base + 0.02, base + 2.25,
                 1.15, 0.06, RECESS);
@@ -1027,12 +1076,32 @@ export function buildBuildings(
     // tiras (recesso de verdade atrás dela), vidro no builder de
     // vidro, veneziana/porta almofadada no builder de esquadria.
     const floors = Math.max(1, Math.round(wallHeight / 3.1));
+    let sideWindows = 0;
     for (const edge of edges) {
       if (edge.length < 3.2) continue;
       const isFront = edge === front;
-      // Detalhe completo no núcleo histórico; no entorno, só a fachada
-      // da rua ganha portas/janelas (performance no celular).
-      if (!historic && !isFront) continue;
+      // Refino 4: fora do nucleo, lateral/fundo ganha janela
+      // barata (6 tris) com teto por predio; fachada da rua e
+      // nucleo historico seguem com detalhe completo abaixo.
+      if (!historic && !isFront) {
+        if (sideWindows >= 16) continue;
+        const sideFloors = Math.max(1, Math.round(wallHeight / 3.1));
+        const sideSlots = Math.max(1, Math.floor((edge.length - 1.6) / 4.8));
+        for (let sIdx = 0; sIdx < sideSlots && sideWindows < 16; sIdx++) {
+          const along = ((sIdx + 0.5) / sideSlots) * edge.length;
+          for (let floor = 0; floor < sideFloors && sideWindows < 16; floor++) {
+            const floorBase = base + floor * (wallHeight / sideFloors);
+            const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
+            const wy1 = Math.min(wy0 + 1.35, wallTop - 0.75);
+            if (wy1 - wy0 < 0.65) continue;
+            sideWindow(details, glazing, edge, along, wy0, wy1,
+              trim, glassBottom, glassTop,
+              seeded(building.id + sIdx * 43 + floor * 107, 35) > 0.88);
+            sideWindows++;
+          }
+        }
+        continue;
+      }
       const slots = Math.max(
         1, Math.floor((edge.length - 1.6) / (historic ? 2.9 : 3.6)),
       );
@@ -1146,12 +1215,15 @@ export function buildBuildings(
     const stucco = stuccoTexture();
     stucco.map.repeat.set(0.12, 0.12);
     stucco.bump.repeat.set(0.12, 0.12);
+    stucco.rough.repeat.set(0.12, 0.12);
+    stucco.normal?.repeat.set(0.12, 0.12);
     const walls = new THREE.Mesh(
       mergeGeometries(wallGeometries, false)!,
       new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 0.94,
-        map: stucco.map, bumpMap: stucco.bump, bumpScale: 0.55,
-        roughnessMap: stucco.bump, envMapIntensity: 0.32,
+        vertexColors: true, roughness: 1,
+        map: stucco.map, bumpMap: stucco.bump, bumpScale: 0.3,
+        normalMap: stucco.normal, normalScale: new THREE.Vector2(0.5, 0.5),
+        roughnessMap: stucco.rough, envMapIntensity: 0.26,
       }),
     );
     walls.name = "walls";
@@ -1161,9 +1233,10 @@ export function buildBuildings(
   }
   const tile = tileTexture();
   const roofsMesh = roofs.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.9,
-    map: tile.map, bumpMap: tile.bump, bumpScale: 0.85,
-    roughnessMap: tile.bump, envMapIntensity: 0.38,
+    vertexColors: true, roughness: 1,
+    map: tile.map, bumpMap: tile.bump, bumpScale: 0.45,
+    normalMap: tile.normal, normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: tile.rough, envMapIntensity: 0.30,
     side: THREE.DoubleSide,
   }));
   roofsMesh.name = "roofs";
@@ -1176,19 +1249,49 @@ export function buildBuildings(
   if (detailsMesh.geometry.index && detailsMesh.geometry.index.count) group.add(detailsMesh);
   // Vidro fundido separado: reflexo de céu (env) e roughness
   // baixa, sem contaminar os detalhes foscos.
-  const glazingMesh = glazing.build(new THREE.MeshPhysicalMaterial({
-    vertexColors: true, roughness: 0.06, metalness: 0,
-    clearcoat: 1, clearcoatRoughness: 0.08,
-    envMapIntensity: 1.7, side: THREE.DoubleSide,
-  }));
+  const glazingMaterial = new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.08, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.10,
+    envMapIntensity: 1.35, side: THREE.DoubleSide,
+    emissive: 0xffb45e, emissiveIntensity: 1,
+  });
+  // Refino 7: parte das janelas acende a noite. Hash pela posicao
+  // mundial da celula (fachada/pavimento), sem geometria nova e
+  // sem acender a cidade inteira como vitrine.
+  glazingMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uNight = { value: currentArtificialLight() };
+    glazingMaterial.userData.nightUniform = shader.uniforms.uNight;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>",
+        "#include <common>\nvarying vec3 vNightWorld;")
+      .replace("#include <begin_vertex>",
+        "#include <begin_vertex>\nvNightWorld = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>",
+        `#include <common>
+         uniform float uNight;
+         varying vec3 vNightWorld;
+         float nightHash(vec3 p) {
+           return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+         }`)
+      .replace("#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+         vec3 nightCell = floor(vec3(vNightWorld.x / 3.1,
+           vNightWorld.y / 2.9, vNightWorld.z / 3.1));
+         float litWindow = step(nightHash(nightCell), 0.38);
+         totalEmissiveRadiance *= uNight * litWindow * 0.85;`);
+  };
+  registerNightUniform(glazingMaterial);
+  const glazingMesh = glazing.build(glazingMaterial);
   glazingMesh.castShadow = false;
   glazingMesh.name = "glazing";
   if (glazingMesh.geometry.index && glazingMesh.geometry.index.count) group.add(glazingMesh);
   const joineryTex = joineryTexture();
   const joineryMesh = joinery.build(new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.66, side: THREE.DoubleSide,
-    map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.4,
-    roughnessMap: joineryTex.bump, envMapIntensity: 0.45,
+    vertexColors: true, roughness: 1, side: THREE.DoubleSide,
+    map: joineryTex.map, bumpMap: joineryTex.bump, bumpScale: 0.25,
+    normalMap: joineryTex.normal, normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: joineryTex.rough, envMapIntensity: 0.38,
   }));
   joineryMesh.castShadow = false;
   joineryMesh.name = "joinery";
@@ -1360,6 +1463,72 @@ function addCross(
  * vira leque até o ápice em vez de quatro águas com cumeeira.
  */
 let volumeMaterial: THREE.MeshStandardMaterial | null = null;
+let facadeAtlas: THREE.CanvasTexture | null = null;
+
+/**
+ * Atlas procedural de fachada do impostor (Refino 4): um vao por
+ * celula de 3,2 x 3,0 m desenhado em canvas compartilhado
+ * (512x256, ~0,5 MB de GPU, 0 triangulo/draw call novo). A faixa
+ * direita e lisa (telhado, via UV sentinela v<0 no shader).
+ * A cor do vertice tinge a parede; janela nasce escura no atlas.
+ */
+function facadeAtlasTexture(): THREE.CanvasTexture {
+  if (facadeAtlas) return facadeAtlas;
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#f4f1ea";
+  ctx.fillRect(0, 0, 512, 256);
+  // Grao/sujeira leve da parede.
+  let seed = 777;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 2600; i++) {
+    const shade = 205 + Math.floor(random() * 45);
+    ctx.fillStyle = `rgba(${shade},${shade - 6},${shade - 18},0.35)`;
+    ctx.fillRect(random() * 384, random() * 256, 2, 2);
+  }
+  // Rodape e cinta do pavimento.
+  ctx.fillStyle = "rgba(90,82,72,0.55)";
+  ctx.fillRect(0, 238, 384, 18);
+  ctx.fillStyle = "rgba(255,255,255,0.65)";
+  ctx.fillRect(0, 0, 384, 7);
+  // Vao: recesso, moldura, vidro com reflexo e peitoril.
+  const wx = 128, wy = 62, ww = 128, wh = 138;
+  ctx.fillStyle = "#2a3136";
+  ctx.fillRect(wx - 10, wy - 10, ww + 20, wh + 20);
+  ctx.fillStyle = "#e9e4d8";
+  ctx.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
+  const glass = ctx.createLinearGradient(0, wy, 0, wy + wh);
+  glass.addColorStop(0, "#5d7d8c");
+  glass.addColorStop(0.45, "#2e414c");
+  glass.addColorStop(1, "#1d2a32");
+  ctx.fillStyle = glass;
+  ctx.fillRect(wx, wy, ww, wh);
+  ctx.fillStyle = "rgba(220,238,248,0.28)";
+  ctx.beginPath();
+  ctx.moveTo(wx + 12, wy + wh);
+  ctx.lineTo(wx + 62, wy);
+  ctx.lineTo(wx + 92, wy);
+  ctx.lineTo(wx + 42, wy + wh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#e9e4d8";
+  ctx.fillRect(wx + ww / 2 - 3, wy, 6, wh);
+  ctx.fillRect(wx, wy + wh * 0.52, ww, 6);
+  ctx.fillRect(wx - 14, wy + wh + 8, ww + 28, 10);
+  ctx.fillStyle = "rgba(30,34,36,0.45)";
+  ctx.fillRect(wx - 10, wy + wh + 18, ww + 20, 8);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  facadeAtlas = texture;
+  return texture;
+}
 
 export function buildBuildingVolumes(
   buildings: Building[],
@@ -1367,11 +1536,16 @@ export function buildBuildingVolumes(
 ): THREE.Mesh {
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   let vertex = 0;
-  const pushVert = (x: number, y: number, z: number, c: THREE.Color): number => {
+  const pushVert = (
+    x: number, y: number, z: number, c: THREE.Color,
+    u = 0, v = -1,
+  ): number => {
     positions.push(x, y, z);
     colors.push(c.r, c.g, c.b);
+    uvs.push(u, v);
     return vertex++;
   };
 
@@ -1423,6 +1597,11 @@ export function buildBuildingVolumes(
       wallColor = MODERN_WALLS[
         Math.floor(seeded(building.id) * MODERN_WALLS.length)
       ].clone();
+      wallColor.offsetHSL(
+        (seeded(building.id, 17) - 0.5) * 0.02,
+        (seeded(building.id, 18) - 0.5) * 0.06,
+        (seeded(building.id, 10) - 0.5) * 0.05,
+      );
     }
     const roofColor = building.roof
       ? new THREE.Color(building.roof)
@@ -1439,17 +1618,27 @@ export function buildBuildingVolumes(
     const bottomRing: number[] = [];
     const topRing: number[] = [];
     const roofRing: number[] = [];
-    for (const [x, z] of polygon) {
-      bottomRing.push(pushVert(x, bottom, z, wallBottom));
+    // UV do atlas: u anda pelo perimetro (1 vao a cada 3,2 m),
+    // v sobe por pavimento (3,0 m). Telhado usa sentinela v=-1.
+    const wallUvTop = Math.max(0.35, (wallTop - base) / 3.0);
+    let perimeterU = seeded(building.id, 41);
+    const ringU: number[] = [];
+    for (let i = 0; i < n; i++) {
+      ringU.push(perimeterU);
+      const q = polygon[(i + 1) % n];
+      perimeterU += Math.hypot(q[0] - polygon[i][0], q[1] - polygon[i][1]) / 3.2;
     }
+    polygon.forEach(([x, z], i) => {
+      bottomRing.push(pushVert(x, bottom, z, wallBottom, ringU[i], 0));
+    });
+    polygon.forEach(([x, z], i) => {
+      topRing.push(pushVert(x, wallTop, z, wallColor, ringU[i], wallUvTop));
+    });
     for (const [x, z] of polygon) {
-      topRing.push(pushVert(x, wallTop, z, wallColor));
-    }
-    for (const [x, z] of polygon) {
-      roofRing.push(pushVert(x, wallTop + 0.05, z, roofColor));
+      roofRing.push(pushVert(x, wallTop + 0.05, z, roofColor, 0.875, -1));
     }
     const apex = pushVert(
-      centroid[0], wallTop + roofHeight, centroid[1], roofColor,
+      centroid[0], wallTop + roofHeight, centroid[1], roofColor, 0.875, -1,
     );
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
@@ -1464,6 +1653,8 @@ export function buildBuildingVolumes(
   geometry.setAttribute(
     "position", new THREE.Float32BufferAttribute(positions, 3),
   );
+  // UV em half-float: metade da memoria do Float32 no impostor.
+  geometry.setAttribute("uv", new THREE.Float16BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   // Atributos compactos (18 B/vértice): o impostor do mapa inteiro
@@ -1475,7 +1666,42 @@ export function buildBuildingVolumes(
       // isto metade das paredes do impostor sumiria de fora.
       vertexColors: true, roughness: 0.95, envMapIntensity: 0.3,
       side: THREE.DoubleSide,
+      map: facadeAtlasTexture(),
     });
+    // Atlas: parede amostra a faixa de vao (u/v fracionados),
+    // telhado (v sentinela < 0) amostra a faixa lisa.
+    volumeMaterial.emissive.setHex(0xffb45e);
+    volumeMaterial.emissiveIntensity = 1;
+    volumeMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uNight = { value: currentArtificialLight() };
+      volumeMaterial!.userData.nightUniform = shader.uniforms.uNight;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>",
+          `#include <common>
+           uniform float uNight;
+           float atlasNightHash(vec2 p) {
+             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+           }`)
+        .replace(
+          "#include <map_fragment>",
+          `#ifdef USE_MAP
+            vec2 atlasUv = vMapUv.y < -0.5
+              ? vec2(0.875, 0.5)
+              : vec2(fract(vMapUv.x) * 0.75, fract(vMapUv.y));
+            diffuseColor *= texture2D(map, atlasUv);
+          #endif`,
+        )
+        .replace("#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>
+           vec2 atlasCell = floor(vMapUv);
+           vec2 atlasFrac = vec2(fract(vMapUv.x) * 0.75, fract(vMapUv.y));
+           float windowMask = step(0.25, atlasFrac.x) *
+             step(atlasFrac.x, 0.50) * step(0.20, atlasFrac.y) *
+             step(atlasFrac.y, 0.76) * step(-0.5, vMapUv.y);
+           float litAtlas = step(atlasNightHash(atlasCell), 0.36);
+           totalEmissiveRadiance *= uNight * windowMask * litAtlas * 0.75;`);
+    };
+    registerNightUniform(volumeMaterial);
   }
   const mesh = new THREE.Mesh(geometry, volumeMaterial);
   mesh.name = "volumes";

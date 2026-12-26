@@ -4,7 +4,8 @@ import "./style.css";
 import type { Building, Road } from "./buildings";
 import { BuildingStream } from "./building-stream";
 import {
-  buildStreets, buildVegetation, buildStreetLights, createSky,
+  buildStreets, buildVegetation, buildStreetLights, buildStreetFurniture,
+  createSky,
   roadGradePoints, ROAD_CROSSFALL, WALK_CROSSFALL,
 } from "./streets";
 import {
@@ -13,9 +14,12 @@ import {
   pointInPolygon, GROUP_COLORS, GROUP_LABELS,
   type Avatar, type Enterable,
 } from "./gameplay";
-import { loadCarModel, loadHeroModel } from "./models";
 import { TileWorld } from "./tiles";
-import { buildLife } from "./life";
+import { derivePbr } from "./materials";
+import {
+  applyDaylight, daylightState,
+  type DaylightMode, type DaylightState,
+} from "./daylight";
 
 type Vec2 = [number, number];
 type Vec3 = [number, number, number];
@@ -95,16 +99,63 @@ function setLoading(pct: number, text: string): void {
 }
 const yieldFrame = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+/**
+ * Download JSON com progresso real de bytes (Refino 7). Sem
+ * Content-Length, mostra MB baixados sem inventar porcentagem do
+ * arquivo; a barra usa a faixa da fase e nunca anda para tras.
+ */
+const bootWarnings: string[] = [];
+async function fetchJsonProgress<T>(
+  url: string, fromPct: number, toPct: number, label: string,
+): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`${url}: HTTP ${response.status}`);
+  }
+  const total = Number(response.headers.get("content-length")) || 0;
+  if (!response.body) {
+    setLoading(toPct, label);
+    return (await response.json()) as T;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+    const mb = (received / 1048576).toFixed(1).replace(".", ",");
+    if (total > 0) {
+      const ratio = Math.min(1, received / total);
+      setLoading(
+        fromPct + (toPct - fromPct) * ratio,
+        `${label} ${Math.round(ratio * 100)}% (${mb} MB)`,
+      );
+    } else {
+      setLoading(fromPct, `${label} ${mb} MB baixados`);
+    }
+  }
+  text += decoder.decode();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`${url}: JSON invalido ou truncado`);
+  }
+}
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.04; // Refino 5: sol alto sem estourar branco
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xcfeaf2);
 // Reflexo ambiente vindo do céu do próprio mundo (PMREM da cúpula
 // de createSky + disco de chão quente): vidro, pintura do carro e
 // cromados refletem azul de céu e terracota, não um quarto genérico.
-const SUN_DIRECTION = new THREE.Vector3(0.78, 0.82, -0.38).normalize();
+// Refino 5: sol alto de Recife (~56 graus), sombra curta e legivel.
+const SUN_DIRECTION = new THREE.Vector3(0.62, 1.02, -0.30).normalize();
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
@@ -117,7 +168,7 @@ const SUN_DIRECTION = new THREE.Vector3(0.78, 0.82, -0.38).normalize();
   ground.position.y = -8;
   envScene.add(ground);
   scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  scene.environmentIntensity = 0.42;
+  scene.environmentIntensity = 0.36;
   pmrem.dispose();
 }
 // Haze litoral leve (dossiê): ar limpo no sítio, azulado só na
@@ -154,11 +205,12 @@ controls.enabled = false;
 controls.target.set(0, 35, 80);
 
 // Hemisfério contido: sombra azulada sem lavar o contraste do sol.
-scene.add(new THREE.HemisphereLight(0xbfe3f2, 0x8a7a63, 0.5));
+const hemisphere = new THREE.HemisphereLight(0xbfe3f2, 0x8a7a63, 0.42);
+scene.add(hemisphere);
 // Sol da manhã vindo do mar (leste), como em Olinda.
 const skyMesh = createSky(SUN_DIRECTION);
 scene.add(skyMesh);
-const sun = new THREE.DirectionalLight(0xfff1d6, 3.6);
+const sun = new THREE.DirectionalLight(0xfff1d6, 3.35);
 sun.castShadow = true;
 // Sombra nítida só ao redor da câmera: a caixa de sombra acompanha o
 // alvo (ver animate) em vez de cobrir o mapa inteiro borrada.
@@ -177,6 +229,19 @@ sun.shadow.normalBias = 0.06;
 sun.shadow.radius = 2;
 scene.add(sun);
 scene.add(sun.target);
+
+// Refino 7: nasce no horario real do aparelho (declarado no painel);
+// o dono pode fixar amanhecer/dia/entardecer/noite sem recarregar.
+let daylightMode: DaylightMode = "auto";
+let daylight: DaylightState = daylightState(daylightMode);
+const refreshDaylight = (): void => {
+  daylight = daylightState(daylightMode);
+  SUN_DIRECTION.copy(daylight.lightDirection);
+  applyDaylight(daylight, {
+    renderer, scene, sky: skyMesh, sun, hemisphere,
+  });
+};
+refreshDaylight();
 
 function buildTerrain(world: World): THREE.Mesh {
   const t = world.terrain!;
@@ -211,9 +276,14 @@ function buildTerrain(world: World): THREE.Mesh {
   const seabed = new THREE.Color(0x39585a);
   const wetSand = new THREE.Color(0xcbb489);
   const sand = new THREE.Color(0xe0cda3);
-  const grass = new THREE.Color(0x74945c);
-  const urban = new THREE.Color(0x8d9182);
-  const lot = new THREE.Color(0x7c8a66); // quintal/terreno baldio
+  const grass = new THREE.Color(0x718f5b);
+  // Refino 4: chao urbano quente/cinzento dos dois lados da costura
+  // (antes o oeste lia verde-azulado e a faixa vertical da camada
+  // antiga aparecia na vista aerea).
+  const urban = new THREE.Color(0x96917f);
+  const lot = new THREE.Color(0x828a68); // quintal/terreno baldio
+  const block = new THREE.Color(0xa29a86); // quadra edificada gasta
+  const mangrove = new THREE.Color(0x5d7d5c); // mangue/estuario
   const hill = new THREE.Color(0x5f8552);
   const rock = new THREE.Color(0x8a7a68);
   const haze = new THREE.Color(0xaec6c4);
@@ -275,11 +345,18 @@ function buildTerrain(world: World): THREE.Mesh {
       color = sand.clone().lerp(grass, Math.max(0, patch - 0.45) * 1.1);
     } else if (h > 38) {
       color = hill.clone().lerp(grass, 0.3 + patch * 0.3);
+    } else if (h < 1.35 && slope < 0.12 && wx < 250) {
+      // Terra baixa de estuario/mangue (sul/oeste): verde molhado
+      // continuo, sem virar praia nem quadra cinza.
+      color = mangrove.clone().lerp(lot, patch * 0.45);
     } else {
-      // Chao urbano: cinza quente <-> quintal verde por mancha,
-      // mais verde subindo o morro.
+      // Chao urbano: quadra gasta <-> quintal verde por mancha,
+      // mais verde subindo o morro. Em terra baixa plana predomina
+      // a quadra (tecido edificado), dos dois lados da costura.
+      const flatUrban = h < 14 && slope < 0.18 ? 0.55 : 0.25;
       color = urban.clone()
-        .lerp(lot, patch * 0.75)
+        .lerp(block, flatUrban * (0.45 + patch * 0.55))
+        .lerp(lot, patch * 0.55)
         .lerp(grass, Math.min(0.42, h / 70) * (0.4 + patch * 0.6));
     }
     if (slope > 0.55 && h > 1.6) {
@@ -287,15 +364,18 @@ function buildTerrain(world: World): THREE.Mesh {
     }
     // Variacao fina por vertice (celula de 13 m nao vira xadrez:
     // amplitude pequena, so para a luz nao ler superficie lisa).
-    const jitter = 0.94 + hash2(col * step, row * step) * 0.12;
+    // Jitter suave por ruido (o hash por vertice virava listra/
+    // xadrez aliasado no canto da vista aerea).
+    const jitter = 0.965 + noise2(wx, wz, 30) * 0.07;
     color.multiplyScalar(jitter);
     // Borda do mapa: desbota para a cor da neblina nos ultimos
     // ~320 m, casando com o disco distante e o mar.
     const edgeDist = Math.min(
       wx - t.minX, t.maxX - wx, wz - t.minZ, t.maxZ - wz,
     );
-    if (edgeDist < 320) {
-      color.lerp(haze, (1 - Math.max(0, edgeDist) / 320) * 0.72);
+    if (edgeDist < 560) {
+      const edgeT = 1 - Math.max(0, edgeDist) / 560;
+      color.lerp(haze, edgeT * edgeT * 0.9);
     }
     colors.set([color.r, color.g, color.b], i * 3);
   }
@@ -306,7 +386,9 @@ function buildTerrain(world: World): THREE.Mesh {
     geometry,
     new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 1,
-      map: grain.map, bumpMap: grain.bump, bumpScale: 0.3,
+      map: grain.map, bumpMap: grain.bump, bumpScale: 0.18,
+      normalMap: grain.normal, normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: grain.rough,
     }),
   );
   mesh.receiveShadow = true;
@@ -314,14 +396,18 @@ function buildTerrain(world: World): THREE.Mesh {
 }
 
 /** Grão de terra/grama procedural sobre o terreno e as áreas. */
-let grainCache: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } | null = null;
-function groundGrainTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+interface GrainTexture {
+  map: THREE.CanvasTexture; bump: THREE.CanvasTexture;
+  rough: THREE.CanvasTexture; normal?: THREE.CanvasTexture;
+}
+let grainCache: GrainTexture | null = null;
+function groundGrainTexture(): GrainTexture {
   if (grainCache) return grainCache;
   const created = groundGrainTextureUncached();
   grainCache = created;
   return created;
 }
-function groundGrainTextureUncached(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+function groundGrainTextureUncached(): GrainTexture {
   const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -354,7 +440,12 @@ function groundGrainTextureUncached(): { map: THREE.CanvasTexture; bump: THREE.C
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.repeat.set(240, 240);
-  return { map, bump };
+  const derived = derivePbr(canvas, {
+    roughDark: 0.78, roughLight: 0.99, normalStrength: 0.9,
+  });
+  derived.rough.repeat.set(240, 240);
+  derived.normal?.repeat.set(240, 240);
+  return { map, bump, rough: derived.rough, normal: derived.normal };
 }
 
 /**
@@ -380,11 +471,11 @@ function buildAreas(
     park: new THREE.Color(0x5c8550), garden: new THREE.Color(0x6a9459),
     wood: new THREE.Color(0x44683f), forest: new THREE.Color(0x40643c),
     grass: new THREE.Color(0x7a9c5e), beach: new THREE.Color(0xe4d2a6),
-    water: new THREE.Color(0x3f7d99), pitch: new THREE.Color(0x5d9455),
+    water: new THREE.Color(0x2f6b74), pitch: new THREE.Color(0x5d9455),
     cemetery: new THREE.Color(0x7d9470), swimming_pool: new THREE.Color(0x4f9dbd),
     nature_reserve: new THREE.Color(0x47734a),
     tree_row: new THREE.Color(0x59854c),
-    residential: new THREE.Color(0x94907e), // quadra: chao urbano gasto
+    residential: new THREE.Color(0x9b9684), // quadra: chao urbano gasto
     industrial: new THREE.Color(0x96938c), // patio de concreto
     military: new THREE.Color(0x7e8a6d), // campo/quartel
     coastline: new THREE.Color(0xdcc69c), // faixa de areia/pedra
@@ -427,11 +518,16 @@ function buildAreas(
         const jitter = 0.90 + (s - Math.floor(s)) * 0.20;
         const s2 = Math.sin(Math.round(x / 60) * 269.5 +
           Math.round(z / 60) * 183.3) * 28001.8384;
-        const patch = (s2 - Math.floor(s2)) * 0.30;
+        // Agua nao recebe mancha seca: era a poca azul solta no
+        // mangue/estuario. Verde tambem mistura menos terra seca.
+        const isWater = area.kind === "water" ||
+          area.kind === "swimming_pool";
+        const patch = isWater ? 0 : (s2 - Math.floor(s2)) * 0.20;
+        const waterJitter = isWater ? 0.96 + (s - Math.floor(s)) * 0.08 : jitter;
         colors.push(
-          (color.r * (1 - patch) + 0.62 * patch) * jitter,
-          (color.g * (1 - patch) + 0.60 * patch) * jitter,
-          (color.b * (1 - patch) + 0.38 * patch) * jitter,
+          (color.r * (1 - patch) + 0.62 * patch) * waterJitter,
+          (color.g * (1 - patch) + 0.60 * patch) * waterJitter,
+          (color.b * (1 - patch) + 0.38 * patch) * waterJitter,
         );
         uvs.push(x, z);
       }
@@ -556,16 +652,24 @@ function buildAreas(
     const grain = {
       map: grainBase.map.clone(),
       bump: grainBase.bump.clone(),
+      rough: grainBase.rough.clone(),
+      normal: grainBase.normal?.clone(),
     };
     grain.map.repeat.set(0.14, 0.14);
     grain.bump.repeat.set(0.14, 0.14);
+    grain.rough.repeat.set(0.14, 0.14);
+    grain.normal?.repeat.set(0.14, 0.14);
     grain.map.needsUpdate = true;
     grain.bump.needsUpdate = true;
+    grain.rough.needsUpdate = true;
+    if (grain.normal) grain.normal.needsUpdate = true;
     const mesh = new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({
         vertexColors: true, roughness: 1,
-        map: grain.map, bumpMap: grain.bump, bumpScale: 0.25,
+        map: grain.map, bumpMap: grain.bump, bumpScale: 0.15,
+        normalMap: grain.normal, normalScale: new THREE.Vector2(0.3, 0.3),
+        roughnessMap: grain.rough,
       }),
     );
     mesh.receiveShadow = true;
@@ -610,12 +714,16 @@ function buildAreas(
       fog: false,
       uniforms: {
         uTime: { value: 0 },
-        uSun: { value: new THREE.Vector3(0.78, 0.82, -0.38).normalize() },
+        uSun: { value: new THREE.Vector3(0.62, 1.02, -0.30).normalize() },
         uHeightTex: { value: heightTex },
         uBounds: {
           value: new THREE.Vector4(t.minX, t.minZ, t.maxX, t.maxZ),
         },
         uFogColor: { value: new THREE.Color(0xd3e4ec) },
+        uNight: { value: 0 },
+        uTwilight: { value: 0 },
+        uSunColor: { value: new THREE.Color(0xfff1d6) },
+        uSkyColor: { value: new THREE.Color(0x7fbde4) },
         uFogNear: { value: 520 },
         uFogFar: { value: 3400 },
       },
@@ -633,6 +741,10 @@ function buildAreas(
         uniform sampler2D uHeightTex;
         uniform vec4 uBounds;
         uniform vec3 uFogColor;
+        uniform float uNight;
+        uniform float uTwilight;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
         uniform float uFogNear;
         uniform float uFogFar;
         varying vec3 vWorld;
@@ -659,12 +771,14 @@ function buildAreas(
           // So leito de verdade assenta: terra baixa do Recife
           // (0,35-0,6 m) continua terra, senao o mar cobria o
           // bairro e as ruas furavam o plano em listras.
-          if (seabed < 0.35) seabed = min(seabed, 0.12);
+          if (seabed < 0.18) seabed = min(seabed, 0.12);
           float depth = mix(
             0.55 + clamp(outsideSea, 0.0, 1.0) * 5.5,
             0.35 - seabed, inside);
           // Terra firme: sem mar por cima do bairro.
-          float alpha = smoothstep(-0.12, 0.22, depth);
+          // Refino 4: terra baixa (0,2-0,35 m) nao vira poca azul;
+          // so leito/estuario de verdade recebe agua.
+          float alpha = smoothstep(0.10, 0.34, depth);
           if (alpha < 0.004) discard;
           float deepMix = clamp(depth / 4.5, 0.0, 1.0);
           vec3 shallow = vec3(0.012, 0.280, 0.320);
@@ -681,20 +795,36 @@ function buildAreas(
           float n2 = noise(p * 2.7 - vec2(uTime * 0.31, 0.0));
           float camDist0 = distance(cameraPosition, vWorld);
           float detailFade = 1.0 - smoothstep(450.0, 1500.0, camDist0);
+          float waveFade = 0.35 + 0.65 * detailFade;
           vec3 normal = normalize(vec3(
-            (n1 - 0.5) * 0.55 * detailFade, 1.0,
-            (n2 - 0.5) * 0.55 * detailFade));
+            (n1 - 0.5) * 0.72 * waveFade, 1.0,
+            (n2 - 0.5) * 0.72 * waveFade));
           vec3 viewDir = normalize(cameraPosition - vWorld);
           float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
-          col = mix(col, vec3(0.350, 0.600, 0.800), fresnel * 0.34);
+          col = mix(col, uSkyColor, fresnel * 0.34);
+          // Noite: agua escura azulada; crepusculo tinge o raso.
+          col = mix(col, vec3(0.004, 0.018, 0.045), uNight * 0.82);
+          col = mix(col, vec3(0.30, 0.16, 0.10),
+            uTwilight * (1.0 - deepMix) * 0.28);
           vec3 halfDir = normalize(viewDir + uSun);
           float spec = pow(max(dot(normal, halfDir), 0.0), 240.0);
-          col += vec3(1.0, 0.94, 0.80) * spec * 1.5 * detailFade;
+          col += uSunColor * spec * (1.5 - uNight * 0.55) * detailFade;
           // Espuma na linha d'agua real (profundidade ~0), animada.
-          float foamBand = smoothstep(0.85, 0.38, depth);
-          float foam = foamBand * smoothstep(0.62, 0.88,
-            noise(vWorld.xz * 0.30 + vec2(uTime * 0.45, uTime * 0.2)));
-          col = mix(col, vec3(0.910, 0.950, 0.930), foam * 0.30 * detailFade);
+          float foamBand = smoothstep(0.95, 0.34, depth);
+          float foamNoise = noise(vWorld.xz * 0.30 +
+            vec2(uTime * 0.45, uTime * 0.2));
+          // Duas linhas de arrebentacao andando para a costa +
+          // espuma rendada do ruido; legivel tambem da vista aerea.
+          float breaker = smoothstep(0.72, 0.96,
+            sin(depth * 16.0 - uTime * 1.35 +
+              noise(vWorld.xz * 0.018) * 4.5) * 0.5 + 0.5);
+          float foam = foamBand * clamp(
+            smoothstep(0.55, 0.86, foamNoise) * 0.85 + breaker * 0.55,
+            0.0, 1.0);
+          float foamFade = 0.5 + 0.5 * detailFade;
+          vec3 foamColor = mix(vec3(0.930, 0.965, 0.945),
+            vec3(0.42, 0.50, 0.58), uNight);
+          col = mix(col, foamColor, foam * 0.52 * foamFade);
           // Neblina manual casada com a da cena + fade da borda.
           float camDist = distance(cameraPosition, vWorld);
           float fogMix = smoothstep(uFogNear * 0.7, uFogFar * 0.55, camDist);
@@ -717,9 +847,15 @@ function buildAreas(
 
 async function main(): Promise<void> {
   setLoading(4, "Baixando o mapa real de Olinda…");
-  const response = await fetch("/data/olinda-sitio-historico.json");
-  if (!response.ok) throw new Error(`Dados do mundo: HTTP ${response.status}`);
-  const world = (await response.json()) as World;
+  const world = await fetchJsonProgress<World>(
+    "/data/olinda-sitio-historico.json", 4, 11,
+    "Baixando o mapa real de Olinda…",
+  );
+  if (!world.terrain) {
+    throw new Error(
+      "olinda-sitio-historico.json veio sem terreno; mundo nao abre",
+    );
+  }
   setLoading(12, "Baixando a orla, Salgadinho e o relevo…");
   await yieldFrame();
   // Derivados do Refino 1 (18.621 edificações do nDSM PE3D) NÃO
@@ -760,13 +896,26 @@ async function main(): Promise<void> {
     { data: "/data/recife-eixo-encruzilhada-arruda.json",
       terrain: "/data/terrain-eixo.json" },
   ];
-  for (const layer of expansions) {
+  for (const [layerIndex, layer] of expansions.entries()) {
     try {
-      const [expRes, terRes] = await Promise.all([
-        fetch(layer.data), fetch(layer.terrain),
+      const fromPct = 12 + layerIndex * 3;
+      const [exp, terrain] = await Promise.all([
+        fetchJsonProgress<World>(
+          layer.data, fromPct, fromPct + 2,
+          layerIndex === 0
+            ? "Baixando a orla e Salgadinho…"
+            : "Baixando Encruzilhada, Campo Grande, Arruda e Aflitos…",
+        ),
+        fetchJsonProgress<World["terrain"]>(
+          layer.terrain, fromPct, fromPct + 2,
+          "Baixando o relevo PE3D…",
+        ).catch((error: unknown) => {
+          bootWarnings.push(
+            `Relevo ${layer.terrain} indisponivel: ${String(error)}`,
+          );
+          return null;
+        }),
       ]);
-      if (!expRes.ok) continue;
-      const exp = (await expRes.json()) as World;
       const buildingGeoms = new Map<number, [number, number][][]>();
       for (const b of world.buildings) {
         const list = buildingGeoms.get(b.id) ?? [];
@@ -808,8 +957,8 @@ async function main(): Promise<void> {
       ]) {
         if (!derivedFiles.includes(file)) derivedFiles.push(file);
       }
-      if (terRes.ok) {
-        world.terrain = (await terRes.json()) as World["terrain"];
+      if (terrain) {
+        world.terrain = terrain;
         world.meta.bbox = exp.meta.bbox;
       }
       const pe3dCredit =
@@ -820,8 +969,13 @@ async function main(): Promise<void> {
         world.meta.attribution.push(pe3dCredit);
       }
       await yieldFrame();
-    } catch {
-      // Camada indisponível: segue com o mundo já carregado.
+    } catch (error) {
+      // Camada indisponivel nao derruba o mundo ja carregado, mas
+      // tambem nao some em silencio: aviso vai para stats/streaming.
+      bootWarnings.push(
+        `Camada ${layer.data} indisponivel: ${String(error)}`,
+      );
+      console.warn("[Olinda] camada indisponivel", layer.data, error);
     }
   }
   for (const b of world.buildings) knownBuildingIds.add(b.id);
@@ -956,7 +1110,15 @@ async function main(): Promise<void> {
   // ate o terreno em 0,9 m. Vale a superficie mais alta no ponto.
   const surfaceY = (x: number, z: number): number => {
     const ground = heightAt(x, z);
+    // Correcao 25/12 (screenshot do dono): vale a fita desenhada
+    // mais perto do ponto, nao a mais alta entre todas as vias
+    // cujo alcance nominal cobre o ponto. O maximo antigo somava
+    // greide de rua vizinha/paralela (ou de fita estreitada pela
+    // fachada em streets.ts) e levantava pes/rodas acima do piso
+    // visivel. Candidatos a ate 0,5 m da mesma distancia (cruzamento)
+    // desempatam pela superficie mais alta, que e a desenhada por cima.
     let best = ground;
+    let bestScore = Infinity;
     const key = `${Math.floor(x / SURFACE_CELL)},${Math.floor(z / SURFACE_CELL)}`;
     for (const index of surfaceGrid.get(key) ?? []) {
       const s = surfaceSegments[index];
@@ -967,7 +1129,7 @@ async function main(): Promise<void> {
         ((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
       const dist = Math.hypot(x - (s.ax + dx * tt), z - (s.az + dz * tt));
       const reach = s.half + s.walk;
-      if (dist > reach + 0.9) continue;
+      if (dist > reach + 0.45) continue;
       const gradeY = s.ay + (s.by - s.ay) * tt;
       const roadY = gradeY + 0.34 - ROAD_CROSSFALL * Math.min(dist, s.half);
       let surf: number;
@@ -985,12 +1147,17 @@ async function main(): Promise<void> {
         surf = roadY;
       }
       if (dist > reach) {
-        const k = (dist - reach) / 0.9;
+        const k = (dist - reach) / 0.45;
         surf = surf + (ground - surf) * (k * k * (3 - 2 * k));
       }
-      if (surf > best) best = surf;
+      const score = dist - reach; // <=0 dentro da fita; menor = mais central
+      if (score < bestScore - 0.5 ||
+          (score <= bestScore + 0.5 && surf > best)) {
+        best = surf;
+        bestScore = Math.min(bestScore, score);
+      }
     }
-    if (best > ground) return best;
+    if (bestScore < Infinity) return Math.max(best, ground);
     let lift = 0;
     for (const { area, minX, maxX, minZ, maxZ } of surfaceAreas) {
       if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
@@ -999,6 +1166,34 @@ async function main(): Promise<void> {
       lift = Math.max(lift, 0.28);
     }
     return ground + lift;
+  };
+
+  // Ponto de rua real mais perto (projecao no eixo + calçada):
+  // atalho de bairro/teleporte nao pousa mais em lote vazio.
+  const snapToStreet = (
+    x: number, z: number, maxDist = 320,
+  ): { x: number; z: number; dist: number } | null => {
+    let best: { x: number; z: number; dist: number } | null = null;
+    for (const s of surfaceSegments) {
+      if (s.pedestrian) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const len2 = dx * dx + dz * dz;
+      if (len2 < 16) continue;
+      const tt = THREE.MathUtils.clamp(
+        ((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
+      const px = s.ax + dx * tt;
+      const pz = s.az + dz * tt;
+      const dist = Math.hypot(x - px, z - pz);
+      if (dist > maxDist || (best && dist >= best.dist)) continue;
+      const len = Math.sqrt(len2);
+      const nx = -dz / len;
+      const nz = dx / len;
+      const side = (x - px) * nx + (z - pz) * nz >= 0 ? 1 : -1;
+      const off = Math.min(s.half + 0.8, s.half + Math.max(0.4, s.walk - 0.4));
+      best = { x: px + nx * side * off, z: pz + nz * side * off, dist };
+    }
+    return best;
   };
 
   // Fase 4.0: mundo fatiado em tiles de 256 m com LOD por distância
@@ -1084,6 +1279,9 @@ async function main(): Promise<void> {
       buildVegetation(
         world.areas.slice(i, i + areaBatch),
         heightAt, world.buildings, world.roads,
+        // Arvores de calcada uma vez so (antes os 4 lotes de areas
+        // repetiam as mesmas ~1.000 instancias nos mesmos pontos).
+        { streetTrees: i === 0 },
       ),
       () => "detail",
     );
@@ -1092,6 +1290,13 @@ async function main(): Promise<void> {
     await yieldFrame();
     tileWorld.add(
       buildStreetLights(
+        world.roads.slice(i, i + 600), heightAt, world.buildings,
+      ),
+      () => "detail",
+    );
+    // Refino 5: mobiliario urbano instanciado, so no raio detail.
+    tileWorld.add(
+      buildStreetFurniture(
         world.roads.slice(i, i + 600), heightAt, world.buildings,
       ),
       () => "detail",
@@ -1113,6 +1318,8 @@ async function main(): Promise<void> {
         depthWrite: false,
         fog: false,
         uniforms: {
+          uLand: { value: new THREE.Color(0x5c6b57) },
+          uHaze: { value: new THREE.Color(0xd3e4ec) },
           uCenter: {
             value: new THREE.Vector2(
               (t.minX + t.maxX) / 2, (t.minZ + t.maxZ) / 2,
@@ -1129,13 +1336,13 @@ async function main(): Promise<void> {
         `,
         fragmentShader: `
           uniform vec2 uCenter;
+          uniform vec3 uLand;
+          uniform vec3 uHaze;
           varying vec3 vWorld;
           void main() {
             float d = distance(vWorld.xz, uCenter);
-            vec3 land = vec3(0.240, 0.320, 0.240);
-            vec3 haze = vec3(0.660, 0.770, 0.840);
-            vec3 col = mix(land, haze, smoothstep(1400.0, 3300.0, d));
-            float alpha = 1.0 - smoothstep(2600.0, 3380.0, d);
+            vec3 col = mix(uLand, uHaze, smoothstep(1400.0, 3300.0, d));
+            float alpha = 1.0 - smoothstep(2200.0, 3300.0, d);
             gl_FragColor = vec4(col, alpha);
             #include <colorspace_fragment>
           }
@@ -1160,10 +1367,25 @@ async function main(): Promise<void> {
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
   const collision = new CollisionWorld(world.buildings, world.roads);
-  // Etapa 2: pedestres e carros estacionados do piloto (instanciado).
-  const life = buildLife(world.roads, heightAt,
+  // Refino 6: sinalização dinâmica (nomes reais OSM, semáforos e
+  // placas inferidos declarados) + tráfego/pedestres perto do foco.
+  setLoading(92, "Ligando sinalizacao, trafego e som ambiente…");
+  const [
+    { buildSignage }, { buildLife }, { createAmbience },
+  ] = await Promise.all([
+    import("./signage"), import("./life"), import("./ambience"),
+  ]);
+  const signage = buildSignage(world.roads, heightAt,
     (x, z) => collision.buildingAt(x, z) !== null);
+  scene.add(signage.group);
+  const life = buildLife(
+    world.roads, surfaceY,
+    (x, z) => collision.buildingAt(x, z) !== null,
+    signage.signalState,
+    { x: start.x, z: start.z },
+  );
   scene.add(life.group);
+  const ambience = createAmbience();
   const enterables = buildEnterables(
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
@@ -1325,11 +1547,19 @@ async function main(): Promise<void> {
   // Só depois do primeiro frame: os 4,7 MB em base64 não competem
   // com o boot nem com o streaming das construções.
   const startModels = (): void => {
-    loadHeroModel(avatar).catch((error: unknown) => {
-      console.warn("[Olinda] GLB do avatar falhou; mantendo o procedural.", error);
-    });
-    loadCarModel(car).catch((error: unknown) => {
-      console.warn("[Olinda] GLB do carro falhou; mantendo o procedural.", error);
+    // Code-splitting: models.ts (GLB/cockpit) so baixa depois do
+    // primeiro frame, fora do chunk inicial.
+    void import("./models").then(({ loadHeroModel, loadCarModel }) => {
+      loadHeroModel(avatar).catch((error: unknown) => {
+        bootWarnings.push(`Modelo do avatar indisponivel: ${String(error)}`);
+        console.warn("[Olinda] GLB do avatar falhou; mantendo o procedural.", error);
+      });
+      loadCarModel(car).catch((error: unknown) => {
+        bootWarnings.push(`Modelo do carro indisponivel: ${String(error)}`);
+        console.warn("[Olinda] GLB do carro falhou; mantendo o procedural.", error);
+      });
+    }).catch((error: unknown) => {
+      bootWarnings.push(`Modulo de modelos indisponivel: ${String(error)}`);
     });
   };
   const carSign = createSign("🚗 Seu carro");
@@ -1441,6 +1671,15 @@ async function main(): Promise<void> {
 
   const modeButton = document.querySelector<HTMLButtonElement>("#mode")!;
   const promptEl = document.querySelector<HTMLDivElement>("#prompt")!;
+  // Card de instrucoes temporario: aparece ao trocar modo/camera
+  // e some em 6 s (ou no primeiro toque na tela), em vez de cobrir
+  // o meio da vista para sempre. Prompt de interacao e permanente.
+  let promptKey = "";
+  let promptShownAt = 0;
+  let promptDismissed = false;
+  renderer.domElement.addEventListener("pointerdown", () => {
+    promptDismissed = true;
+  });
   const speedEl = document.querySelector<HTMLDivElement>("#speed")!;
   const interactButton = document.querySelector<HTMLButtonElement>("#btn-interact")!;
   const cameraButton = document.querySelector<HTMLButtonElement>("#btn-camera")!;
@@ -1521,9 +1760,9 @@ async function main(): Promise<void> {
     const close = inside !== null ||
       (mode === "carro" && carCam !== "externa") ||
       (mode === "andar" && (footCam === "primeira" || footCam === "ombro"));
-    camera.near = close ? 0.08 : 0.5;
+    camera.near = close ? 0.05 : 0.5;
     camera.fov = mode === "carro" && carCam !== "externa"
-      ? (camera.aspect < 1 ? 70 : 62)
+      ? (camera.aspect < 1 ? 64 : 60)
       : footCam === "primeira" && mode === "andar" ? 68 : 55;
     camera.updateProjectionMatrix();
   };
@@ -1556,6 +1795,94 @@ async function main(): Promise<void> {
   };
   cameraButton.addEventListener("click", () => cycleCamera());
   cameraPanelButton.addEventListener("click", () => cycleCamera());
+  // Som só nasce após gesto explícito; volume/mudo no painel.
+  const soundButton = document.querySelector<HTMLButtonElement>("#sound-toggle")!;
+  const soundVolume = document.querySelector<HTMLInputElement>("#sound-volume")!;
+  soundButton.addEventListener("click", () => {
+    void ambience.toggle().then((enabled) => {
+      soundButton.textContent = `Som: ${enabled ? "ligado" : "desligado"}`;
+      soundButton.setAttribute("aria-pressed", String(enabled));
+    }).catch(() => {
+      soundButton.textContent = "Som: indisponível";
+      soundButton.setAttribute("aria-pressed", "false");
+    });
+  });
+  soundVolume.addEventListener("input", () => {
+    ambience.setVolume(Number(soundVolume.value) / 100);
+  });
+
+  // Refino 7: horario e qualidade no painel existente. Automatico
+  // usa relogio real do aparelho; manual fixa hora de Recife.
+  const timeModeSelect =
+    document.querySelector<HTMLSelectElement>("#time-mode")!;
+  timeModeSelect.addEventListener("change", () => {
+    daylightMode = timeModeSelect.value === "auto"
+      ? "auto" : Number(timeModeSelect.value);
+    refreshDaylight();
+  });
+  type QualityMode = "auto" | number;
+  let qualityMode: QualityMode = "auto";
+  // A56/toque nasce equilibrado; desktop nasce alto. Automatico
+  // desce com FPS medido e so volta a subir com folga sustentada.
+  let qualityStep = coarsePointer || lowEnd ? 1 : 0;
+  let qualityTimer = 0;
+  let qualityGoodTimer = 0;
+  const qualityProfiles = coarsePointer || lowEnd
+    ? [
+        { ratio: Math.min(window.devicePixelRatio, maxPixelRatio),
+          detail: 340, mid: 820, base: 1700, full: 340, shadow: true },
+        { ratio: 1.1, detail: 300, mid: 740, base: 1550, full: 300, shadow: true },
+        { ratio: 1, detail: 240, mid: 620, base: 1350, full: 240, shadow: true },
+        { ratio: 0.85, detail: 180, mid: 500, base: 1150, full: 180, shadow: false },
+      ]
+    : [
+        { ratio: Math.min(window.devicePixelRatio, maxPixelRatio),
+          detail: 420, mid: 1050, base: 2600, full: 460, shadow: true },
+        { ratio: 1.4, detail: 380, mid: 940, base: 2300, full: 400, shadow: true },
+        { ratio: 1.15, detail: 320, mid: 800, base: 1950, full: 320, shadow: true },
+        { ratio: 1, detail: 260, mid: 650, base: 1600, full: 260, shadow: false },
+      ];
+  const applyQuality = (step: number): void => {
+    qualityStep = THREE.MathUtils.clamp(Math.round(step), 0, 3);
+    const profile = qualityProfiles[qualityStep];
+    renderer.setPixelRatio(shotMode ? 0.65 : profile.ratio);
+    sun.castShadow = profile.shadow && !shotMode;
+    tileWorld.setRadii({
+      base: profile.base, mid: profile.mid, detail: profile.detail,
+    });
+    buildingStream.setFullRadius(profile.full);
+  };
+  applyQuality(qualityStep);
+  const qualityModeSelect =
+    document.querySelector<HTMLSelectElement>("#quality-mode")!;
+  qualityModeSelect.addEventListener("change", () => {
+    qualityMode = qualityModeSelect.value === "auto"
+      ? "auto" : Number(qualityModeSelect.value);
+    if (qualityMode !== "auto") applyQuality(qualityMode);
+    qualityTimer = 0;
+    qualityGoodTimer = 0;
+  });
+
+  // Farol util do carro do jogador: 1 SpotLight de cena (nao entra
+  // no grupo que o GLB limpa) + cone aditivo contido.
+  const playerHeadlight = new THREE.SpotLight(
+    0xffe2a8, 0, 46, 0.46, 0.55, 1.35,
+  );
+  playerHeadlight.castShadow = false;
+  scene.add(playerHeadlight, playerHeadlight.target);
+  const playerBeamMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffe6a8, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+    side: THREE.DoubleSide, fog: false,
+  });
+  const playerBeamGeo = new THREE.ConeGeometry(2.6, 15, 14, 1, true);
+  playerBeamGeo.rotateX(-Math.PI / 2);
+  playerBeamGeo.translate(0, 0, 7.5);
+  const playerBeam = new THREE.Mesh(playerBeamGeo, playerBeamMaterial);
+  playerBeam.name = "player-headlight-beam";
+  playerBeam.renderOrder = 3;
+  playerBeam.visible = false;
+  scene.add(playerBeam);
 
   // HUD mobile: painel de busca/opções recolhível (desktop sempre visível via CSS).
   const panelToggle = document.querySelector<HTMLButtonElement>("#panel-toggle")!;
@@ -1674,7 +2001,12 @@ async function main(): Promise<void> {
       }
       camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 5, 60);
     } else {
-      player.position.set(place.x, 0, place.z);
+      // Landmark de bairro/ponto no mapa: pousa na calçada da rua
+      // real mais perto se o centroide estiver longe de via
+      // (Encruzilhada/Campo Grande/Arruda caiam em lote verde).
+      const snapped = snapToStreet(place.x, place.z);
+      const target = snapped && snapped.dist > 6 ? snapped : place;
+      player.position.set(target.x, 0, target.z);
       camDist = THREE.MathUtils.clamp(distance, 5, 60);
     }
     // Ponto de landmark/POI pode cair dentro de edificação derivada
@@ -2267,11 +2599,14 @@ async function main(): Promise<void> {
       return;
     }
     if (mode === "carro" && carCam !== "externa") {
+      // Limites menores: olhar nao entra mais dentro do painel/
+      // console nem vira de costas para a pista (screenshots do
+      // dono: geometria preta bloqueando a vista interior).
       lookYaw = THREE.MathUtils.clamp(
-        lookYaw - (event.clientX - prev.x) * 0.004, -1.15, 1.15,
+        lookYaw - (event.clientX - prev.x) * 0.004, -0.95, 0.95,
       );
       lookPitch = THREE.MathUtils.clamp(
-        lookPitch - (event.clientY - prev.y) * 0.003, -0.42, 0.38,
+        lookPitch - (event.clientY - prev.y) * 0.003, -0.26, 0.30,
       );
       return;
     }
@@ -2624,6 +2959,7 @@ async function main(): Promise<void> {
       Math.hypot(b.place.x - initial.x, b.place.z - initial.z))[0];
     if (target) enterInterior(target);
   }
+  refreshDaylight(); // mar/disco ja existem: reaplica o ciclo neles
   setLoading(100, "Olinda pronta — bom passeio!");
   loadingEl.classList.add("done");
   // Indicador discreto enquanto o resto do mapa entra em segundo
@@ -2633,17 +2969,27 @@ async function main(): Promise<void> {
   streamingEl.setAttribute("role", "status");
   streamingEl.hidden = true;
   document.body.appendChild(streamingEl);
+  if (bootWarnings.length) {
+    streamingEl.hidden = false;
+    streamingEl.textContent =
+      `${bootWarnings.length} camada(s) nao carregaram; ` +
+      "o restante do mundo abriu. Detalhe no console/stats.";
+    setTimeout(() => { streamingEl.hidden = true; }, 9000);
+  }
   let derivedLoaded = derivedFiles.length === 0;
   const loadDerivedBuildings = async (): Promise<void> => {
     if (!derivedFiles.length) return;
     // Chunk a chunk, cedendo a thread entre eles: os derivados do
     // eixo são 9 arquivos; juntar tudo e indexar de uma vez no fim
     // criava um bloco síncrono grande no celular.
+    let derivedDone = 0;
+    let derivedFailed = 0;
     for (const file of derivedFiles) {
       try {
-        const res = await fetch(`/data/${file}`);
-        if (!res.ok) continue;
-        const part = (await res.json()) as { buildings: Building[] };
+        const part = await fetchJsonProgress<{ buildings: Building[] }>(
+          `/data/${file}`, 100, 100,
+          `Baixando edificacoes PE3D ${derivedDone + 1}/${derivedFiles.length}…`,
+        );
         const fresh: Building[] = [];
         for (const b of part.buildings) {
           if (!knownBuildingIds.has(b.id)) {
@@ -2659,10 +3005,22 @@ async function main(): Promise<void> {
           world.meta.stats.buildings = world.buildings.length;
           updateStatsText();
         }
-      } catch {
-        // Sem um arquivo de derivados o mundo segue com o restante.
+      } catch (error) {
+        derivedFailed++;
+        bootWarnings.push(
+          `Derivados ${file} indisponiveis: ${String(error)}`,
+        );
+        console.warn("[Olinda] derivados indisponiveis", file, error);
       }
+      derivedDone++;
       await yieldFrame();
+    }
+    if (derivedFailed) {
+      streamingEl.hidden = false;
+      streamingEl.textContent =
+        `${derivedFailed} arquivo(s) de edificacoes PE3D nao carregaram; ` +
+        "o restante do mundo segue aberto.";
+      setTimeout(() => { streamingEl.hidden = true; }, 9000);
     }
     derivedLoaded = true;
   };
@@ -2673,14 +3031,14 @@ async function main(): Promise<void> {
   }, 350);
 
   let fpsEma = 60;
-  let qualityTimer = 0;
-  let qualityStep = 0;
+  let daylightTimer = 0;
   let lastStreamingUiAt = 0;
   const tilesDebugEl = params.has("tiles")
     ? document.querySelector<HTMLDivElement>("#tiles-debug")
     : null;
   if (tilesDebugEl) tilesDebugEl.hidden = false;
   const clock = new THREE.Clock();
+  let elapsed = 0;
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const movement = new THREE.Vector3();
@@ -2688,6 +3046,7 @@ async function main(): Promise<void> {
   const animate = (): void => {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
+    elapsed += dt;
 
     // Entrada: teclado + joystick (analógico, com zona morta),
     // relativo à câmera. Pedais do carro entram separados abaixo.
@@ -2820,7 +3179,8 @@ async function main(): Promise<void> {
       car.group.position.z += carVel.z * dt;
       car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
       car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
-      if (resolveCarCollision()) {
+      if (resolveCarCollision() ||
+          life.collideCircle(car.group.position, 1.05)) {
         carVel.x *= 0.3;
         carVel.z *= 0.3;
         fwdSpeed *= 0.3;
@@ -2903,6 +3263,8 @@ async function main(): Promise<void> {
       } else {
         collision.resolve(player.position, 0.45);
         resolvePlayerVsCar();
+        life.collideCircle(player.position, 0.45);
+        collision.resolve(player.position, 0.45);
       }
       const floorY = inside
         ? inside.base + 0.16
@@ -2917,7 +3279,7 @@ async function main(): Promise<void> {
         jumpBufferUntil = 0;
         coyoteUntil = 0;
       }
-      if (!grounded || player.position.y > floorY + 0.35) {
+      if (!grounded) {
         grounded = false;
         // Gravidade: subida segurada mais leve, soltar corta o
         // pulo (altura variável), queda mais pesada.
@@ -2933,11 +3295,12 @@ async function main(): Promise<void> {
           landDip = Math.min(0.16, impact * 0.014);
         }
       } else {
-        // Segue a ladeira suavemente ao subir/descer.
-        player.position.y += (floorY - player.position.y) * Math.min(1, dt * 16);
-        if (Math.abs(floorY - player.position.y) < 0.02) {
-          player.position.y = floorY;
-        }
+        // Pes no piso desenhado, sem lag de lerp: o seguimento
+        // suavizado deixava o avatar flutuando descendo a ladeira
+        // e afundado subindo (screenshot do dono, Quatro Cantos).
+        // Pulo continua fisico (grounded=false); pouso assenta exato.
+        player.position.y = floorY;
+        velY = 0;
         grounded = true;
       }
       landDip *= Math.exp(-dt * 7);
@@ -2969,7 +3332,7 @@ async function main(): Promise<void> {
     } else if (mode === "carro" && carCam === "capo") {
       // Câmera do capô: sobre a frente do carro, olhando a rua;
       // arrasto gira o olhar como no interior.
-      const wantedFov = camera.aspect < 1 ? 70 : 62;
+      const wantedFov = camera.aspect < 1 ? 64 : 60;
       if (camera.fov !== wantedFov) {
         camera.fov = wantedFov;
         camera.updateProjectionMatrix();
@@ -2986,25 +3349,26 @@ async function main(): Promise<void> {
       controls.target.copy(target);
     } else if (mode === "carro" && carCam === "interior") {
       // Resize pode cruzar o limiar retrato/paisagem do FOV.
-      const wantedFov = camera.aspect < 1 ? 70 : 62;
+      const wantedFov = camera.aspect < 1 ? 64 : 60;
       if (camera.fov !== wantedFov) {
         camera.fov = wantedFov;
         camera.updateProjectionMatrix();
       }
       car.group.updateMatrixWorld();
-      // Olho recuado (z=-0,30) e olhar ~7° para baixo, casados
-      // com cluster/volante de buildCockpit (contando o offset
-      // -0,038 do cockpit no GLB): velocímetro e conta-giros
-      // inteiros pela abertura do aro, mãos dentro do quadro
-      // acima dos chips do HUD e rua visível sobre a capela.
-      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.29, -0.30));
+      // Olho adiantado e alto (z=-0,12, y=1,33): fora do alcance
+      // dos antebracos (raiz em z=-0,18) e acima do volante
+      // (centro y~0,95 no GLB), estrada visivel sobre painel/
+      // capela e cluster legivel pela abertura do aro. O olho
+      // antigo (1,29/-0,30) ficava entre os bracos, com clipping
+      // de painel/volante no retrato (screenshots do dono).
+      const eye = car.group.localToWorld(new THREE.Vector3(0.38, 1.33, -0.12));
       // Sinal do lookYaw: arrastar para a direita olha para a
       // direita (-x local; motorista fica em +x). Com -sin o olhar
       // ia para o lado contrário do arrasto.
       const target = car.group.localToWorld(new THREE.Vector3(
         0.38 + Math.sin(lookYaw) * 9,
-        1.29 + Math.tan(lookPitch) * 9 - 1.15,
-        -0.30 + Math.cos(lookYaw) * 9,
+        1.33 + Math.tan(lookPitch) * 9 - 0.72,
+        -0.12 + Math.cos(lookYaw) * 9,
       ));
       camera.position.copy(eye);
       camera.lookAt(target);
@@ -3108,8 +3472,17 @@ async function main(): Promise<void> {
         interactButton.textContent = "Entrar";
       }
     }
+    const instructional = mode === "voar" || mode === "carro";
+    const key = `${mode}:${carCam}`;
+    if (key !== promptKey) {
+      promptKey = key;
+      promptShownAt = performance.now();
+      promptDismissed = false;
+    }
+    const promptVisible = prompt !== "" && (!instructional ||
+      (!promptDismissed && performance.now() - promptShownAt < 6000));
     promptEl.textContent = prompt;
-    promptEl.style.display = prompt ? "block" : "none";
+    promptEl.style.display = promptVisible ? "block" : "none";
     carSign.position.copy(car.group.position).y += 3.1;
     const carDist = Math.hypot(
       car.group.position.x - player.position.x,
@@ -3177,7 +3550,9 @@ async function main(): Promise<void> {
         );
         const fadeFar = mode === "voar" ? 6800 : 950;
         const fadeNear = mode === "voar" ? 3800 : 260;
-        const opacity = THREE.MathUtils.clamp(
+        // Na vista aerea a distancia camera-rotulo apagava bairro
+        // legitimo; a colisao ja faz a declutter. No chao, fade.
+        const opacity = mode === "voar" ? 0.96 : THREE.MathUtils.clamp(
           (fadeFar - dist) / (fadeFar - fadeNear), 0, 1,
         );
         return { el, vector, dist, opacity };
@@ -3186,20 +3561,24 @@ async function main(): Promise<void> {
         let visible = opacity > 0.02 && vector.z < 1 &&
           Math.abs(vector.x) < 1.08 && Math.abs(vector.y) < 1.08;
         if (visible) {
-          if (!el.dataset.w) {
+          if (!el.dataset.w ||
+              el.dataset.vw !== String(window.innerWidth)) {
             el.style.display = "block";
             el.dataset.w = String(el.offsetWidth || 90);
             el.dataset.h = String(el.offsetHeight || 22);
+            el.dataset.vw = String(window.innerWidth);
           }
           const w = Number(el.dataset.w);
           const hgt = Number(el.dataset.h);
           const x = THREE.MathUtils.clamp(
             (vector.x * 0.5 + 0.5) * window.innerWidth,
-            w / 2 + 4, window.innerWidth - w / 2 - 4,
+            w / 2 + 6, window.innerWidth - w / 2 - 6,
           );
+          // transform translate(-50%,-130%): o topo real fica
+          // 1,3*h acima de y; o clamp antigo cortava no topo.
           const y = THREE.MathUtils.clamp(
             (-vector.y * 0.5 + 0.5) * window.innerHeight,
-            hgt + 10, window.innerHeight - 8,
+            hgt * 1.3 + 8, window.innerHeight - 16,
           );
           const collides = placed.some((p) =>
             Math.abs(p.x - x) < (p.w + w) / 2 + 6 &&
@@ -3273,17 +3652,40 @@ async function main(): Promise<void> {
         streamingEl.hidden = true;
       }
     }
-    // Rua viva (NPCs/carros parados do piloto) só perto do jogador
-    // ou com a vista aérea aproximada — de longe é sub-pixel.
-    const lifeFocusDist = Math.hypot(
-      tileFocus.x - (-33), tileFocus.z - 78,
-    );
-    life.group.visible = mode === "voar"
-      ? camera.position.distanceTo(controls.target) < 900 && lifeFocusDist < 700
-      : Math.hypot(player.position.x - (-33), player.position.z - 78) < 700;
-    if (life.group.visible) {
-      life.update(dt, player.position.x, player.position.z);
+    // Refino 6: sinalização/tráfego/pedestres seguem o foco em
+    // qualquer bairro; na vista aérea inteira somem (sub-pixel).
+    const groundFocus = mode === "carro" ? car.group.position : player.position;
+    const lifeVisible = mode !== "voar" ||
+      camera.position.distanceTo(controls.target) < 950;
+    life.group.visible = lifeVisible;
+    signage.group.visible = lifeVisible;
+    if (lifeVisible) {
+      const focus = mode === "voar" ? controls.target : groundFocus;
+      signage.update(dt, focus.x, focus.z, elapsed);
+      const obstacles = mode === "carro"
+        ? [{ x: car.group.position.x, z: car.group.position.z, radius: 1.05 }]
+        : [
+            { x: player.position.x, z: player.position.z, radius: 0.45 },
+            { x: car.group.position.x, z: car.group.position.z, radius: 1.05 },
+          ];
+      life.update(
+        dt, focus.x, focus.z, obstacles, daylight.hour, elapsed,
+      );
     }
+    ambience.update(dt, {
+      mode,
+      playerSpeed: Math.hypot(playerVel.x, playerVel.z),
+      grounded,
+      carSpeed,
+      // Orla fica a leste da origem; eixo oeste não ouve mar.
+      seaProximity: THREE.MathUtils.clamp(
+        (groundFocus.x + 250) / 850, 0, 1,
+      ),
+      streetActivity: THREE.MathUtils.clamp(
+        life.active.movingCars / 34, 0, 1,
+      ),
+      hour: daylight.hour,
+    });
     // Ceu acompanha a camera: esfera fixa na origem virava uma
     // bola/domo visivel na vista aerea inteira (camera fora dela).
     skyMesh.position.copy(camera.position);
@@ -3293,22 +3695,56 @@ async function main(): Promise<void> {
       if (oceanUniforms.uFogNear) oceanUniforms.uFogNear.value = fog.near;
       if (oceanUniforms.uFogFar) oceanUniforms.uFogFar.value = fog.far;
     }
-    // Qualidade adaptativa simples: se o FPS sustentado cair, baixa
-    // o pixelRatio em degraus (nunca sobe de volta na sessão, para
-    // não oscilar). Protege o A56 sem esconder o problema: o degrau
-    // atual vai para __olindaStats e para o debug ?tiles=1.
+    // Ciclo de luz: automatico acompanha o relogio real a cada
+    // 20 s; manual fica fixo ate o dono trocar no painel.
+    daylightTimer += dt;
+    if (daylightMode === "auto" && daylightTimer > 20) {
+      daylightTimer = 0;
+      refreshDaylight();
+    }
+    // Farol do jogador segue o carro; aceso de verdade so no modo
+    // carro e conforme o crepusculo/noite, sem estourar a cena.
+    {
+      const yaw = car.group.rotation.y;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const on = mode === "carro" ? daylight.artificial : 0;
+      playerHeadlight.intensity = on * 260;
+      playerHeadlight.position.set(
+        car.group.position.x + fx * 1.9,
+        car.group.position.y + 0.72,
+        car.group.position.z + fz * 1.9,
+      );
+      playerHeadlight.target.position.set(
+        car.group.position.x + fx * 24,
+        car.group.position.y + 0.15,
+        car.group.position.z + fz * 24,
+      );
+      playerBeam.visible = on > 0.03;
+      playerBeamMaterial.opacity = on * 0.10;
+      playerBeam.position.copy(playerHeadlight.position);
+      playerBeam.rotation.set(0, yaw, 0);
+      playerBeam.scale.set(1, 0.42, 1);
+    }
+    // Qualidade adaptativa por FPS medido em runtime (EMA): desce
+    // rapido se cair, sobe devagar so com folga sustentada e nunca
+    // acima do teto do aparelho. Manual nao e sobrescrito.
     fpsEma = fpsEma * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
-    qualityTimer += dt;
-    if (qualityTimer > 3 && fpsEma < 27 && qualityStep < 3 && !shotMode) {
-      // FPS muito baixo desce dois degraus de uma vez; o último
-      // degrau desliga a sombra dinâmica (mantém o jogo jogável).
-      qualityStep = Math.min(3, qualityStep + (fpsEma < 15 ? 2 : 1));
-      qualityTimer = 0;
-      const ratios = coarsePointer
-        ? [Math.min(window.devicePixelRatio, maxPixelRatio), 1.1, 1, 0.85]
-        : [Math.min(window.devicePixelRatio, maxPixelRatio), 1.4, 1.15, 1];
-      renderer.setPixelRatio(Math.min(ratios[qualityStep], ratios[0]));
-      if (qualityStep >= 3) sun.castShadow = false;
+    if (qualityMode === "auto" && !shotMode) {
+      qualityTimer += dt;
+      if (fpsEma < 27 && qualityStep < 3 && qualityTimer > 2.5) {
+        applyQuality(qualityStep + (fpsEma < 15 ? 2 : 1));
+        qualityTimer = 0;
+        qualityGoodTimer = 0;
+      } else if (fpsEma > 52 && qualityStep > (coarsePointer || lowEnd ? 1 : 0)) {
+        qualityGoodTimer += dt;
+        if (qualityGoodTimer > 12) {
+          applyQuality(qualityStep - 1);
+          qualityGoodTimer = 0;
+          qualityTimer = 0;
+        }
+      } else {
+        qualityGoodTimer = 0;
+      }
     }
     renderer.render(scene, camera);
     if (tilesDebugEl) {
@@ -3351,6 +3787,18 @@ async function main(): Promise<void> {
           }
         : null,
       qualityStep,
+      qualityMode,
+      daylight: {
+        mode: daylightMode, hour: Math.round(daylight.hour * 100) / 100,
+        label: daylight.label,
+        sunElevationDeg: Math.round(daylight.sunElevationDeg * 10) / 10,
+        night: Math.round(daylight.night * 100) / 100,
+        artificial: Math.round(daylight.artificial * 100) / 100,
+      },
+      bootWarnings: [...bootWarnings],
+      signage: { ...signage.counts, active: { ...signage.active } },
+      life: { ...life.counts, active: { ...life.active } },
+      ambience: { enabled: ambience.enabled, nodes: ambience.nodeCount },
       reseatedBases: reseatedCount,
       pixelRatio: renderer.getPixelRatio(),
       heapMB: (() => {
@@ -3533,6 +3981,15 @@ window.addEventListener("resize", () => {
 
 main().catch((error) => {
   console.error(error);
-  loadingEl.textContent =
-    "Não consegui carregar os dados do mundo. Rode npm run data e recarregue a página.";
+  loadingEl.classList.remove("done");
+  loadingEl.textContent = "";
+  const message = document.createElement("div");
+  message.textContent =
+    "Não consegui carregar os dados do mundo. " +
+    `Detalhe: ${error instanceof Error ? error.message : String(error)}`;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Tentar de novo";
+  retry.addEventListener("click", () => window.location.reload());
+  loadingEl.append(message, retry);
 });

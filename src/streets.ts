@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Building, Road, Vec2 } from "./buildings";
+import { derivePbr, type PbrOptions } from "./materials";
+import { registerNightMaterial } from "./daylight";
 
 /**
  * Fase 1 do refinamento (docs/PLANO-REFINAMENTO.md): a rua de verdade.
@@ -43,7 +45,10 @@ function seeded(id: number, salt = 0): number {
 // Texturas procedurais
 // ---------------------------------------------------------------------------
 
-interface SurfaceTexture { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }
+interface SurfaceTexture {
+  map: THREE.CanvasTexture; bump: THREE.CanvasTexture;
+  rough: THREE.CanvasTexture; normal?: THREE.CanvasTexture;
+}
 
 const coarsePointer = (): boolean =>
   typeof window !== "undefined" &&
@@ -61,6 +66,7 @@ function cachedTexture(key: string, make: () => SurfaceTexture): SurfaceTexture 
 function canvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+  pbr: PbrOptions = { roughDark: 0.82, roughLight: 0.98 },
 ): SurfaceTexture {
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -78,7 +84,10 @@ function canvasTexture(
   bump.wrapS = THREE.RepeatWrapping;
   bump.wrapT = THREE.RepeatWrapping;
   bump.anisotropy = coarsePointer() ? 2 : 4;
-  return { map, bump };
+  // Refino 5: roughness/normal derivados (meia resolucao), em vez
+  // do bump colorido reutilizado como roughnessMap.
+  const derived = derivePbr(canvas, pbr);
+  return { map, bump, rough: derived.rough, normal: derived.normal };
 }
 
 function speckle(
@@ -157,7 +166,7 @@ function cobblestoneTextureUncached(): SurfaceTexture {
     }
     blotches(ctx, size, 16, ["rgba(28,30,34,0.22)", "rgba(150,152,150,0.12)"], 300);
     speckle(ctx, size, 5200, ["#33363b", "#8b8f94", "#45484e", "#2c2e30"], 1.8, 100);
-  });
+  }, { roughDark: 0.58, roughLight: 0.92, normalStrength: 2.6 });
 }
 
 /** Asfalto gasto, com remendos e trincas. */
@@ -195,7 +204,7 @@ function asphaltTextureUncached(): SurfaceTexture {
       ctx.stroke();
     }
     speckle(ctx, size, 16000, ["#26292e", "#4b5058", "#5d636c", "#1e2126", "#6a6f66"], 1.5, 500);
-  });
+  }, { roughDark: 0.74, roughLight: 0.97, normalStrength: 1.1 });
 }
 
 /** Calçada de concreto com juntas, manchas e desgaste (tile ≈ 2,6 m).
@@ -248,7 +257,7 @@ function sidewalkTextureUncached(): SurfaceTexture {
       ctx.fillStyle = i % 3 ? "rgba(84,102,58,0.5)" : "rgba(58,66,44,0.55)";
       ctx.fillRect(onVertical ? joint : along, onVertical ? along : joint, 2.4, 2.4);
     }
-  });
+  }, { roughDark: 0.70, roughLight: 0.96, normalStrength: 1.7 });
 }
 
 /** Meio-fio de pedra/concreto: faixa escura embaixo, pintura
@@ -905,37 +914,42 @@ export function buildStreets(
   const curbTex = curbTexture();
   const surfaces: [RibbonBuilder, THREE.Material][] = [
     [cobble, new THREE.MeshStandardMaterial({
-      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 1.1,
-      roughnessMap: cobbleTex.bump, roughness: 0.82,
-      envMapIntensity: 0.35, side: THREE.DoubleSide,
+      map: cobbleTex.map, bumpMap: cobbleTex.bump, bumpScale: 0.55,
+      normalMap: cobbleTex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: cobbleTex.rough, roughness: 1,
+      envMapIntensity: 0.30, side: THREE.DoubleSide,
     })],
     [asphalt, new THREE.MeshStandardMaterial({
-      map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.35,
-      roughnessMap: asphaltTex.bump, roughness: 0.94,
-      envMapIntensity: 0.22, side: THREE.DoubleSide,
+      map: asphaltTex.map, bumpMap: asphaltTex.bump, bumpScale: 0.22,
+      normalMap: asphaltTex.normal, normalScale: new THREE.Vector2(0.4, 0.4),
+      roughnessMap: asphaltTex.rough, roughness: 1,
+      envMapIntensity: 0.18, side: THREE.DoubleSide,
     })],
     [path, new THREE.MeshStandardMaterial({
-      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.4,
-      roughness: 1, side: THREE.DoubleSide,
+      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.3,
+      roughnessMap: pathTex.rough, roughness: 1, side: THREE.DoubleSide,
     })],
     [walk, new THREE.MeshStandardMaterial({
-      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.5,
-      roughnessMap: walkTex.bump, roughness: 0.93,
-      envMapIntensity: 0.25, side: THREE.DoubleSide,
+      map: walkTex.map, bumpMap: walkTex.bump, bumpScale: 0.3,
+      normalMap: walkTex.normal, normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: walkTex.rough, roughness: 1,
+      envMapIntensity: 0.22, side: THREE.DoubleSide,
     })],
     [curb, new THREE.MeshStandardMaterial({
-      map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.3,
-      roughness: 0.95, side: THREE.DoubleSide,
+      map: curbTex.map, bumpMap: curbTex.bump, bumpScale: 0.25,
+      roughnessMap: curbTex.rough, roughness: 1, side: THREE.DoubleSide,
     })],
     // Saia/talude e terra com mato, nao placa de calcada (antes
     // usava a textura da calcada e a borda da rua lia como
     // calcada larga de areia).
     [apron, new THREE.MeshStandardMaterial({
-      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.5,
+      map: pathTex.map, bumpMap: pathTex.bump, bumpScale: 0.4,
+      roughnessMap: pathTex.rough,
       color: 0x9aa07e, roughness: 1, side: THREE.DoubleSide,
     })],
     [markings, new THREE.MeshStandardMaterial({
-      color: 0xe9e4d4, roughness: 0.9, side: THREE.DoubleSide,
+      color: 0xe9e4d4, roughness: 0.86, envMapIntensity: 0.18,
+      side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     })],
   ];
@@ -951,8 +965,12 @@ export function buildStreets(
 }
 
 /**
- * Faixas de pedestres nos cruzamentos das vias maiores fora do núcleo:
- * nós onde 3+ trechos se encontram, zebra em cada braço de via maior.
+ * Faixas de pedestres e linha de retenção (Refino 6): nós onde 3+
+ * trechos se encontram. Zebra em braço com largura que sustenta a
+ * travessia quando o cruzamento tem via maior/terciária; no núcleo
+ * histórico, só braço de via maior. Linha de retenção fica antes da
+ * zebra, na metade de aproximação (mão direita), sem inventar
+ * sentido único que o OSM local não traz.
  */
 function buildCrosswalks(
   roads: Road[], heightAt: HeightAt, markings: RibbonBuilder,
@@ -984,9 +1002,14 @@ function buildCrosswalks(
 
   let placed = 0;
   for (const node of nodes.values()) {
-    if (node.arms.length < 3 || inHistoric(node.x, node.z)) continue;
+    if (node.arms.length < 3) continue;
+    const hasMajor = node.arms.some((arm) => MAJOR.has(arm.road.kind));
+    if (!hasMajor) continue;
+    const historic = inHistoric(node.x, node.z);
     for (const arm of node.arms) {
-      if (!MAJOR.has(arm.road.kind) || arm.road.width < 8 || placed >= 260) continue;
+      if (arm.road.kind === "service" || arm.road.width < 6.5 ||
+          placed >= 420) continue;
+      if (historic && !MAJOR.has(arm.road.kind)) continue;
       // Zebra a ~7 m do centro do cruzamento, atravessando a via.
       const cx = node.x + arm.dirX * 7;
       const cz = node.z + arm.dirZ * 7;
@@ -1012,6 +1035,19 @@ function buildCrosswalks(
           p(-1.4, s), p(-1.4, s + stripe), p(1.4, s), p(1.4, s + stripe),
         ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
       }
+      // Linha de retenção: 0,45 m antes da zebra, só na metade de
+      // aproximação. Normal n=(-dirZ,dirX); a direita de quem chega
+      // (sentido -dir) é -n, logo across negativo.
+      const stopP = (along: number, across: number): [number, number, number] => {
+        const x = node.x + arm.dirX * along + nx * across;
+        const z = node.z + arm.dirZ * along + nz * across;
+        return [x, heightAt(x, z) + ROAD_Y + 0.085 -
+          ROAD_CROSSFALL * Math.abs(across), z];
+      };
+      quad(markings, [
+        stopP(9.15, -half), stopP(9.15, -0.25),
+        stopP(8.85, -half), stopP(8.85, -0.25),
+      ], [[0, 0], [1, 0], [0, 1], [1, 1]]);
       placed++;
     }
   }
@@ -1033,7 +1069,8 @@ function pointInPolygon(x: number, z: number, polygon: Vec2[]): boolean {
   return inside;
 }
 
-interface TreeSpot { x: number; y: number; z: number; palm: boolean }
+type TreeKind = "broadleaf" | "palm" | "mangrove";
+interface TreeSpot { x: number; y: number; z: number; kind: TreeKind }
 
 function treeSpots(
   areas: AreaLike[], heightAt: HeightAt,
@@ -1051,7 +1088,8 @@ function treeSpots(
   for (const area of areas) {
     const green = [
       "park", "garden", "wood", "forest", "grass",
-      "nature_reserve", "tree_row",
+      "nature_reserve", "tree_row", "wetland", "mangrove",
+      "scrub", "heath", "cemetery", "orchard", "meadow",
     ].includes(area.kind);
     const beach = area.kind === "beach";
     if (!green && !beach) continue;
@@ -1070,7 +1108,13 @@ function treeSpots(
       perimeter += Math.hypot(q[0] - p[0], q[1] - p[1]);
     }
     const polygonArea = Math.abs(twiceArea) / 2;
-    let wanted = Math.min(90, Math.max(3, Math.round(polygonArea / 850)));
+    // Densidade por tipo real da area: mata/mangue fecham copa,
+    // grama/praca respiram, praia vira fileira de coqueiro.
+    const perTree = area.kind === "wood" || area.kind === "forest" ||
+        area.kind === "wetland" || area.kind === "mangrove" ? 420
+      : area.kind === "grass" || area.kind === "meadow" ? 1500
+      : beach ? 650 : 850;
+    let wanted = Math.min(110, Math.max(3, Math.round(polygonArea / perTree)));
     if (area.kind === "tree_row") {
       // Fileira de árvores: manda o comprimento, não a área.
       wanted = Math.max(wanted, Math.min(24, Math.round(perimeter / 18)));
@@ -1083,11 +1127,17 @@ function treeSpots(
       // Nada de tronco sobre pista/calçada nem dentro de planta.
       if (reject(x, z)) continue;
       const groundY = heightAt(x, z);
-      // Palmeira na orla: praia ou terreno baixo perto do mar (leste).
-      const palm = beach || (groundY < 3 && x > 180);
+      // Mangue onde a area declara wetland/mangrove ou onde o
+      // terreno baixo de estuario encontra a agua; coqueiro na
+      // praia/orla leste; resto copa larga.
+      const kind: TreeKind =
+        area.kind === "wetland" || area.kind === "mangrove" ||
+        (groundY < 0.9 && x < 180 && area.kind !== "park")
+          ? "mangrove"
+          : beach || (groundY < 3 && x > 180) ? "palm" : "broadleaf";
       // Base a +0,18 m do terreno: fica plantada na área (+0,28 m)
       // sem flutuar nem afundar o tronco inteiro.
-      found.push({ x, y: groundY + 0.18, z, palm });
+      found.push({ x, y: groundY + 0.18, z, kind });
     }
     if (found.length) perArea.push(found);
   }
@@ -1112,6 +1162,7 @@ function treeSpots(
 export function buildVegetation(
   areas: AreaLike[], heightAt: HeightAt, buildings: Building[] = [],
   roads: Road[] = [],
+  options: { streetTrees?: boolean } = {},
 ): THREE.Group {
   const group = new THREE.Group();
   const grid = new BuildingGrid(buildings);
@@ -1124,7 +1175,7 @@ export function buildVegetation(
   // rejeitando planta de predio e pista/calcada de outra via.
   // Sem fonte de posicao real: e arborizacao tipica declarada,
   // nao inventario (ver docs/REFINO-3.md).
-  {
+  if (options.streetTrees !== false) {
     let streetTrees = 0;
     for (const road of roads) {
       if (streetTrees >= 1000) break;
@@ -1156,7 +1207,7 @@ export function buildVegetation(
           const groundY = heightAt(x, z);
           spots.push({
             x, y: groundY + 0.42, z,
-            palm: groundY < 3 && x > 180,
+            kind: groundY < 3 && x > 180 ? "palm" : "broadleaf",
           });
           streetTrees++;
         }
@@ -1164,8 +1215,9 @@ export function buildVegetation(
       }
     }
   }
-  const broadleaf = spots.filter((s) => !s.palm);
-  const palms = spots.filter((s) => s.palm);
+  const broadleaf = spots.filter((s) => s.kind === "broadleaf");
+  const palms = spots.filter((s) => s.kind === "palm");
+  const mangroves = spots.filter((s) => s.kind === "mangrove");
 
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
@@ -1176,8 +1228,22 @@ export function buildVegetation(
 
   // --- Árvores de copa larga: tronco + 3 esferas de copa ---
   if (broadleaf.length) {
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.3, 3.4, 6);
-    trunkGeo.translate(0, 1.7, 0);
+    // Tronco com galhos primarios: a copa nao nasce de um poste.
+    const trunkParts: THREE.BufferGeometry[] = [];
+    const trunkMain = new THREE.CylinderGeometry(0.16, 0.3, 3.4, 6);
+    trunkMain.translate(0, 1.7, 0);
+    trunkParts.push(trunkMain);
+    for (let b = 0; b < 4; b++) {
+      const branch = new THREE.CylinderGeometry(0.045, 0.10, 2.1, 5);
+      branch.translate(0, 1.05, 0);
+      branch.rotateZ(0.62 + (b % 2) * 0.18);
+      branch.rotateY((b / 4) * Math.PI * 2 + 0.4);
+      branch.translate(0, 2.75, 0);
+      trunkParts.push(branch);
+    }
+    const trunkGeo = mergeGeometries(
+      trunkParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
     const trunks = new THREE.InstancedMesh(
       trunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x5d4633, roughness: 1 }),
@@ -1230,28 +1296,48 @@ export function buildVegetation(
     const leafTex = leafTexture();
     leafTex.map.repeat.set(3, 3);
     leafTex.bump.repeat.set(3, 3);
+    leafTex.rough.repeat.set(3, 3);
     const canopies = new THREE.InstancedMesh(
       canopyGeo,
       new THREE.MeshStandardMaterial({
-        roughness: 0.96, vertexColors: true,
-        map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.9,
+        roughness: 1, vertexColors: true,
+        map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.65,
+        roughnessMap: leafTex.rough,
       }),
       broadleaf.length,
     );
     const greens = [0x2e5d33, 0x3a6b3a, 0x4a7a3a, 0x35663c, 0x2a5530, 0x527f42];
+    const trunkTones = [0x5d4633, 0x6b5138, 0x4e3b2c, 0x75604a];
     broadleaf.forEach((spot, i) => {
       const s = 0.8 + seeded(i, 11) * 0.85;
-      euler.set(0, seeded(i, 12) * Math.PI * 2, 0);
+      // Refino 4: inclinacao leve + escala nao uniforme por eixo
+      // (mesma geometria instanciada, silhueta deixa de ser carimbo).
+      euler.set(
+        (seeded(i, 16) - 0.5) * 0.09,
+        seeded(i, 12) * Math.PI * 2,
+        (seeded(i, 17) - 0.5) * 0.09,
+      );
       quaternion.setFromEuler(euler);
       position.set(spot.x, spot.y, spot.z); // spot.y já é terreno+0,18
-      scale.set(s, s * (0.9 + seeded(i, 13) * 0.35), s);
+      scale.set(
+        s * (0.82 + seeded(i, 18) * 0.45),
+        s * (0.88 + seeded(i, 13) * 0.42),
+        s * (0.82 + seeded(i, 19) * 0.45),
+      );
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
       canopies.setMatrixAt(i, matrix);
+      color.setHex(trunkTones[Math.floor(seeded(i, 20) * trunkTones.length)]);
+      trunks.setColorAt(i, color);
       color.setHex(greens[Math.floor(seeded(i, 14) * greens.length)]);
-      color.offsetHSL(0, 0, (seeded(i, 15) - 0.5) * 0.05);
+      color.offsetHSL(
+        (seeded(i, 26) - 0.5) * 0.05,
+        (seeded(i, 27) - 0.5) * 0.14,
+        (seeded(i, 15) - 0.5) * 0.09,
+      );
       canopies.setColorAt(i, color);
     });
+    if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
     trunks.castShadow = true;
     canopies.castShadow = true;
     group.add(trunks, canopies);
@@ -1264,7 +1350,8 @@ export function buildVegetation(
       const clusters = new THREE.InstancedMesh(
         clusterGeo,
         new THREE.MeshStandardMaterial({
-          roughness: 0.95, map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.7,
+          roughness: 1, map: leafTex.map, bumpMap: leafTex.bump, bumpScale: 0.55,
+          roughnessMap: leafTex.rough,
         }),
         flowering.length * 3,
       );
@@ -1295,29 +1382,82 @@ export function buildVegetation(
     }
   }
 
-  // --- Palmeiras da orla: tronco alto inclinado + leque de folhas ---
+  // --- Coqueiros da orla: tronco curvo em segmentos, folhas em
+  // fita caída com nervura, cocos e folha seca pendurada. Antes era
+  // cilindro reto + cones: silhueta de guarda-chuva de desenho.
   if (palms.length) {
-    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 7.5, 6);
-    trunkGeo.translate(0, 3.75, 0);
+    const trunkParts: THREE.BufferGeometry[] = [];
+    let leanX = 0;
+    for (let seg = 0; seg < 5; seg++) {
+      const part = new THREE.CylinderGeometry(
+        0.13 + (4 - seg) * 0.018, 0.15 + (4 - seg) * 0.02, 1.62, 7,
+      );
+      part.translate(0, 0.81, 0);
+      part.rotateZ(-0.055 - seg * 0.018);
+      part.translate(leanX, seg * 1.48, 0);
+      leanX += 0.10 + seg * 0.035;
+      trunkParts.push(part);
+    }
+    const trunkGeo = mergeGeometries(
+      trunkParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
     const trunks = new THREE.InstancedMesh(
       trunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x9a938a, roughness: 1 }),
       palms.length,
     );
+    // Folha em fita: 6 segmentos que sobem e caem, largura
+    // afunilando; duas fileiras por folha (nervura central alta).
     const frondParts: THREE.BufferGeometry[] = [];
-    for (let f = 0; f < 11; f++) {
-      const angle = (f / 11) * Math.PI * 2 + (f % 3) * 0.17;
-      const frond = new THREE.ConeGeometry(0.4, 3.9, 4);
-      frond.scale(1, 1, 0.28);
-      frond.translate(0, 1.8, 0);
-      frond.rotateX(1.95); // folha caindo para fora
-      frond.rotateY(angle);
-      frond.translate(0, 7.6, 0);
-      frondParts.push(frond);
+    const makeFrond = (angle: number, lift: number, length: number) => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const segments = 6;
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const along = t * length;
+        const y = Math.sin(t * Math.PI * 0.72) * lift -
+          t * t * 1.55;
+        const width = 0.34 * Math.sin(Math.PI * Math.min(1, t * 1.15)) + 0.015;
+        positions.push(along, y, -width, along, y + 0.07, 0, along, y, width);
+        uvs.push(t * 3, 0, t * 3, 0.5, t * 3, 1);
+        if (i < segments) {
+          const v = i * 3;
+          indices.push(v, v + 3, v + 1, v + 1, v + 3, v + 4,
+            v + 1, v + 4, v + 2, v + 2, v + 4, v + 5);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      geo.rotateY(angle);
+      geo.translate(leanX, 7.55, 0);
+      return geo;
+    };
+    for (let f = 0; f < 13; f++) {
+      const angle = (f / 13) * Math.PI * 2 + (f % 3) * 0.16;
+      frondParts.push(makeFrond(
+        angle, 0.85 + (f % 4) * 0.16, 3.5 + (f % 3) * 0.35,
+      ));
     }
-    const crown = new THREE.IcosahedronGeometry(0.55, 0);
-    crown.translate(0, 7.5, 0);
+    // Folhas secas penduradas sob a copa.
+    for (let f = 0; f < 4; f++) {
+      frondParts.push(makeFrond(f * 1.7 + 0.5, -0.55, 2.1));
+    }
+    const crown = new THREE.IcosahedronGeometry(0.42, 0);
+    crown.translate(leanX, 7.5, 0);
     frondParts.push(crown);
+    for (let c = 0; c < 5; c++) {
+      const nut = new THREE.IcosahedronGeometry(0.14, 0);
+      nut.translate(
+        leanX + Math.cos(c * 1.26) * 0.28, 7.28,
+        Math.sin(c * 1.26) * 0.28,
+      );
+      frondParts.push(nut);
+    }
     const frondGeo = mergeGeometries(
       frondParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
     )!;
@@ -1325,54 +1465,241 @@ export function buildVegetation(
       const pos = frondGeo.attributes.position;
       const colors = new Float32Array(pos.count * 3);
       for (let i = 0; i < pos.count; i++) {
-        const t = THREE.MathUtils.clamp((pos.getY(i) - 5.6) / 2.6, 0, 1);
-        const jitter = 0.9 + seeded(i, 61) * 0.2;
+        const t = THREE.MathUtils.clamp((pos.getY(i) - 5.4) / 2.8, 0, 1);
+        const jitter = 0.88 + seeded(i, 61) * 0.24;
         colors.set([
-          (0.5 + 0.6 * t) * jitter,
-          (0.62 + 0.48 * t) * jitter,
-          (0.45 + 0.45 * t) * jitter,
+          (0.46 + 0.62 * t) * jitter,
+          (0.60 + 0.50 * t) * jitter,
+          (0.42 + 0.46 * t) * jitter,
         ], i * 3);
       }
       frondGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
-    // Clone: repeat diferente do da copa larga (textura em cache).
     const palmLeafBase = leafTexture();
     const palmLeaf = {
       map: palmLeafBase.map.clone(),
       bump: palmLeafBase.bump.clone(),
+      rough: palmLeafBase.rough.clone(),
     };
     palmLeaf.map.repeat.set(2, 5);
     palmLeaf.bump.repeat.set(2, 5);
+    palmLeaf.rough.repeat.set(2, 5);
     palmLeaf.map.needsUpdate = true;
     palmLeaf.bump.needsUpdate = true;
+    palmLeaf.rough.needsUpdate = true;
     const fronds = new THREE.InstancedMesh(
       frondGeo,
       new THREE.MeshStandardMaterial({
-        roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
-        map: palmLeaf.map, bumpMap: palmLeaf.bump, bumpScale: 0.6,
+        roughness: 1, vertexColors: true, side: THREE.DoubleSide,
+        map: palmLeaf.map, bumpMap: palmLeaf.bump, bumpScale: 0.45,
+        roughnessMap: palmLeaf.rough,
       }),
       palms.length,
     );
     palms.forEach((spot, i) => {
       const s = 0.85 + seeded(i, 21) * 0.6;
       euler.set(
-        (seeded(i, 22) - 0.5) * 0.16,
+        (seeded(i, 22) - 0.5) * 0.13,
         seeded(i, 23) * Math.PI * 2,
-        (seeded(i, 24) - 0.5) * 0.16,
+        (seeded(i, 24) - 0.5) * 0.13,
       );
       quaternion.setFromEuler(euler);
-      position.set(spot.x, spot.y, spot.z); // spot.y já é terreno+0,18
-      scale.set(s, s, s);
+      position.set(spot.x, spot.y, spot.z);
+      scale.set(
+        s * (0.9 + seeded(i, 28) * 0.25),
+        s * (0.9 + seeded(i, 29) * 0.3),
+        s * (0.9 + seeded(i, 30) * 0.25),
+      );
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
       fronds.setMatrixAt(i, matrix);
-      color.setHex(0x3f7040).offsetHSL(0, 0, (seeded(i, 25) - 0.5) * 0.06);
+      color.setHex(0x8f887c).offsetHSL(0, 0, (seeded(i, 31) - 0.5) * 0.08);
+      trunks.setColorAt(i, color);
+      color.setHex(0x3f7040).offsetHSL(
+        (seeded(i, 32) - 0.5) * 0.04,
+        (seeded(i, 33) - 0.5) * 0.12,
+        (seeded(i, 25) - 0.5) * 0.09,
+      );
       fronds.setColorAt(i, color);
     });
+    if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
     trunks.castShadow = true;
     fronds.castShadow = true;
     group.add(trunks, fronds);
   }
+
+  // --- Mangue: raizes-escora sobre a lama/agua + copa baixa e
+  // larga. Sem isto o estuario era arvore de praca dentro do rio.
+  if (mangroves.length) {
+    const rootParts: THREE.BufferGeometry[] = [];
+    const stem = new THREE.CylinderGeometry(0.13, 0.22, 3.1, 6);
+    stem.translate(0, 1.55, 0);
+    rootParts.push(stem);
+    for (let r = 0; r < 7; r++) {
+      const root = new THREE.CylinderGeometry(0.035, 0.07, 1.9, 5);
+      root.translate(0, 0.95, 0);
+      root.rotateZ(0.72);
+      root.rotateY((r / 7) * Math.PI * 2);
+      root.translate(0, 0.55, 0);
+      rootParts.push(root);
+    }
+    const rootGeo = mergeGeometries(
+      rootParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
+    const roots = new THREE.InstancedMesh(
+      rootGeo,
+      new THREE.MeshStandardMaterial({ color: 0x4d3d31, roughness: 1 }),
+      mangroves.length,
+    );
+    const canopyParts: THREE.BufferGeometry[] = [];
+    for (const [x, y, z, r] of [
+      [0, 4.2, 0, 2.5], [1.8, 3.7, 0.6, 1.7], [-1.7, 3.8, -0.5, 1.6],
+      [0.6, 4.9, -1.1, 1.5], [-0.8, 4.8, 1.1, 1.4],
+    ] as const) {
+      const blob = new THREE.IcosahedronGeometry(r, 0);
+      blob.scale(1.15, 0.72, 1.15);
+      blob.translate(x, y, z);
+      canopyParts.push(blob);
+    }
+    const canopyGeo = mergeGeometries(
+      canopyParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+    )!;
+    const leafTex = leafTexture();
+    const canopies = new THREE.InstancedMesh(
+      canopyGeo,
+      new THREE.MeshStandardMaterial({
+        roughness: 1, map: leafTex.map, bumpMap: leafTex.bump,
+        bumpScale: 0.6, roughnessMap: leafTex.rough,
+      }),
+      mangroves.length,
+    );
+    mangroves.forEach((spot, i) => {
+      const s = 0.8 + seeded(i, 81) * 0.75;
+      euler.set(0, seeded(i, 82) * Math.PI * 2, 0);
+      quaternion.setFromEuler(euler);
+      position.set(spot.x, spot.y - 0.25, spot.z);
+      scale.set(s * (0.9 + seeded(i, 83) * 0.35), s, s * (0.9 + seeded(i, 84) * 0.35));
+      matrix.compose(position, quaternion, scale);
+      roots.setMatrixAt(i, matrix);
+      canopies.setMatrixAt(i, matrix);
+      color.setHex(0x2f5c38).offsetHSL(
+        (seeded(i, 85) - 0.5) * 0.04, 0, (seeded(i, 86) - 0.5) * 0.08,
+      );
+      canopies.setColorAt(i, color);
+    });
+    roots.castShadow = true;
+    canopies.castShadow = true;
+    group.add(roots, canopies);
+  }
+
+  // Sombra de contato barata sob copa/coqueiro/mangue: disco
+  // instanciado que ancora a arvore mesmo quando a sombra dinamica
+  // cai no degrau economico de qualidade.
+  if (spots.length) {
+    const shadowGeo = new THREE.CircleGeometry(1, 18);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadows = new THREE.InstancedMesh(
+      shadowGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x14200f, transparent: true, opacity: 0.20,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      }),
+      spots.length,
+    );
+    shadows.name = "vegetation-contact-shadows";
+    spots.forEach((spot, i) => {
+      const radius = spot.kind === "palm" ? 1.7
+        : spot.kind === "mangrove" ? 3.1 : 2.7;
+      euler.set(0, seeded(i, 91) * Math.PI, 0);
+      quaternion.setFromEuler(euler);
+      position.set(spot.x, spot.y + 0.05, spot.z);
+      scale.set(radius, 1, radius * (0.78 + seeded(i, 92) * 0.3));
+      matrix.compose(position, quaternion, scale);
+      shadows.setMatrixAt(i, matrix);
+    });
+    shadows.renderOrder = 1;
+    group.add(shadows);
+  }
+
+  // Tufos de grama/mato e grama seca de praia perto do chao:
+  // cruz de laminas afuniladas instanciada, teto por lote, so em
+  // area verde/praia real do OSM e fora de pista/planta.
+  {
+    const tuftSpots: { x: number; y: number; z: number; dry: boolean }[] = [];
+    let seed = 1234567;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const tuftAreas = areas.filter((area) => [
+      "grass", "park", "garden", "meadow", "beach", "scrub", "heath",
+    ].includes(area.kind));
+    for (const area of tuftAreas) {
+      if (tuftSpots.length >= 1500) break;
+      const xs = area.polygon.map((pt) => pt[0]);
+      const zs = area.polygon.map((pt) => pt[1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      const wanted = Math.min(180, Math.max(12,
+        Math.round((maxX - minX) * (maxZ - minZ) / 900)));
+      for (let tries = 0; tries < wanted * 10 &&
+           tuftSpots.length < 1500; tries++) {
+        const x = minX + random() * (maxX - minX);
+        const z = minZ + random() * (maxZ - minZ);
+        if (!pointInPolygon(x, z, area.polygon)) continue;
+        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.2)) continue;
+        tuftSpots.push({
+          x, y: heightAt(x, z) + 0.30, z, dry: area.kind === "beach",
+        });
+        if (tuftSpots.length >= wanted && random() > 0.5) break;
+      }
+    }
+    if (tuftSpots.length) {
+      const bladeParts: THREE.BufferGeometry[] = [];
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.ConeGeometry(0.30, 0.62, 4);
+        blade.scale(1, 1, 0.22);
+        blade.translate(0, 0.31, 0);
+        blade.rotateY((b / 3) * Math.PI);
+        bladeParts.push(blade);
+      }
+      const tuftGeo = mergeGeometries(
+        bladeParts.map((g) => (g.index ? g.toNonIndexed() : g)), false,
+      )!;
+      const tufts = new THREE.InstancedMesh(
+        tuftGeo,
+        new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide }),
+        tuftSpots.length,
+      );
+      tufts.name = "grass-tufts";
+      tuftSpots.forEach((spot, i) => {
+        euler.set(
+          (seeded(i, 93) - 0.5) * 0.22,
+          seeded(i, 94) * Math.PI * 2,
+          (seeded(i, 95) - 0.5) * 0.22,
+        );
+        quaternion.setFromEuler(euler);
+        position.set(spot.x, spot.y, spot.z);
+        const s = 0.75 + seeded(i, 96) * 0.9;
+        scale.set(s, s * (0.8 + seeded(i, 97) * 0.7), s);
+        matrix.compose(position, quaternion, scale);
+        tufts.setMatrixAt(i, matrix);
+        color.setHex(spot.dry ? 0xa99a5e : 0x55783f).offsetHSL(
+          (seeded(i, 98) - 0.5) * 0.05, 0, (seeded(i, 99) - 0.5) * 0.10,
+        );
+        tufts.setColorAt(i, color);
+      });
+      tufts.castShadow = false;
+      tufts.receiveShadow = true;
+      group.add(tufts);
+    }
+    group.userData.vegetationCounts = {
+      broadleaf: broadleaf.length, palms: palms.length,
+      mangroves: mangroves.length, tufts: tuftSpots.length,
+      contactShadows: spots.length,
+    };
+  }
+
   return group;
 }
 
@@ -1477,14 +1804,45 @@ export function buildStreetLights(
   );
   const headGeo = new THREE.BoxGeometry(0.34, 0.16, 0.85);
   headGeo.translate(0, 6.62, 1.45);
-  const heads = new THREE.InstancedMesh(
-    headGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xf7ecd2, roughness: 0.35,
-      emissive: 0xffdf9e, emissiveIntensity: 0.18,
-    }),
-    spots.length,
+  const headMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf7ecd2, roughness: 0.35,
+    emissive: 0xffdf9e, emissiveIntensity: 0.08,
+  });
+  // Refino 7: luminaria acende no crepusculo/noite (registro fraco:
+  // material de tile descartado nao fica preso no controlador).
+  registerNightMaterial(headMaterial, { day: 0.08, night: 2.6 });
+  const heads = new THREE.InstancedMesh(headGeo, headMaterial, spots.length);
+  // Halo + poco de luz no chao, instanciados: iluminacao publica
+  // legivel sem PointLight por poste (inviavel no A56).
+  const haloMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffd98a, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  });
+  registerNightMaterial(haloMaterial, {
+    kind: "opacity", day: 0, night: 0.34,
+  });
+  const halos = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(1.15, 10, 7), haloMaterial, spots.length,
   );
+  halos.name = "streetlight-halos";
+  halos.castShadow = false;
+  halos.receiveShadow = false;
+  halos.renderOrder = 4;
+  const poolMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc978, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2,
+  });
+  registerNightMaterial(poolMaterial, {
+    kind: "opacity", day: 0, night: 0.20,
+  });
+  const poolGeo = new THREE.CircleGeometry(5.6, 20);
+  poolGeo.rotateX(-Math.PI / 2);
+  const pools = new THREE.InstancedMesh(poolGeo, poolMaterial, spots.length);
+  pools.name = "streetlight-pools";
+  pools.castShadow = false;
+  pools.receiveShadow = false;
+  pools.renderOrder = 2;
 
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
@@ -1501,9 +1859,32 @@ export function buildStreetLights(
     matrix.compose(position, quaternion, scale);
     poles.setMatrixAt(i, matrix);
     heads.setMatrixAt(i, matrix);
+    // Halo centrado na luminaria; poco deslocado para a pista
+    // (braco local +Z ja aponta da calcada para a rua).
+    const headLocal = new THREE.Vector3(0, 6.62, 1.45)
+      .multiplyScalar(s).applyQuaternion(quaternion);
+    position.set(
+      spot.x + headLocal.x,
+      spot.y + spot.baseLift + headLocal.y,
+      spot.z + headLocal.z,
+    );
+    scale.set(s, s * 0.72, s);
+    matrix.compose(position, quaternion, scale);
+    halos.setMatrixAt(i, matrix);
+    const poolLocal = new THREE.Vector3(0, 0, 2.6)
+      .multiplyScalar(s).applyQuaternion(quaternion);
+    position.set(
+      spot.x + poolLocal.x,
+      spot.y + spot.baseLift + 0.06,
+      spot.z + poolLocal.z,
+    );
+    scale.set(s, 1, s * 1.35);
+    matrix.compose(position, quaternion, scale);
+    pools.setMatrixAt(i, matrix);
   });
   poles.castShadow = true;
-  group.add(poles, heads);
+  group.add(poles, heads, halos, pools);
+  group.userData.streetlightCount = spots.length;
 
   // Fios só entre postes consecutivos da mesma via, com teto de
   // 60 m e barriga no meio. Antes ligava o mesmo lado a ~100 m
@@ -1556,6 +1937,159 @@ export function buildStreetLights(
   return group;
 }
 
+
+// ---------------------------------------------------------------------------
+// Mobiliario urbano instanciado (Refino 5)
+// ---------------------------------------------------------------------------
+
+/**
+ * Rua viva perto do avatar, sem inventar comercio/marca: placas
+ * genericas sem texto, lixeiras, balizadores, tampas de bueiro,
+ * bocas de lobo e entulho discreto junto ao meio-fio. Tudo
+ * instanciado (7 draw calls por lote), tetos por lote e LOD
+ * "detail" no main (some alem de 340 m no celular). Posicoes ao
+ * longo do tracado real OSM, rejeitadas dentro de planta e sobre
+ * pista/calcada de outra via.
+ */
+export function buildStreetFurniture(
+  roads: Road[], heightAt: HeightAt, buildings: Building[] = [],
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "street-furniture";
+  const grid = new BuildingGrid(buildings);
+  const roadGrid = new RoadGrid(roads);
+  interface Spot { x: number; y: number; z: number; yaw: number; seed: number }
+  const signs: Spot[] = [], bins: Spot[] = [], bollards: Spot[] = [];
+  const manholes: Spot[] = [], drains: Spot[] = [], debris: Spot[] = [];
+  const caps = { signs: 220, bins: 160, bollards: 260, manholes: 300, drains: 220, debris: 90 };
+
+  for (const road of roads) {
+    if (PEDESTRIAN.has(road.kind) || road.kind === "service") continue;
+    const half = road.width / 2;
+    const walk = walkDesiredFor(road.kind);
+    let travelled = seeded(road.id, 201) * 38;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      const dx = b[0] - a[0], dz = b[2] - a[2];
+      const length = Math.hypot(dx, dz);
+      if (length < 0.05) continue;
+      const ux = dx / length, uz = dz / length;
+      const nx = -uz, nz = ux;
+      let d = 38 - (travelled % 38);
+      for (; d <= length; d += 38) {
+        const axisX = a[0] + ux * d, axisZ = a[2] + uz * d;
+        const seq = Math.floor((travelled + d) / 38);
+        const side = seeded(road.id * 131 + seq, 202) > 0.5 ? 1 : -1;
+        const pick = seeded(road.id * 131 + seq, 203);
+        // Tampa na pista (deslocada do eixo, fora da faixa central).
+        if (manholes.length < caps.manholes && pick < 0.72) {
+          const off = (half * 0.45) * (seeded(road.id + seq, 204) > 0.5 ? 1 : -1);
+          const x = axisX + nx * off, z = axisZ + nz * off;
+          if (!grid.contains(x, z)) {
+            manholes.push({ x, y: heightAt(x, z) + ROAD_Y + 0.045, z,
+              yaw: seeded(road.id + seq, 205) * Math.PI, seed: road.id + seq });
+          }
+        }
+        if (walk <= 0) continue;
+        const clear = grid.clearance(axisX, axisZ, nx * side, nz * side, half + walk + 0.4);
+        const offset = Math.min(half + walk - 0.38, clear - 0.38);
+        if (offset < half + 0.25) continue;
+        const x = axisX + nx * side * offset;
+        const z = axisZ + nz * side * offset;
+        if (grid.contains(x, z) || roadGrid.onRoad(x, z, 0.15, road.id)) continue;
+        const spot: Spot = {
+          x, y: heightAt(x, z) + ROAD_Y + WALK_LIFT - 0.03, z,
+          yaw: Math.atan2(-nx * side, -nz * side), seed: road.id * 131 + seq,
+        };
+        if (pick < 0.30 && signs.length < caps.signs) signs.push(spot);
+        else if (pick < 0.48 && bins.length < caps.bins) bins.push(spot);
+        else if (pick < 0.72 && bollards.length < caps.bollards) bollards.push(spot);
+        else if (pick < 0.84 && drains.length < caps.drains) {
+          drains.push({ ...spot,
+            x: axisX + nx * side * (half - 0.28),
+            z: axisZ + nz * side * (half - 0.28),
+            y: heightAt(axisX, axisZ) + ROAD_Y + 0.05 });
+        } else if (debris.length < caps.debris) debris.push(spot);
+      }
+      travelled += length;
+    }
+  }
+
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const color = new THREE.Color();
+  const addInstanced = (
+    name: string, geo: THREE.BufferGeometry, mat: THREE.Material,
+    spots: Spot[], colors?: number[], flat = false,
+  ): void => {
+    if (!spots.length) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+    mesh.name = name;
+    spots.forEach((spot, i) => {
+      euler.set(flat ? -Math.PI / 2 : 0, flat ? 0 : spot.yaw, flat ? spot.yaw : 0);
+      quaternion.setFromEuler(euler);
+      pos.set(spot.x, spot.y, spot.z);
+      const s = 0.92 + seeded(spot.seed, 206) * 0.16;
+      scl.set(s, s, s);
+      matrix.compose(pos, quaternion, scl);
+      mesh.setMatrixAt(i, matrix);
+      if (colors) {
+        color.setHex(colors[Math.floor(seeded(spot.seed, 207) * colors.length)]);
+        mesh.setColorAt(i, color);
+      }
+    });
+    mesh.castShadow = !flat;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0x596066, roughness: 0.48, metalness: 0.72, envMapIntensity: 0.7,
+  });
+  // Placa: poste + chapa generica colorida (sem texto/marca).
+  const signPole = new THREE.CylinderGeometry(0.035, 0.045, 2.5, 6);
+  signPole.translate(0, 1.25, 0);
+  addInstanced("sign-poles", signPole, metal, signs);
+  const signPlate = new THREE.BoxGeometry(0.62, 0.46, 0.03);
+  signPlate.translate(0, 2.28, 0.03);
+  addInstanced("sign-plates", signPlate, new THREE.MeshStandardMaterial({
+    roughness: 0.42, metalness: 0.25, envMapIntensity: 0.65,
+  }), signs, [0x2456a6, 0x1f6b4a, 0xd8a722, 0xe8e4da]);
+  const binGeo = new THREE.CylinderGeometry(0.24, 0.20, 0.72, 10);
+  binGeo.translate(0, 0.36, 0);
+  addInstanced("bins", binGeo, new THREE.MeshStandardMaterial({
+    roughness: 0.62, metalness: 0.35, envMapIntensity: 0.45,
+  }), bins, [0x2e5d4f, 0x3d4a52, 0x6e6257]);
+  const bollardGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.78, 8);
+  bollardGeo.translate(0, 0.39, 0);
+  addInstanced("bollards", bollardGeo, new THREE.MeshStandardMaterial({
+    roughness: 0.58, metalness: 0.45, envMapIntensity: 0.55,
+  }), bollards, [0xd8d3c4, 0x8a8f94, 0xc7a23a]);
+  const manholeGeo = new THREE.CircleGeometry(0.42, 18);
+  addInstanced("manholes", manholeGeo, new THREE.MeshStandardMaterial({
+    color: 0x2c2f33, roughness: 0.52, metalness: 0.78, envMapIntensity: 0.8,
+    polygonOffset: true, polygonOffsetFactor: -1,
+  }), manholes, undefined, true);
+  const drainGeo = new THREE.BoxGeometry(0.72, 0.035, 0.42);
+  addInstanced("drains", drainGeo, new THREE.MeshStandardMaterial({
+    color: 0x33373c, roughness: 0.55, metalness: 0.7, envMapIntensity: 0.7,
+  }), drains);
+  const debrisGeo = new THREE.IcosahedronGeometry(0.22, 0);
+  debrisGeo.scale(1.35, 0.42, 1);
+  debrisGeo.translate(0, 0.07, 0);
+  addInstanced("debris", debrisGeo, new THREE.MeshStandardMaterial({
+    roughness: 0.98,
+  }), debris, [0x8a7f6e, 0x6e6257, 0x9a938a, 0x7d6a52]);
+  group.userData.counts = {
+    signs: signs.length, bins: bins.length, bollards: bollards.length,
+    manholes: manholes.length, drains: drains.length, debris: debris.length,
+  };
+  return group;
+}
+
 // ---------------------------------------------------------------------------
 // Céu
 // ---------------------------------------------------------------------------
@@ -1572,6 +2106,10 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
       horizonColor: { value: new THREE.Color(0xe6eef0) },
       sunDirection: { value: sunDirection.clone().normalize() },
       sunColor: { value: new THREE.Color(0xfff3d6) },
+      // Refino 7: lua/estrelas/crepusculo no mesmo domo (0 draw novo).
+      moonDirection: { value: new THREE.Vector3(-0.4, 0.7, 0.3).normalize() },
+      nightFactor: { value: 0 },
+      twilightFactor: { value: 0 },
     },
     vertexShader: `
       varying vec3 vWorldDirection;
@@ -1586,13 +2124,22 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
       uniform vec3 horizonColor;
       uniform vec3 sunDirection;
       uniform vec3 sunColor;
+      uniform vec3 moonDirection;
+      uniform float nightFactor;
+      uniform float twilightFactor;
       varying vec3 vWorldDirection;
       void main() {
         float h = clamp(vWorldDirection.y, -0.08, 1.0);
         vec3 sky = mix(horizonColor, midColor, smoothstep(-0.02, 0.30, h));
         sky = mix(sky, topColor, smoothstep(0.20, 0.80, h));
-        // Haze quente colado no horizonte (litoral, sol da manhã).
-        sky = mix(vec3(0.94, 0.90, 0.82), sky, smoothstep(0.0, 0.14, h));
+        // Haze quente colado no horizonte (litoral, sol da manhã);
+        // no crepusculo ele vira faixa laranja do lado do sol.
+        float sunSide = max(dot(normalize(vec3(vWorldDirection.x, 0.0,
+          vWorldDirection.z)), normalize(vec3(sunDirection.x, 0.0,
+          sunDirection.z))), 0.0);
+        vec3 haze = mix(vec3(0.94, 0.90, 0.82),
+          vec3(0.98, 0.48, 0.24), twilightFactor * pow(sunSide, 2.0));
+        sky = mix(haze, sky, smoothstep(0.0, 0.14, h));
         float sunAmount = max(dot(vWorldDirection, sunDirection), 0.0);
         // Disco solar + auréola em camadas (foto, não degradê).
         sky += sunColor * (pow(sunAmount, 1400.0) * 3.2
@@ -1618,14 +2165,27 @@ export function createSky(sunDirection: THREE.Vector3): THREE.Mesh {
           amp *= 0.5;
         }
         float cover = smoothstep(0.62, 0.86, cloud)
-          * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.55);
+          * smoothstep(0.03, 0.20, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.55)
+          * (1.0 - nightFactor * 0.72);
         // Base da nuvem sombreada azul-cinza, topo branco quente:
         // volume de cúmulo em vez de mancha chapada.
         float cloudShade = clamp(cloud * 1.25 - 0.35, 0.0, 1.0);
         vec3 cloudColor = mix(vec3(0.66, 0.72, 0.80), vec3(1.02, 1.0, 0.97),
           cloudShade);
         cloudColor += sunColor * pow(sunAmount, 6.0) * 0.18;
+        cloudColor = mix(cloudColor, vec3(0.10, 0.13, 0.20), nightFactor);
         sky = mix(sky, cloudColor, cover * 0.88);
+        // Estrelas por celula da direcao (sem textura) + lua com
+        // halo, so quando o sol ja desceu; nuvem cobre os dois.
+        vec3 starCell = floor(vWorldDirection * 180.0);
+        float starHash = fract(sin(dot(starCell,
+          vec3(127.1, 311.7, 74.7))) * 43758.5453);
+        float star = smoothstep(0.9975, 1.0, starHash)
+          * smoothstep(0.04, 0.30, h) * nightFactor * (1.0 - cover);
+        sky += vec3(0.85, 0.90, 1.0) * star * 0.85;
+        float moonAmount = max(dot(vWorldDirection, moonDirection), 0.0);
+        sky += vec3(0.82, 0.88, 0.98) * nightFactor * (1.0 - cover)
+          * (pow(moonAmount, 1800.0) * 2.4 + pow(moonAmount, 90.0) * 0.16);
         // Dither fino contra banding do gradiente.
         float dither = fract(sin(dot(gl_FragCoord.xy,
           vec2(12.9898, 78.233))) * 43758.5453) - 0.5;

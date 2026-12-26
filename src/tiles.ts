@@ -154,7 +154,7 @@ export interface TileRadii {
 
 export class TileWorld {
   readonly group = new THREE.Group();
-  private readonly radii: TileRadii;
+  private radii: TileRadii;
 
   constructor(radii: TileRadii = {
     base: BASE_RADIUS, mid: MID_RADIUS, detail: DETAIL_RADIUS,
@@ -382,6 +382,16 @@ export class TileWorld {
       }
     }
     this.refresh();
+  }
+
+  /** Refino 7: qualidade manual/automatica encurta ou devolve LOD. */
+  setRadii(radii: TileRadii): void {
+    this.radii = radii;
+    this.refresh();
+  }
+
+  get currentRadii(): TileRadii {
+    return { ...this.radii };
   }
 
   /** Força reaplicar visibilidade no próximo update (streaming). */

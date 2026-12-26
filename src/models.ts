@@ -76,7 +76,7 @@ function seeded(seed: number): () => number {
 function addHairAndBeard(rig: Rig): void {
   const random = seeded(20261222);
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.72, envMapIntensity: 0.5,
+    color: 0xffffff, roughness: 0.62, envMapIntensity: 0.42,
   });
   const curlGeo = new THREE.IcosahedronGeometry(1, 1);
   const center = new THREE.Vector3(0, 0.145, -0.005); // rel. ao osso head
@@ -211,7 +211,7 @@ function addHairAndBeard(rig: Rig): void {
   rig.bones.head.add(earring);
 
   // Orelhas (a malha base quase não as tem): achatadas, tom de pele.
-  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.72 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.58, envMapIntensity: 0.45 });
   for (const side of [-1, 1]) {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skin);
     ear.scale.set(0.011, 0.027, 0.020);
@@ -580,10 +580,10 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   const material = physicalFromStandard(
     source.material as THREE.MeshStandardMaterial,
     {
-      roughness: 1, metalness: 1, envMapIntensity: 0.85,
-      sheen: 0.35, sheenRoughness: 0.55,
+      roughness: 1, metalness: 1, envMapIntensity: 0.72,
+      sheen: 0.25, sheenRoughness: 0.6,
       sheenColor: new THREE.Color(0xf3e6d4),
-      clearcoat: 0.06, clearcoatRoughness: 0.5,
+      clearcoat: 0.03, clearcoatRoughness: 0.55,
     },
   );
   if (material.map) material.map.anisotropy = 8;
@@ -593,7 +593,7 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
   addHairAndBeard(rig);
 
   avatar.group.clear();
-  const blob = blobShadow(1.0, 1.0, 0.52); // Refino 3: legivel no A56
+  const blob = blobShadow(1.18, 1.18, 0.58); // contato legivel no A56
   const blobMat = blob.material as THREE.MeshBasicMaterial;
   avatar.group.add(blob);
   avatar.group.add(rig.mesh);
@@ -638,14 +638,14 @@ export async function loadHeroModel(avatar: Avatar): Promise<void> {
     blob.position.y = 0.02 - height;
     const spread = 1 + height * 0.22;
     blob.scale.set(spread, spread, 1);
-    blobMat.opacity = 0.40 / (1 + height * 0.9);
+    blobMat.opacity = 0.55 / (1 + height * 0.9);
   };
   avatar.updateIdle = (dt) => {
     idle += dt;
     animateRig(rig, 0, 0, 0);
     blob.position.y = 0.02;
     blob.scale.set(1, 1, 1);
-    blobMat.opacity = 0.40;
+    blobMat.opacity = 0.55;
     rig.bones.spine.rotation.x = Math.sin(idle * 1.6) * 0.014;
     rig.bones.head.rotation.y = Math.sin(idle * 0.45) * 0.28;
     rig.bones.upperArmL.rotation.x = -0.35;
@@ -828,15 +828,15 @@ function buildCarDetails(): THREE.Group {
   const group = new THREE.Group();
   const trim = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.6 });
   const paint = new THREE.MeshPhysicalMaterial({
-    color: 0xc0161e, roughness: 0.26, metalness: 0,
-    clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 2.2,
+    color: 0xc0161e, roughness: 0.22, metalness: 0,
+    clearcoat: 0.9, clearcoatRoughness: 0.10, envMapIntensity: 1.30,
   });
   const chrome = new THREE.MeshStandardMaterial({
     color: 0xd7dde3, roughness: 0.16, metalness: 0.92, envMapIntensity: 2.8,
   });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0xe8f0f4, roughness: 0.05, metalness: 0, transparent: true,
-    opacity: 0.22, clearcoat: 1, envMapIntensity: 2.6, depthWrite: false,
+    opacity: 0.20, clearcoat: 1, envMapIntensity: 1.45, depthWrite: false,
   });
   const bulbMat = new THREE.MeshStandardMaterial({
     color: 0xf2ead2, emissive: 0xffe9a8, emissiveIntensity: 0.35, roughness: 0.35,
@@ -1081,8 +1081,8 @@ function buildCarDetails(): THREE.Group {
   // Vidros com formato certo e reflexo de ambiente.
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e303e, roughness: 0.06, metalness: 0,
-    transparent: true, opacity: 0.44, depthWrite: false,
-    side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 2.6,
+    transparent: true, opacity: 0.38, depthWrite: false,
+    side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.40,
   });
   // Para-brisa rente à superfície: base (y1,06 z0,98) -> topo
   // (y1,50 z0,22); sem moldura em caixa (a vedação já está na
@@ -1177,9 +1177,9 @@ export async function loadCarModel(car: Car): Promise<void> {
   const material = physicalFromStandard(
     source.material as THREE.MeshStandardMaterial,
     {
-      roughness: 1, metalness: 1, envMapIntensity: 2.1,
+      roughness: 1, metalness: 1, envMapIntensity: 1.30,
       alphaTest: 0.5, // vidros recortados no alpha da textura
-      clearcoat: 0.7, clearcoatRoughness: 0.12,
+      clearcoat: 0.85, clearcoatRoughness: 0.10,
     },
   );
   if (material.map) material.map.anisotropy = 8;
@@ -1191,7 +1191,7 @@ export async function loadCarModel(car: Car): Promise<void> {
   // existirem e validarem — qualquer throw antes daqui mantém o
   // carro procedural visível (fallback nunca some).
   const staging = new THREE.Group();
-  staging.add(blobShadow(2.25, 4.5, 0.55)); // Refino 3
+  staging.add(blobShadow(2.35, 4.6, 0.60));
   staging.add(body);
   const details = buildCarDetails();
   // Detalhes foram medidos contra a malha de 1,54 m e a

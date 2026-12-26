@@ -941,7 +941,7 @@ function pocketTexture(): THREE.CanvasTexture {
 export function createAvatar(style: AvatarStyle = {}): Avatar {
   const hero = style.hero ?? false;
   const group = new THREE.Group();
-  group.add(contactShadow(1.0, 1.0, 0.52));
+  group.add(contactShadow(1.18, 1.18, 0.58));
   const skinColor = style.skin ?? 0x8a5638;
   const shirtColor = style.shirt ?? 0xefe9dd;
   const pantsColor = style.pants ?? 0x4a6f96;
@@ -1218,11 +1218,11 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
     sole.position.set(0, -0.423, 0.05);
     knee.add(shoe, toe, heel, sole);
     if (hero) {
+      // Costura neutra, sem faixa/logotipo de marca (conceito do dono).
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.006, 0.028, 0.13), mat(0x22242a, 0.6),
+        new THREE.BoxGeometry(0.006, 0.008, 0.13), mat(0xcac4b8, 0.8),
       );
-      stripe.position.set(side * 0.048, -0.382, 0.03);
-      stripe.rotation.x = -0.25;
+      stripe.position.set(side * 0.048, -0.365, 0.03);
       const laces = new THREE.Mesh(
         new THREE.BoxGeometry(0.055, 0.012, 0.11), mat(0xdcd8d0, 0.8),
       );
@@ -2019,7 +2019,7 @@ export function createCar(): Car {
   // padrão XYZ o carro torcia ao inclinar virado. O grupo é o mesmo
   // quando o GLB substitui a carroceria, então a ordem persiste.
   group.rotation.order = "YXZ";
-  group.add(contactShadow(2.25, 4.5, 0.55));
+  group.add(contactShadow(2.35, 4.6, 0.60));
   const paint = new THREE.MeshPhysicalMaterial({
     color: 0xc91820, roughness: 0.30, metalness: 0.28,
     clearcoat: 1, clearcoatRoughness: 0.14,

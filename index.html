@@ -63,6 +63,40 @@
           <button id="pins-toggle" type="button">Pontos: sim</button>
           <button id="camera-toggle" type="button">Câmera: 3ª pessoa longe</button>
         </div>
+        <div class="row environment-row">
+          <label class="panel-select">
+            Horário
+            <select id="time-mode" aria-label="Horário do ciclo de luz">
+              <option value="auto" selected>Automático (relógio do aparelho)</option>
+              <option value="5.5">Amanhecer · 05:30</option>
+              <option value="7">Manhã · 07:00</option>
+              <option value="10">Manhã · 10:00</option>
+              <option value="13">Tarde · 13:00</option>
+              <option value="16">Tarde · 16:00</option>
+              <option value="17.5">Entardecer · 17:30</option>
+              <option value="19">Crepúsculo · 19:00</option>
+              <option value="21">Noite · 21:00</option>
+              <option value="0">Madrugada · 00:00</option>
+            </select>
+          </label>
+          <label class="panel-select">
+            Qualidade
+            <select id="quality-mode" aria-label="Qualidade gráfica">
+              <option value="auto" selected>Automática</option>
+              <option value="0">Alta</option>
+              <option value="1">Equilibrada</option>
+              <option value="2">Economia</option>
+              <option value="3">Mínima</option>
+            </select>
+          </label>
+        </div>
+        <div class="row sound-row">
+          <button id="sound-toggle" type="button" aria-pressed="false">Som: desligado</button>
+          <label class="sound-volume">
+            Volume
+            <input id="sound-volume" type="range" min="0" max="100" value="35" aria-label="Volume do som ambiente" />
+          </label>
+        </div>
         <div id="pins-legend" aria-label="Legenda dos pontos"></div>
         <details id="help-details">
           <summary>Como jogar</summary>
@@ -82,7 +116,10 @@
             entre num deles para ver o atendente virtual e o painel do ponto.
             No celular: joystick analógico anda, botões Correr/Pular/Câmera a pé;
             no carro aparecem pedais de acelerar, freio/ré, direção e freio de mão.
-            Arraste para olhar e pinça aproxima nas câmeras de 3ª pessoa.
+            Arraste para olhar e pinça aproxima nas câmeras de 3ª pessoa. Som ambiente é opcional:
+            ligue em <b>Som</b> no painel e ajuste o volume. O horário nasce
+            automático pelo relógio do aparelho; no painel dá para fixar
+            amanhecer, dia, entardecer ou noite e escolher a qualidade.
           </p>
         </details>
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
