@@ -4152,6 +4152,16 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(-4.4, 3, 0.5, 0.55, 0.5, 0xa85f3a);
     box(-4.4, 3, 0.72, 0.8, 0.72, 0x5fa86b, floorY + 0.55);
   }
+  if (obstacles.length < 4) {
+    // Refino 49: interior nunca vazio (Prefeitura/São Francisco/
+    // Misericórdia) — balcão+espera compactos no centro útil,
+    // margem fina, tipologia genérica sem marca/vínculo oficial.
+    box(1.6, 0, 2.6, 1.05, 0.8, 0x24507e, floorY, 0.05);
+    box(1.6, 0, 2.7, 0.08, 0.9, 0xc9a35c, floorY + 1.05, 0.05);
+    box(-1.4, -1.4, 0.55, 0.55, 0.55, 0x39a7a5, floorY, 0.05);
+    box(-1.4, 1.4, 0.55, 0.55, 0.55, 0x39a7a5, floorY, 0.05);
+    box(-0.2, 0, 3.2, 0.03, 2.2, 0x7a8aa0, floorY + 0.01, 0.05);
+  }
   if (obstacles.length === 0) {
     // Planta tão estreita/irregular que nada do layout coube: pelo
     // menos um balcão compacto no centro útil, com margem reduzida.
@@ -4292,7 +4302,7 @@ export function buildInterior(e: Enterable): THREE.Group {
   const [ccx, ccz] = at(0, 0);
   const lightX = pointInPolygon(ccx, ccz, e.polygon) ? ccx : cx;
   const lightZ = pointInPolygon(ccx, ccz, e.polygon) ? ccz : cz;
-  const light = new THREE.PointLight(0xffe6b8, 55, 34, 1.7);
+  const light = new THREE.PointLight(0xffe6b8, 85, 38, 1.6) // Refino 49: interior legível;
   light.position.set(lightX, floorY + wallH - 0.5, lightZ);
   group.add(light);
   const ambient = new THREE.PointLight(0xffffff, 14, 22, 1.8);

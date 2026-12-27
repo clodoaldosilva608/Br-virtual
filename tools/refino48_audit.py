@@ -43,9 +43,9 @@ console.log(JSON.stringify({
     fpsVisible: main.includes("quadro lento conta"),
     dedupe: main.includes("dedupeSearch48("),
     eta: main.includes("mesma velocidade declarada"),
-    interiorCam: main.includes("câmera NASCE dentro"),
+    interiorCam: main.includes("câmera interior PROVADA"),
     carChip: main.includes("pill do carro não é clique morto"),
-    perf48: main.includes("perfBudget48(coarsePointer"),
+    perf48: main.includes("perfBudget49(coarsePointer"),
     pill: css.includes("Refino 48: pill FPS"),
   },
 }));

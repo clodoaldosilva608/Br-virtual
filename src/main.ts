@@ -48,6 +48,9 @@ import { landingVerdict47, contextLabel47, interactLabel47,
   perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
 import { doorLanding48, dedupeSearch48, routeEtaMin48,
   perfBudget48, carPose48, SHORE48, INTERIOR48 } from "./refino48";
+import { interiorCamScore49, INTERIOR49, carSubsteps49,
+  carImpact49, shoreLanding49, perfBudget49, HUD49, MAP49 }
+  from "./refino49";
 import {
   SceneBudgetGovernor, hudLayout20, sceneBudget, streamTaskScore,
   type SceneBudget, type SceneKind,
@@ -850,7 +853,7 @@ function buildTerrain(world: World): THREE.Group {
           (fbm2(x, z, 97, 179) - 0.5) * 0.55) *
         Math.min(7, Math.max(0, p.y) * 0.3) * (1 - t) *
         smoothstep(20, 140, dist);
-      const y = THREE.MathUtils.lerp(p.y, -0.35, t) + relief;
+      const y = Math.min(MAP49.peakClampM, THREE.MathUtils.lerp(p.y, -0.35, t) + relief); // Refino 49: sem pico no mapa
       const seaSide = THREE.MathUtils.clamp(
         0.5 + (p.ox - p.oz) * 0.5, 0, 1);
       const southSide = THREE.MathUtils.clamp(p.oz, 0, 1);
@@ -3318,14 +3321,15 @@ async function main(): Promise<void> {
     // fora, resolução contida e full curto só nessa cena.
     const aerial45 = mode === "voar"
       ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
-    const budget47 = perfBudget48(coarsePointer || lowEnd,
-      mode === "voar", qualityStep);
+    const budget47 = perfBudget49(coarsePointer || lowEnd,
+      mode === "voar", weather25.kind.startsWith("chuva"),
+      qualityStep); // Refino 49: aérea/chuva contidas
     renderer.setPixelRatio(shotMode ? 0.65
       : Math.min(profile.ratio, budget47.pixelRatioMax));
     // Interior: sombra externa desligada (luz própria do
     // interior manda); fora, volta conforme o perfil.
     sun.castShadow = profile.shadow && !shotMode && !inside &&
-      !(aerial45 && !aerial45.shadow);
+      budget47.shadow && !(aerial45 && !aerial45.shadow);
     // Caixa de sombra encolhe no degrau econômico: mesmo mapa,
     // texel menor perto do avatar (sombra legível sem custo).
     const half = shadowHalf * currentBudget.shadowScale;
@@ -4027,8 +4031,16 @@ async function main(): Promise<void> {
             distToPlaceM: Math.hypot(gx, gz),
             namedRoad: false, walkM: 2,
           });
-          if (v.accept && (!bb || v.score > bb.score))
-            bb = { x: cx, z: cz, score: v.score };
+          const sea49 = !collision.buildingAt(cx + 18, cz) &&
+            heightAt(cx + 18, cz) < 1.2;
+          const shore49 = shoreLanding49({
+            distM: Math.hypot(gx, gz),
+            dry: heightAt(cx, cz) > 0.4 && !inWater47(cx, cz),
+            seaVisible: sea49, clearM: clearance(cx, cz),
+            cameraClearM: cam47.clearM });
+          if (v.accept && shore49.accept &&
+              (!bb || shore49.score > bb.score))
+            bb = { x: cx, z: cz, score: shore49.score };
         }
       }
       if (bb) {
@@ -4113,7 +4125,7 @@ async function main(): Promise<void> {
           }) : null;
           if (doorMode48 ? !door48!.accept : !verdict47.accept) continue;
           const totalScore = doorMode48
-            ? door48!.score + verdict.score * 0.1
+            ? door48!.score - Math.max(0, Math.hypot(cx - x, cz - z) - 3.8) * 60 + verdict.score * 0.1 // Refino 49: pouso dentro do raio do Entrar
             : verdict.score + verdict47.score;
           if (!best || totalScore > best.score) {
             best = {
@@ -5379,6 +5391,7 @@ async function main(): Promise<void> {
     interiorGroup = buildInterior(e);
     attendant = (interiorGroup.userData.attendant as Avatar | undefined) ?? null;
     scene.add(interiorGroup);
+    tileWorld.group.visible = false; // Refino 49: malha externa DoubleSide não tampa o interior
     showPointPanel(e.place as Place);
     const [ox, oz] = e.outward;
     // Soleira física (Refino 14/15): nasce logo dentro da porta,
@@ -5397,30 +5410,66 @@ async function main(): Promise<void> {
     resolveInteriorFurniture(player.position.x, player.position.z);
     collision.resolveInside(player.position, e.polygon, 0.55);
     player.rotation.y = Math.atan2(-ox, -oz);
-    camYaw = Math.atan2(ox, oz);
-    camDist = INTERIOR48.camDistM; camPitch = INTERIOR48.camPitch;
-    // Refino 48: câmera NASCE dentro, atrás do avatar olhando p/
-    // o balcão — lerp de fora atravessava a fachada e a tela
-    // ficava marrom vazia (Igreja da Misericórdia, verificação 47).
-    smoothedCamDist = camDist;
+    // Refino 49: câmera interior PROVADA — busca anel ao redor do
+    // avatar dentro da planta, longe da parede (>=0,8 m) e de
+    // móvel, dist >=3,2 m (avatar não tampa balcão). Causa do
+    // Mercado marrom/Misericórdia cinza: câmera atrás encostada
+    // na parede da porta. camYaw/dist nascem do ponto provado,
+    // p/ o loop não recalcular p/ dentro da parede.
     {
-      let d48 = camDist;
-      while (d48 > 1.2 && !pointInPolygon(
-        player.position.x + ox * d48,
-        player.position.z + oz * d48, e.polygon)) d48 *= 0.75;
-      // Diagonal interna: avatar não tampa o balcão/saguão.
-      const px48 = -oz, pz48 = ox;
-      let side48 = 2.4;
-      while (side48 > 0.4 && !pointInPolygon(
-        player.position.x + ox * d48 + px48 * side48,
-        player.position.z + oz * d48 + pz48 * side48,
-        e.polygon)) side48 *= 0.7;
-      camera.position.set(
-        player.position.x + ox * d48 + px48 * side48,
-        player.position.y + 2.7,
-        player.position.z + oz * d48 + pz48 * side48);
-      camera.lookAt(player.position.x - ox * 3,
-        player.position.y + 1.3, player.position.z - oz * 3);
+      const polyDist49 = (x:number,z:number) => {
+        let d=Infinity;
+        for(let i=0;i<e.polygon.length;i++){
+          const a=e.polygon[i],b=e.polygon[(i+1)%e.polygon.length];
+          const dx=b[0]-a[0],dz=b[1]-a[1],l2=dx*dx+dz*dz||1;
+          const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/l2));
+          d=Math.min(d,Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t));
+        } return d;
+      };
+      const rects49=(interiorGroup.userData.obstacleRects??[]) as
+        {centerX:number;centerZ:number;halfU:number;halfV:number;
+         ux:number;uz:number;vx:number;vz:number}[];
+      let best49:{x:number;z:number;dist:number;score:number}|null=null;
+      for(let ai=0;ai<24;ai++){
+        const ang=ai/24*Math.PI*2, dx=Math.sin(ang), dz=Math.cos(ang);
+        for(const dist of [3.2,3.8,4.4,5,5.6]){
+          const cx=player.position.x+dx*dist, cz=player.position.z+dz*dist;
+          if(!pointInPolygon(cx,cz,e.polygon))continue;
+          const clear=polyDist49(cx,cz);
+          // Segmento câmera→avatar não cruza parede de planta
+          // côncava/outra ala (plano marrom/cinza na prova 49).
+          let segBlocked49=false;
+          for(let ti=1;ti<10;ti++){
+            const tt=ti/10, sx=cx+(player.position.x-cx)*tt,
+              sz=cz+(player.position.z-cz)*tt;
+            if(!pointInPolygon(sx,sz,e.polygon)||polyDist49(sx,sz)<0.28){
+              segBlocked49=true;break;}
+          }
+          const blocked=segBlocked49||rects49.some(r=>{
+            const rx=cx-r.centerX,rz=cz-r.centerZ;
+            return Math.abs(rx*r.ux+rz*r.uz)<r.halfU+0.35 &&
+              Math.abs(rx*r.vx+rz*r.vz)<r.halfV+0.35;});
+          const score=interiorCamScore49({distM:dist,clearM:clear,
+            behind01:Math.max(0,dx*ox+dz*oz),
+            side01:Math.abs(dx*-oz+dz*ox),blocked});
+          if(Number.isFinite(score)&&(!best49||score>best49.score))
+            best49={x:cx,z:cz,dist,score};
+        }
+      }
+      if(best49){
+        camDist=best49.dist; smoothedCamDist=camDist;
+        camPitch=0.22;
+        camYaw=Math.atan2(best49.x-player.position.x,
+          best49.z-player.position.z);
+        camera.position.set(best49.x,player.position.y+2.6,best49.z);
+      }else{
+        camDist=INTERIOR49.minCamDistM; smoothedCamDist=camDist;
+        camYaw=Math.atan2(ox,oz); camPitch=0.22;
+        camera.position.set(player.position.x+ox*2.2,
+          player.position.y+2.6,player.position.z+oz*2.2);
+      }
+      camera.lookAt(player.position.x-ox*2.5,
+        player.position.y+1.25,player.position.z-oz*2.5);
     }
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
@@ -5437,6 +5486,7 @@ async function main(): Promise<void> {
     attendant = null;
     presence21 = null; // demo local não sobrevive à saída
     pointPanel.hidden = true;
+    tileWorld.group.visible = true;
     if (interiorGroup) { scene.remove(interiorGroup); disposeGroup(interiorGroup); interiorGroup = null; }
     // Retorno seguro à rua: primeiro ponto fora da fachada com
     // folga real de parede/peça; sem folga, o de maior folga.
@@ -6489,23 +6539,36 @@ async function main(): Promise<void> {
       const latSpeed = carDynamics.latSpeed;
       carVel.x = nFwdX * fwdSpeed + latX * latSpeed;
       carVel.z = nFwdZ * fwdSpeed + latZ * latSpeed;
-      const prevCarX = car.group.position.x;
-      const prevCarZ = car.group.position.z;
-      car.group.position.x += carVel.x * dt;
-      car.group.position.z += carVel.z * dt;
-      car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
-      car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
-      const impact = resolveCarCollision(prevCarX, prevCarZ);
-      if (impact.hit) {
-        const into = slideVelocity(
-          carVel, impact.nx, impact.nz, impact.depth);
-        if (into > 0.8) {
-          carDynamics.damage = Math.min(1,
-            carDynamics.damage + impactDamage(into, CAR_MASS_KG) * 0.55);
-          carShake = Math.min(1, carShake + into * 0.09);
+      // Refino 49: subpassos anti-túnel (<=0,28 m/passo) +
+      // impacto zera normal E aceleração — sem atravessar parede
+      // nem acelerar sozinho após colisão (verificação 48).
+      const steps49 = carSubsteps49(Math.hypot(carVel.x, carVel.z), dt);
+      let impact49 = 0;
+      for (let step49 = 0; step49 < steps49; step49++) {
+        const prevCarX = car.group.position.x;
+        const prevCarZ = car.group.position.z;
+        car.group.position.x += carVel.x * dt / steps49;
+        car.group.position.z += carVel.z * dt / steps49;
+        car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
+        car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
+        const impact = resolveCarCollision(prevCarX, prevCarZ);
+        if (impact.hit) {
+          const hit49 = carImpact49(carVel.x, carVel.z,
+            impact.nx, impact.nz, impact.depth);
+          carVel.x = hit49.vx; carVel.z = hit49.vz;
+          carDynamics.accel = hit49.accel;
+          if (hit49.hard) { carVel.x *= 0.4; carVel.z *= 0.4; }
+          impact49 = Math.max(impact49, hit49.into);
+          if (hit49.into > 0.8) {
+            carDynamics.damage = Math.min(1,
+              carDynamics.damage + impactDamage(hit49.into, CAR_MASS_KG) * 0.55);
+            carShake = Math.min(1, carShake + hit49.into * 0.09);
+          }
+          fwdSpeed = carVel.x * nFwdX + carVel.z * nFwdZ;
+          if (hit49.hard) break;
         }
-        fwdSpeed = carVel.x * nFwdX + carVel.z * nFwdZ;
       }
+      void impact49;
       const npcHit = life.collideCircleDetailed(
         car.group.position, 1.05,
         Math.hypot(carVel.x, carVel.z), true);
@@ -6525,6 +6588,8 @@ async function main(): Promise<void> {
         }
         fwdSpeed = carVel.x * nFwdX + carVel.z * nFwdZ;
       }
+      if (gas === 0 && Math.abs(fwdSpeed) > Math.abs(carSpeed) + 0.6)
+        fwdSpeed = carSpeed + Math.sign(fwdSpeed) * 0.6; // Refino 49: sem comando não acelera
       carSpeed = fwdSpeed;
       carShake *= Math.exp(-dt * 6);
       settleCarOnWheels(false, dt,
@@ -6850,7 +6915,11 @@ async function main(): Promise<void> {
         desired.y = THREE.MathUtils.clamp(
           desired.y, floorY + 0.5, floorY + wallH - 0.3,
         );
-        camera.position.lerp(desired, Math.min(1, dt * 9));
+        // Refino 49: câmera fora da planta/encostada em parede
+        // salta p/ o ponto provado, sem lerp atravessando parede.
+        if (!pointInPolygon(camera.position.x, camera.position.z,
+            inside.polygon)) camera.position.copy(desired);
+        else camera.position.lerp(desired, Math.min(1, dt * 9));
         camera.position.y = THREE.MathUtils.clamp(
           camera.position.y, floorY + 0.4, floorY + wallH - 0.3,
         );
@@ -7670,6 +7739,8 @@ async function main(): Promise<void> {
         current: interiorGroup?.userData.publicInterior ?? null,
       },
       player: [player.position.x, player.position.y, player.position.z],
+      camera49: [camera.position.x, camera.position.y, camera.position.z],
+      camDist49: camDist, camYaw49: camYaw,
       car: [car.group.position.x, car.group.position.y, car.group.position.z],
       carSpeedKmh: Math.round(Math.abs(carSpeed * 3.6)),
       carCam,

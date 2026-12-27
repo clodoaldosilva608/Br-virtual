@@ -1567,3 +1567,11 @@ body.car-mode #btn-interact { min-width: 76px; }
 #perf-meter{max-width:150px!important;font-size:11px!important}
 @media(max-width:760px){#perf-meter{top:calc(104px + env(safe-area-inset-top))!important}}
 #car-chip{cursor:pointer}
+
+/* Refino 49: pill FPS / aviso / guia em faixas próprias */
+@media(max-width:760px){
+ #perf-meter{top:calc(104px + env(safe-area-inset-top))!important;z-index:12!important}
+ #prompt{top:calc(142px + env(safe-area-inset-top))!important;z-index:11!important}
+ #route-guide31{top:calc(188px + env(safe-area-inset-top))!important;z-index:10!important}
+ body.panel-open #route-guide31{display:none!important}
+}
