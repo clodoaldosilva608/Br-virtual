@@ -1,7 +1,11 @@
 import * as THREE from "three";
-import { derivePbr, type PbrOptions } from "./materials";
+import { derivePbr, PBR_PRESETS, type PbrOptions } from "./materials";
 import { currentArtificialLight, registerNightUniform } from "./daylight";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type { StaticCollider } from "./physics";
+import {
+  planBuilding16, type ColorRole,
+} from "./urban-core";
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -185,6 +189,13 @@ interface BlockProfile {
   spacingScale: number;
   tileScale: number; // escala da canaleta da telha (m por repetição)
   hueShift: number;
+  // Refino 12 (fachada de rua): caráter do trecho para alpendre,
+  // tubo de queda e grade térrea — um trecho tende a repetir a
+  // solução, o imóvel varia dentro dela. Salts novos (12–14): os
+  // campos antigos não mudam, cor/telhado/ritmo ficam idênticos.
+  porchBias: number;
+  pipeBias: number;
+  grilleBias: number;
 }
 
 const BLOCK_SIZE = 112; // ~um quarteirão
@@ -209,6 +220,9 @@ function blockProfile(x: number, z: number): BlockProfile {
     spacingScale: 0.9 + cellHash(ix, iz, 9) * 0.24,
     tileScale: 1.28 + cellHash(ix, iz, 10) * 0.4,
     hueShift: (cellHash(ix, iz, 11) - 0.5) * 0.016,
+    porchBias: cellHash(ix, iz, 12),
+    pipeBias: cellHash(ix, iz, 13),
+    grilleBias: cellHash(ix, iz, 14),
   };
 }
 
@@ -330,6 +344,54 @@ interface BuildingStyle {
   cornice: 0 | 1 | 2;
   doorBias: number; gate: boolean; storefront: boolean;
   tileScale: number; sideBlank: boolean;
+  // Refino 12 — fachada de rua. Campos novos lidos só pelo build
+  // completo e pelo derivado nDSM (detalhe perto do jogador); o
+  // impostor ignora, como já ignora sacada/muro/vitrine, então a
+  // troca de LOD não muda cor/forma/ritmo. Tudo determinístico
+  // por id+quarteirão e derivado da paleta existente: nenhuma cor,
+  // foto, marca ou texto novo (placa de número é lisa, sem dígito).
+  porch: 0 | 1 | 2; // 0 só soleira, 1 degrau+soleira, 2 marquise/alpendre leve
+  downpipe: boolean; // tubo de queda pluvial no canto da fachada
+  meter: boolean; // caixa de medidor/quadro discreto ao lado da porta
+  plate: boolean; // placa lisa pequena (número sem texto)
+  stain: number; // 0..1 escorrimento contido sob peitoril/platibanda
+  grilleFull: boolean; // grade térrea completa (trilhos + barras)
+  // Refino 17: fase do ritmo de vãos (0..1). Antes todo vão
+  // nascia centrado na fração da fachada — fileiras de casas
+  // vizinhas alinhavam janela com janela (carimbo). A fase
+  // desloca o ritmo dentro da margem, sem sair da fachada.
+  phase: number;
+}
+
+/**
+ * Refino 17: assinatura serializável do estilo p/ auditoria
+ * medir diversidade de fachada/telhado nos dados reais (cor
+ * quantizada, forma, ritmo, fase) sem inventar cor real.
+ */
+export function buildingStyleProbe17(
+  building: Building, centroid: Vec2, historic: boolean, church: boolean,
+): {
+  signature: string; wall: string; roof: string; roofForm: string;
+  spacing: number; phase: number; windowW: number;
+} {
+  const style = buildingStyle(building, centroid, historic, church);
+  const quantize = (color: THREE.Color): string => {
+    const hsl = { h: 0, s: 0, l: 0 };
+    color.getHSL(hsl);
+    return `${Math.round(hsl.h * 24)}/${Math.round(hsl.s * 8)}/` +
+      `${Math.round(hsl.l * 10)}`;
+  };
+  const wall = quantize(style.wall);
+  const roof = quantize(style.roof);
+  return {
+    signature: [wall, roof, style.roofForm, style.useClass,
+      Math.round(style.spacing * 4), Math.round(style.phase * 6),
+      style.balcony, style.shutterMode, style.cornice,
+      style.porch].join("|"),
+    wall, roof, roofForm: style.roofForm,
+    spacing: style.spacing, phase: style.phase,
+    windowW: style.windowW,
+  };
 }
 
 function inferUseClass(
@@ -483,10 +545,12 @@ function buildingStyle(
       ? fresh.lerp(new THREE.Color(family.faded), pilot ? 0.42 : 0.66)
           .lerp(CAL, age * 0.16)
       : fresh.lerp(CAL, 0.03 + age * 0.08);
+    // Refino 17: jitter contínuo mais largo por imóvel — a
+    // paleta discreta + jitter estreito fazia vizinhos gêmeos.
     wall.offsetHSL(
-      block.hueShift + (seeded(building.id, 7) - 0.5) * 0.012,
-      (seeded(building.id, 8) - 0.5) * 0.05 - age * 0.03,
-      (seeded(building.id, 10) - 0.5) * 0.045,
+      block.hueShift + (seeded(building.id, 7) - 0.5) * 0.030,
+      (seeded(building.id, 8) - 0.5) * 0.11 - age * 0.03,
+      (seeded(building.id, 10) - 0.5) * 0.085,
     );
     const darkTrimProb = family.light
       ? 0.3 + block.trimDarkBias * 0.45 : 0.12 + block.trimDarkBias * 0.2;
@@ -503,9 +567,9 @@ function buildingStyle(
     ].clone();
     wall.lerp(new THREE.Color(0x9a958a), age * 0.22);
     wall.offsetHSL(
-      block.hueShift + (seeded(building.id, 17) - 0.5) * 0.018,
-      (seeded(building.id, 18) - 0.5) * 0.05 - age * 0.02,
-      (seeded(building.id, 10) - 0.5) * 0.05 - age * 0.02,
+      block.hueShift + (seeded(building.id, 17) - 0.5) * 0.034,
+      (seeded(building.id, 18) - 0.5) * 0.12 - age * 0.02,
+      (seeded(building.id, 10) - 0.5) * 0.095 - age * 0.02,
     );
     trim = useClass === "apartment" && seeded(building.id, 11) < 0.55
       ? new THREE.Color(0xd8dde0)
@@ -535,7 +599,10 @@ function buildingStyle(
           ROOF_FAMILIES[block.roofFamily].length)
       ].clone()
         .lerp(new THREE.Color(0x8a7a68), age * 0.2)
-        .offsetHSL(0, -age * 0.04, (seeded(building.id, 66) - 0.5) * 0.04);
+        .offsetHSL(
+          (seeded(building.id, 199) - 0.5) * 0.05,
+          -age * 0.04 + (seeded(building.id, 200) - 0.5) * 0.14,
+          (seeded(building.id, 66) - 0.5) * 0.12);
   // Cor medida na orto pode vir em sombra e fechar a laje num
   // retângulo preto; levanta o piso sem trocar o matiz medido.
   {
@@ -558,18 +625,21 @@ function buildingStyle(
     : useClass === "commercial" || useClass === "institutional" ? 3.55
     : useClass === "service" ? 4.0 : 3.1;
   const spacing = spacingBase * block.spacingScale *
-    (0.94 + seeded(building.id, 67) * 0.12);
+    (0.88 + seeded(building.id, 67) * 0.26);
   const floorHeight = useClass === "historic-house" ? 3.15
     : useClass === "apartment" ? 2.95
     : useClass === "commercial" || useClass === "service" ? 3.5 : 3.05;
-  const windowW = useClass === "historic-house" ? 0.94
+  // Refino 17: vão com tamanho do imóvel (±10%), não da classe.
+  const windowW = (useClass === "historic-house" ? 0.94
     : useClass === "apartment" ? 1.38
     : useClass === "commercial" ? 1.5
-    : useClass === "service" ? 0.95 : 1.12;
-  const windowH = useClass === "historic-house" ? 1.75
+    : useClass === "service" ? 0.95 : 1.12) *
+    (0.90 + seeded(building.id, 201) * 0.20);
+  const windowH = (useClass === "historic-house" ? 1.75
     : useClass === "apartment" ? 1.35
     : useClass === "commercial" ? 1.5
-    : useClass === "service" ? 0.95 : 1.35;
+    : useClass === "service" ? 0.95 : 1.35) *
+    (0.92 + seeded(building.id, 202) * 0.16);
   const arched = historic ||
     (useClass === "house" && seeded(building.id, 68) < 0.16);
   const shutterMode: 0 | 1 | 2 = historic
@@ -587,6 +657,30 @@ function buildingStyle(
   const cornice: 0 | 1 | 2 = historic ? 2
     : useClass === "apartment" ? (seeded(building.id, 72) < 0.5 ? 0 : 1)
     : useClass === "service" ? 0 : 1;
+  // Refino 12: solução de entrada por uso + caráter do quarteirão.
+  // Casarão colonial quase nunca tem marquise (degrau de pedra);
+  // casa de bairro mistura alpendre leve e só degrau conforme o
+  // trecho; prédio/institucional ganha marquise de portaria/entrada;
+  // comércio com vitrine usa marquise corrida (fora daqui), serviço
+  // só degrau. Tubo de queda é quase certo com platibanda/laje e
+  // comum no beiral de bairro, raro no casarão.
+  const porchRoll = seeded(building.id, 90);
+  const porch: 0 | 1 | 2 = church ? 0
+    : useClass === "institutional" || useClass === "apartment"
+      ? (porchRoll < 0.82 ? 2 : 1)
+    : useClass === "commercial" ? (porchRoll < 0.6 ? 2 : 1)
+    : useClass === "service" ? 1
+    : historic ? (porchRoll < 0.06 ? 2 : porchRoll < 0.84 ? 1 : 0)
+    : porchRoll < 0.14 + block.porchBias * 0.34 ? 2
+    : porchRoll < 0.78 ? 1 : 0;
+  const downpipe = !church && seeded(building.id, 91) <
+    (parapet ? 0.86
+      : historic ? 0.38
+      : 0.42 + block.pipeBias * 0.34);
+  const meter = !church && useClass !== "service" &&
+    seeded(building.id, 92) < (historic ? 0.42 : 0.68);
+  const plate = !church && useClass !== "service" &&
+    seeded(building.id, 93) < 0.74;
   return {
     wall, trim, plinth, roof, shutter, glassTop, glassBottom,
     totalHeight, roofHeight, wallHeight, roofForm, parapet, eave,
@@ -602,6 +696,10 @@ function buildingStyle(
     // nunca parede lisa sem nenhum vão — fachada cega de verdade
     // só existe onde a planta não tem parede para a rua.
     sideBlank: seeded(building.id, 76) < 0.16,
+    porch, downpipe, meter, plate,
+    stain: THREE.MathUtils.clamp(age * 1.18 - 0.16, 0, 1),
+    grilleFull: seeded(building.id, 94) < 0.3 + block.grilleBias * 0.5,
+    phase: seeded(building.id, 197),
   };
 }
 
@@ -831,7 +929,7 @@ function tileTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 12},${shade - 26},0.5)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  }, { roughDark: 0.62, roughLight: 0.94, normalStrength: 2.4 });
+  }, PBR_PRESETS.telha);
 }
 
 /**
@@ -904,7 +1002,7 @@ function stuccoTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 6},${shade - 18},0.55)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  }, { roughDark: 0.72, roughLight: 0.97, normalStrength: 1.2 });
+  }, PBR_PRESETS.reboco);
 }
 
 /** Atlas de esquadria: metade veneziana (lamelas), metade porta
@@ -967,7 +1065,7 @@ function joineryTextureUncached(): SurfaceTexture {
       ctx.fillStyle = `rgba(${shade},${shade - 5},${shade - 14},0.4)`;
       ctx.fillRect(random() * size, random() * size, 2, 2);
     }
-  }, { roughDark: 0.48, roughLight: 0.82, normalStrength: 1.0 });
+  }, PBR_PRESETS.esquadria);
 }
 
 interface Edge {
@@ -1104,6 +1202,361 @@ function facadeArchBand(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Refino 12 — fachada de rua perto do jogador.
+//
+// O vão era um carimbo plano: quad de recesso + quad de vidro +
+// moldura, todos paralelos à parede. Aqui o vão ganha profundidade
+// real com planos perpendiculares baratos (ombreira, soffit da
+// verga, topo do peitoril com pingadeira), a entrada ganha
+// degrau/marquise conforme uso+quarteirão, comércio/institucional
+// ganha marquise corrida genérica sem placa, e platibanda/tubo de
+// queda/medidor/placa lisa fecham a leitura de rua. Cores sempre
+// derivadas da paleta do imóvel (parede/moldura/soco/veneziana
+// escurecidos) — nenhuma cor, foto, marca ou texto inventado.
+//
+// Teto medido por prédio (só tris EXTRAS do Refino 12, fundidos
+// nos MeshBuilders existentes = 0 draw call novo):
+//   build completo <= 384 tris/prédio, derivado nDSM <= 128.
+// O orçamento é gasto nesta ordem: platibanda/cornija, entrada
+// (degrau/marquise/placa/medidor), tubo de queda, marquise
+// corrida, recesso dos vãos, grade/varanda. O nível de recesso é
+// escolhido ANTES do loop pelo nº estimado de vãos da frente
+// (tier), então prédio alto não detalha só os primeiros vãos e
+// deixa o resto liso: a fachada inteira cai de nível junta.
+// Custos por peça (quad = 2 tris): vão nível 2 = 10 (ombreiras 4
+// + verga 2 + peitoril 2 + mancha 2; arqueado 8, sem verga reta),
+// nível 1 = 8, nível 0 = 2; porta = ombreiras/verga 6 + degrau 8
+// + marquise 12 + placa 2 + medidor 8; marquise corrida = 10 +
+// até 6 apoios; tubo de queda = 12; platibanda = 2/aresta de
+// pingadeira + mancha 2/faixa; sacada = 6, julieta = 4, grade
+// térrea completa = +8. Derivado: verga em sombra 2/vão, marquise
+// de porta 6, tubo 4, placa/medidor 2+2 — teto menor, mesma regra.
+// ---------------------------------------------------------------------------
+
+/** Orçamento de tris extras do Refino 12 por prédio. */
+interface FacadeBudget { left: number }
+
+function budgetTake(budget: FacadeBudget, tris: number): boolean {
+  if (budget.left < tris) return false;
+  budget.left -= tris;
+  return true;
+}
+
+/** Ponto na fachada: `along` na parede, `offset` para fora dela. */
+function facadePoint(
+  edge: Edge, along: number, y: number, offset: number,
+): Vec3 {
+  return [
+    edge.a[0] + edge.tangent[0] * along + edge.normal[0] * offset,
+    y,
+    edge.a[1] + edge.tangent[1] * along + edge.normal[1] * offset,
+  ];
+}
+
+/** Plano perpendicular à fachada (ombreira do vão, lateral de laje). */
+function facadeJamb(
+  builder: MeshBuilder, edge: Edge, along: number,
+  y0: number, y1: number, off0: number, off1: number,
+  color: THREE.Color,
+): void {
+  builder.quad(
+    facadePoint(edge, along, y0, off0),
+    facadePoint(edge, along, y0, off1),
+    facadePoint(edge, along, y1, off1),
+    facadePoint(edge, along, y1, off0),
+    color,
+  );
+}
+
+/** Plano horizontal rente à fachada (verga, topo de peitoril). */
+function facadeSoffit(
+  builder: MeshBuilder, edge: Edge, along: number, width: number,
+  y: number, off0: number, off1: number, color: THREE.Color,
+): void {
+  const hw = width / 2;
+  builder.quad(
+    facadePoint(edge, along - hw, y, off0),
+    facadePoint(edge, along + hw, y, off0),
+    facadePoint(edge, along + hw, y, off1),
+    facadePoint(edge, along - hw, y, off1),
+    color,
+  );
+}
+
+interface SlabColors {
+  top: THREE.Color; face: THREE.Color;
+  under?: THREE.Color; sides?: THREE.Color;
+}
+
+/**
+ * Laje fina rente à fachada (marquise, degrau, soleira): topo +
+ * frente sempre; fundo em sombra e laterais conforme o nível.
+ * Custo: 4 tris (topo+frente), 6 (+fundo), 8 (+laterais), 10 tudo.
+ * Sem face de trás/fundo oculto — a caixa genérica gastaria 10
+ * tris e ainda deixaria a marquise sem fundo visível da rua.
+ */
+function facadeSlab(
+  builder: MeshBuilder, edge: Edge, along: number, width: number,
+  off0: number, off1: number, y0: number, y1: number,
+  colors: SlabColors,
+): void {
+  facadeSoffit(builder, edge, along, width, y1, off0, off1, colors.top);
+  if (colors.under) {
+    facadeSoffit(builder, edge, along, width, y0, off0, off1, colors.under);
+  }
+  facadeQuad(builder, edge, along, y0, y1, width, off1, colors.face);
+  if (colors.sides) {
+    facadeJamb(builder, edge, along - width / 2, y0, y1, off0, off1, colors.sides);
+    facadeJamb(builder, edge, along + width / 2, y0, y1, off0, off1, colors.sides);
+  }
+}
+
+/** Mancha de escorrimento contida: escura no topo, some na parede. */
+function stainQuad(
+  builder: MeshBuilder, edge: Edge, along: number,
+  yBottom: number, yTop: number, width: number,
+  wall: THREE.Color, amount: number,
+): void {
+  const damp = new THREE.Color(0x3f4438);
+  facadeQuadGrad(builder, edge, along, yBottom, yTop, width, 0.075,
+    wall, wall.clone().lerp(damp, 0.34 + amount * 0.34));
+}
+
+/**
+ * Recesso profundo de um vão da frente/rua. Nível 2: ombreiras +
+ * verga em sombra + topo do peitoril (pingadeira) + mancha;
+ * nível 1: sem mancha; nível 0: só a sombra da verga (arqueado:
+ * só o topo do peitoril, a verga reta cortaria o arco).
+ */
+function addWindowRecess(
+  details: MeshBuilder, edge: Edge, along: number,
+  wy0: number, wy1: number, winW: number, level: 0 | 1 | 2,
+  arched: boolean, minY: number, style: BuildingStyle,
+  budget: FacadeBudget,
+): void {
+  const stainLen = level === 2 && style.stain > 0.22
+    ? Math.min(0.32 + style.stain * 0.55, wy0 - 0.26 - (minY + 0.08))
+    : 0;
+  const cost = level === 0 ? 2
+    : 4 + (arched ? 0 : 2) + 2 + (stainLen > 0.16 ? 2 : 0);
+  if (!budgetTake(budget, cost)) {
+    if (level > 0) {
+      addWindowRecess(details, edge, along, wy0, wy1, winW, 0,
+        arched, minY, style, budget);
+    }
+    return;
+  }
+  const jamb = style.wall.clone().multiplyScalar(0.48).lerp(RECESS, 0.35);
+  const shadow = RECESS.clone().lerp(style.wall, 0.2);
+  if (level === 0) {
+    if (arched) {
+      facadeSoffit(details, edge, along, winW + 0.42, wy0 - 0.06,
+        0.05, 0.2, style.trim);
+    } else {
+      facadeSoffit(details, edge, along, winW + 0.24, wy1 + 0.02,
+        0.05, 0.17, shadow);
+    }
+    return;
+  }
+  for (const side of [-1, 1]) {
+    facadeJamb(details, edge, along + side * (winW / 2 + 0.01),
+      wy0, wy1, 0.05, 0.145, jamb);
+  }
+  if (!arched) {
+    facadeSoffit(details, edge, along, winW + 0.24, wy1 + 0.02,
+      0.05, 0.17, shadow);
+  }
+  // Topo do peitoril avançando 2 cm além da face: a pingadeira.
+  facadeSoffit(details, edge, along, winW + 0.42, wy0 - 0.06,
+    0.05, 0.2, style.trim);
+  if (stainLen > 0.16) {
+    stainQuad(details, edge, along, wy0 - 0.26 - stainLen, wy0 - 0.26,
+      winW * (0.5 + style.stain * 0.25), style.wall, style.stain);
+  }
+}
+
+/**
+ * Entrada de rua: ombreiras/verga da porta, degrau+soleira ou
+ * marquise/alpendre leve conforme o estilo, placa lisa e caixa
+ * de medidor. `cheap` é a versão do derivado (sem ombreiras,
+ * marquise sem laterais/apoios, medidor só a frente).
+ */
+function addDoorStreetDetails(
+  details: MeshBuilder, edge: Edge, along: number,
+  base: number, doorTop: number, wallTop: number,
+  style: BuildingStyle, budget: FacadeBudget,
+  cheap: boolean, marqueeCorrida: boolean,
+): void {
+  const jamb = style.wall.clone().multiplyScalar(0.48).lerp(RECESS, 0.35);
+  const shadow = RECESS.clone().lerp(style.wall, 0.2);
+  if (!cheap && budgetTake(budget, style.arched ? 4 : 6)) {
+    for (const side of [-1, 1]) {
+      facadeJamb(details, edge, along + side * 0.63,
+        base + 0.02, doorTop, 0.05, 0.14, jamb);
+    }
+    if (!style.arched) {
+      facadeSoffit(details, edge, along, 1.5, doorTop + 0.01,
+        0.05, 0.16, shadow);
+    }
+  }
+  // Degrau+soleira (porch 1/2) ou só soleira rasa (porch 0).
+  const stepW = Math.min(style.porch === 0 ? 1.6 : 1.85, edge.length - 0.3);
+  if (stepW > 0.9 && budgetTake(budget, cheap || style.porch === 0 ? 4 : 8)) {
+    facadeSlab(details, edge, along, stepW, 0.02,
+      style.porch === 0 ? 0.24 : 0.4,
+      base - 0.04, base + (style.porch === 0 ? 0.05 : 0.09),
+      {
+        top: style.plinth.clone().lerp(style.trim, 0.3),
+        face: style.plinth,
+        sides: cheap || style.porch === 0
+          ? undefined : style.plinth.clone().multiplyScalar(0.8),
+      });
+  }
+  // Marquise/alpendre leve sobre a porta (comércio com vitrine
+  // recebe a corrida no lugar; aqui é portaria/entrada/casa).
+  if (style.porch === 2 && !marqueeCorrida &&
+      doorTop + 0.48 < wallTop && edge.length >= 3) {
+    const wide = style.useClass === "institutional" ||
+      style.useClass === "apartment";
+    const width = Math.min(wide ? 2.7 : 2.05, edge.length - 0.4);
+    const center = THREE.MathUtils.clamp(
+      along, width / 2 + 0.08, edge.length - width / 2 - 0.08);
+    if (budgetTake(budget, cheap ? 6 : 12)) {
+      const y0 = doorTop + 0.3, y1 = doorTop + 0.41;
+      facadeSlab(details, edge, center, width, 0.02, cheap ? 0.8 : 0.92,
+        y0, y1, {
+          top: style.trim.clone().lerp(style.wall, 0.35),
+          face: style.trim,
+          under: shadow,
+          sides: cheap ? undefined : style.trim.clone().multiplyScalar(0.82),
+        });
+      if (!cheap) {
+        // Apoios triangulares nas pontas (1 tri cada).
+        for (const side of [-1, 1]) {
+          const x = center + side * (width / 2 - 0.2);
+          details.tri(
+            facadePoint(edge, x, doorTop + 0.02, 0.06),
+            facadePoint(edge, x, y0, 0.06),
+            facadePoint(edge, x, y0, 0.78),
+            style.trim.clone().multiplyScalar(0.7),
+          );
+        }
+      }
+    }
+  }
+  // Placa lisa do número (sem texto) de um lado, medidor do outro;
+  // lado que não cabe na frente é simplesmente omitido.
+  const plateSide = along + 1.06 < edge.length - 0.15 ? 1
+    : along - 1.06 > 0.15 ? -1 : 0;
+  if (style.plate && plateSide !== 0 && budgetTake(budget, 2)) {
+    facadeQuad(details, edge, along + plateSide * 1.02,
+      base + 1.52, base + 1.82, 0.24, 0.1,
+      style.shutter.clone().multiplyScalar(0.8));
+  }
+  const meterSide = plateSide === 1 ? -1 : 1;
+  const meterAlong = along + meterSide * 1.1;
+  if (style.meter && meterAlong > 0.28 &&
+      meterAlong < edge.length - 0.28 &&
+      budgetTake(budget, cheap ? 2 : 8)) {
+    const boxColor = style.plinth.clone().lerp(style.trim, 0.45);
+    facadeQuad(details, edge, meterAlong, base + 0.95, base + 1.58,
+      0.44, 0.16, boxColor);
+    if (!cheap) {
+      facadeSoffit(details, edge, meterAlong, 0.48, base + 1.58,
+        0.03, 0.19, boxColor.clone().multiplyScalar(0.9));
+      facadeJamb(details, edge, meterAlong + meterSide * 0.22,
+        base + 0.95, base + 1.58, 0.03, 0.16,
+        boxColor.clone().multiplyScalar(0.78));
+      facadeQuad(details, edge, meterAlong, base + 1.03, base + 1.5,
+        0.33, 0.175, boxColor.clone().multiplyScalar(0.72));
+    }
+  }
+}
+
+/**
+ * Marquise corrida genérica de comércio/institucional: laje
+ * contínua sobre vitrine/entrada, sem placa nem marca. Apoios
+ * triangulares a cada ~3,2 m (teto 6) no build completo.
+ */
+function addMarqueeCorrida(
+  details: MeshBuilder, edge: Edge, base: number, wallTop: number,
+  style: BuildingStyle, budget: FacadeBudget, cheap: boolean,
+): void {
+  if (edge.length < 5 || base + 3.25 > wallTop) return;
+  const width = edge.length - 0.7;
+  const brackets = cheap ? 0
+    : Math.min(6, Math.floor(width / 3.2) + 1);
+  if (!budgetTake(budget, (cheap ? 6 : 10) + brackets)) return;
+  const y0 = base + 2.9, y1 = base + 3.02;
+  facadeSlab(details, edge, edge.length / 2, width, 0.02, 0.95,
+    y0, y1, {
+      top: style.trim.clone().lerp(style.wall, 0.4),
+      face: style.trim,
+      under: RECESS.clone().lerp(style.wall, 0.22),
+      sides: cheap ? undefined : style.trim.clone().multiplyScalar(0.82),
+    });
+  for (let i = 0; i < brackets; i++) {
+    const x = 0.55 + (i / Math.max(1, brackets - 1)) * (width - 0.4);
+    details.tri(
+      facadePoint(edge, x, base + 2.42, 0.06),
+      facadePoint(edge, x, y0, 0.06),
+      facadePoint(edge, x, y0, 0.82),
+      style.trim.clone().multiplyScalar(0.7),
+    );
+  }
+}
+
+/**
+ * Tubo de queda pluvial no canto da fachada com mais folga dos
+ * vãos (centros aproximados dos slots); sem folga, não entra —
+ * tubo sobre moldura de janela lê como erro, não como detalhe.
+ */
+function addDownpipe(
+  details: MeshBuilder, edge: Edge, base: number, topY: number,
+  slotCenters: number[], style: BuildingStyle,
+  budget: FacadeBudget, cheap: boolean,
+): void {
+  if (!style.downpipe || edge.length < 4.2 || topY - base < 2.4) return;
+  const candidates = [0.3, edge.length - 0.3];
+  const clearance = candidates.map((c) =>
+    Math.min(...slotCenters.map((s) => Math.abs(s - c)), 99));
+  const pick = clearance[1] > clearance[0] ? 1 : 0;
+  if (clearance[pick] < 0.6) return;
+  const along = candidates[pick];
+  const pipe = style.plinth.clone().lerp(style.trim, 0.35);
+  const brackets = cheap ? 0 : topY - base > 5.5 ? 3 : 2;
+  if (!budgetTake(budget, cheap ? 4 : 6 + brackets * 2)) return;
+  facadeQuad(details, edge, along, base + 0.28, topY, 0.11, 0.17, pipe);
+  // Cotovelo/joelho na base jogando a água para fora do soco.
+  facadeQuad(details, edge, along, base + 0.03, base + 0.3, 0.11, 0.21,
+    pipe.clone().multiplyScalar(0.9));
+  if (!cheap) {
+    facadeJamb(details, edge, along + (pick === 0 ? 0.055 : -0.055),
+      base + 0.28, topY, 0.05, 0.17, pipe.clone().multiplyScalar(0.8));
+    for (let i = 0; i < brackets; i++) {
+      const y = base + 0.75 +
+        (i / Math.max(1, brackets - 1)) * Math.max(0.6, topY - base - 1.5);
+      facadeQuad(details, edge, along, y, y + 0.055, 0.17, 0.185,
+        pipe.clone().multiplyScalar(0.62));
+    }
+  }
+}
+
+/** Tier de detalhe pelo nº estimado de vãos da frente. */
+function facadeDetailTier(estFrontWindows: number): 0 | 1 | 2 {
+  return estFrontWindows <= 28 ? 0 : estFrontWindows <= 55 ? 1 : 2;
+}
+
+/** Nível de recesso do vão por tier/pavimento (-1 = sem extra). */
+function windowRecessLevel(
+  tier: 0 | 1 | 2, floor: number,
+): 0 | 1 | 2 | -1 {
+  if (tier === 0) return floor <= 2 ? 2 : 0;
+  if (tier === 1) return floor <= 1 ? 2 : floor === 2 ? 1 : -1;
+  return floor === 0 ? 2 : floor === 1 ? 1 : -1;
+}
+
 /**
  * Janela barata de lateral/fundo (Refino 4): recesso + vidro +
  * peitoril = 6 triangulos, sem moldura/arco. Ritmo tipico
@@ -1141,6 +1594,15 @@ export function buildBuildings(
   const glazing = new MeshBuilder(); // vidro: material próprio (+1 draw)
   const joinery = new MeshBuilder(); // veneziana/porta com textura (+1 draw)
   const grid = options.roadGrid ?? createRoadGrid(roads);
+  // Refino 14: muro/portão/retorno de lote desenhados viram
+  // colisor sólido (segmento com altura real); o streaming
+  // registra via userData e o PhysicsWorld deduplica por id.
+  const physicsColliders: StaticCollider[] = [];
+  // Refino 16: contadores do lote (P3 casa/conjunto, P4 torre)
+  // p/ o streaming acumular sem replanejar o mapa inteiro.
+  const refino16Stats = {
+    casa: 0, conjunto: 0, torre: 0, tris: 0, colliders: 0,
+  };
 
   for (const building of buildings) {
     const polygon = building.polygon;
@@ -1459,6 +1921,15 @@ export function buildBuildings(
         const center = pointAt((from + to) / 2, offset);
         details.box(center, front.tangent, front.normal,
           to - from, 0.15, base - 0.45, base + wallH, wallColorLot);
+        {
+          const a = pointAt(from, offset), b = pointAt(to, offset);
+          physicsColliders.push({
+            id: `muro-lote:${building.id}:${from.toFixed(1)}-${to.toFixed(1)}`,
+            shape: "segment", kind: "muro", x: a[0], z: a[2],
+            bx: b[0], bz: b[2], radius: 0.09,
+            minY: base - 0.45, maxY: base + wallH + 0.09,
+          });
+        }
         details.box(center, front.tangent, front.normal,
           to - from, 0.24, base + wallH, base + wallH + 0.09, trim);
         // Sebe baixa dentro do lote, atrás do muro (Refino 9):
@@ -1484,11 +1955,119 @@ export function buildBuildings(
       details.box(pointAt(doorAlong, offset), front.tangent, front.normal,
         gateHalf * 2 - 0.08, 0.06, base + 0.04, base + wallH + 0.06,
         shutter.clone().multiplyScalar(0.8));
+      {
+        const a = pointAt(doorAlong - gateHalf, offset);
+        const b = pointAt(doorAlong + gateHalf, offset);
+        physicsColliders.push({
+          id: `portao-lote:${building.id}`,
+          shape: "segment", kind: "grade", x: a[0], z: a[2],
+          bx: b[0], bz: b[2], radius: 0.05,
+          minY: base, maxY: base + wallH + 0.06, restitution: 0.04,
+        });
+      }
       // Retornos laterais fechando o lote até a fachada.
       for (const along of [0.35, front.length - 0.35]) {
         const center = pointAt(along, offset / 2);
         details.box(center, front.normal, front.tangent,
           offset, 0.14, base - 0.45, base + wallH * 0.92, wallColorLot);
+        {
+          const a = pointAt(along, 0), b = pointAt(along, offset);
+          physicsColliders.push({
+            id: `muro-retorno:${building.id}:${along.toFixed(1)}`,
+            shape: "segment", kind: "muro", x: a[0], z: a[2],
+            bx: b[0], bz: b[2], radius: 0.08,
+            minY: base - 0.45, maxY: base + wallH * 0.92,
+          });
+        }
+      }
+    };
+
+    // Refino 16 — miolo residencial P3 + torres P4 (urban-core
+    // puro planeja; aqui só desenha nos builders fundidos
+    // existentes = 0 draw novo e registra colisor de cada peça
+    // sólida/alcançável ou acima da cabeça). Recuo, planta e
+    // tetos são provados no plano; sem prova a peça não nasce.
+    const addRefino16 = (doorAlong: number): void => {
+      const plan = planBuilding16(building, {
+        a: front.a, tangent: front.tangent, normal: front.normal,
+        length: front.length, doorAlong,
+        frontDist: distanceToRoad(grid, front.mid[0], front.mid[1]),
+        centroid, wallTop, roofForm: style.roofForm,
+        historic, church, storefront: style.storefront,
+        balcony: style.balcony,
+      });
+      if (plan.cls === "nenhuma" || !plan.pieces.length) return;
+      refino16Stats[plan.cls]++;
+      refino16Stats.tris += plan.tris;
+      const roleColor = (role: ColorRole): THREE.Color => {
+        switch (role) {
+          case "wall": return wallColor;
+          case "trim": return trim;
+          case "plinth": return plinthColor;
+          case "shutter": return shutter;
+          case "glass": return glassTop;
+          case "roof": return roofColor;
+          case "green": return new THREE.Color(0x3d6038)
+            .lerp(wallColor, 0.08);
+          case "greenDark": return new THREE.Color(0x2e4d30)
+            .lerp(wallColor, 0.06);
+          case "wood": return new THREE.Color(0x6b4a33)
+            .lerp(plinthColor, 0.25);
+          case "metal": return IRON;
+          case "dark": return RECESS;
+          default: return PLINTH.clone().lerp(wallColor, 0.3);
+        }
+      };
+      const pointAt16 = (u: number, v: number): Vec3 => [
+        front.a[0] + front.tangent[0] * u + front.normal[0] * v,
+        0,
+        front.a[1] + front.tangent[1] * u + front.normal[1] * v,
+      ];
+      for (const piece of plan.pieces) {
+        const color = roleColor(piece.color);
+        if (piece.shape === "box") {
+          details.box(pointAt16(piece.u, piece.v),
+            front.tangent, front.normal,
+            piece.halfU * 2, piece.halfV * 2,
+            piece.y0, piece.y1, color);
+        } else if (piece.shape === "quad") {
+          facadeQuad(
+            piece.color === "glass" ? glazing : details,
+            front, piece.u, piece.y0, piece.y1,
+            piece.halfU * 2, piece.v, color);
+        } else {
+          const c = (du: number, dv: number): Vec3 => {
+            const pt = pointAt16(piece.u + du, piece.v + dv);
+            return [pt[0], piece.y0, pt[2]];
+          };
+          details.quad(
+            c(-piece.halfU, -piece.halfV), c(piece.halfU, -piece.halfV),
+            c(piece.halfU, piece.halfV), c(-piece.halfU, piece.halfV),
+            color);
+        }
+        // Colisor casa com desenho: sólido/macio/acima da cabeça.
+        // Barras/esquadria/grelha são parte da peça-mãe (gradil/
+        // vão) cujo segmento já cobre o conjunto. Transponível
+        // (topo <= degrau) e plano rente não ganham colisor.
+        if (piece.collider === "none" ||
+            piece.collider === "steppable" ||
+            /barra|esquadria|grelha|grade$/.test(piece.kind)) continue;
+        const a = pointAt16(piece.u - piece.halfU, piece.v);
+        const b = pointAt16(piece.u + piece.halfU, piece.v);
+        physicsColliders.push({
+          id: `r16:${building.id}:${piece.kind}:` +
+            `${piece.u.toFixed(1)}:${piece.y0.toFixed(1)}`,
+          shape: "segment",
+          kind: piece.collider === "soft" ? "sebe"
+            : piece.kind.includes("arvore") ? "arvore"
+            : piece.kind.includes("gradil") ||
+              piece.kind.includes("julieta") ? "grade" : "muro",
+          x: a[0], z: a[2], bx: b[0], bz: b[2],
+          radius: Math.max(0.05, Math.min(piece.halfV, 0.6)),
+          minY: piece.y0, maxY: piece.y1,
+          soft: piece.collider === "soft" || undefined,
+        });
+        refino16Stats.colliders++;
       }
     };
 
@@ -1504,6 +2083,45 @@ export function buildBuildings(
       const derivedFloors = Math.max(
         1, Math.round(wallHeight / style.floorHeight),
       );
+      // Refino 12 derivado (teto 128 tris extras/prédio): sombra
+      // de verga nos vãos da frente, marquise de porta/corrida
+      // barata, tubo de queda, placa/medidor só a frente. Entrada
+      // e tubo são pagos antes do loop de vãos (posição da porta
+      // replicada da mesma fórmula do loop), então o teto corta
+      // verga de pavimento alto, nunca a entrada.
+      const derivedBudget: FacadeBudget = { left: 128 };
+      const derivedFrontSlotsEst = front.length >= 2.4
+        ? Math.max(1, Math.min(
+            Math.floor((front.length - 1.2) / style.spacing),
+            Math.floor((front.length - 1) / 2.15),
+          ))
+        : 0;
+      const derivedTier = facadeDetailTier(
+        derivedFrontSlotsEst * derivedFloors);
+      if (!church && derivedFrontSlotsEst > 0) {
+        const doorSlotEst = Math.round(
+          style.doorBias * (derivedFrontSlotsEst - 1));
+        const doorAlongEst = THREE.MathUtils.clamp(
+          ((doorSlotEst + 0.5) / derivedFrontSlotsEst) * front.length +
+            (seeded(building.id + doorSlotEst * 37, 84) - 0.5) * 0.3,
+          0.9, front.length - 0.9,
+        );
+        const corrida = style.storefront ||
+          style.useClass === "institutional";
+        if (corrida) {
+          addMarqueeCorrida(details, front, base, wallTop, style,
+            derivedBudget, true);
+        }
+        addDoorStreetDetails(details, front, doorAlongEst, base,
+          base + 2.32, wallTop, style, derivedBudget, true, corrida);
+        const centers = Array.from(
+          { length: derivedFrontSlotsEst },
+          (_, sIdx) => ((sIdx + 0.5) / derivedFrontSlotsEst) * front.length,
+        );
+        addDownpipe(details, front, base,
+          parapet ? wallTop + 0.44 : wallTop - 0.12,
+          centers, style, derivedBudget, true);
+      }
       let derivedSideWindows = 0;
       let derivedWindows = 0;
       let derivedDoorAlong = front.length / 2;
@@ -1519,6 +2137,20 @@ export function buildBuildings(
             wallTop + 0.44, edge.length, 0.07, wallColor);
           facadeQuad(details, edge, edge.length / 2, wallTop + 0.44,
             wallTop + 0.56, edge.length, 0.13, trim);
+          // Pingadeira da platibanda + escorrimento contido só na
+          // frente/rua do derivado (2+2 tris, teto do Refino 12).
+          if ((isFront || streetFacing) && budgetTake(derivedBudget, 2)) {
+            facadeSoffit(details, edge, edge.length / 2, edge.length,
+              wallTop + 0.56, 0.02, 0.19, trim);
+          }
+          if (isFront && style.stain > 0.3 &&
+              budgetTake(derivedBudget, 2)) {
+            const streakAlong = edge.length *
+              (0.22 + seeded(building.id, 95) * 0.56);
+            stainQuad(details, edge, streakAlong,
+              wallTop - 0.35 - style.stain * 0.8, wallTop - 0.02,
+              0.55 + style.stain * 0.4, wallColor, style.stain);
+          }
         } else if (style.cornice > 0) {
           facadeQuad(details, edge, edge.length / 2, wallTop - 0.3,
             wallTop - 0.04, edge.length, 0.07, trim);
@@ -1543,7 +2175,9 @@ export function buildBuildings(
           // Vão não é carimbo: fase por vão dentro da margem.
           const jitter = (seeded(building.id + sIdx * 37, 84) - 0.5) * 0.3;
           const along = THREE.MathUtils.clamp(
-            ((sIdx + 0.5) / slots) * edge.length + jitter, 0.9, edge.length - 0.9,
+            ((sIdx + 0.5) / slots) * edge.length + jitter +
+              (style.phase - 0.5) * spacing * 0.55,
+            0.9, edge.length - 0.9,
           );
           if (isFront && sIdx === doorSlot) derivedDoorAlong = along;
           for (let floor = 0; floor < derivedFloors; floor++) {
@@ -1578,6 +2212,12 @@ export function buildBuildings(
               facadeQuadGrad(joinery, edge, along, base + 0.02, base + 2.22,
                 gateW, 0.085, shutter.clone().multiplyScalar(0.85),
                 shutter.clone().multiplyScalar(0.85), [0, 0.5, 0, 1]);
+              // Sombra da verga do portão (Refino 12, 2 tris).
+              if (budgetTake(derivedBudget, 2)) {
+                facadeSoffit(details, edge, along, gateW + 0.2,
+                  base + 2.3, 0.05, 0.16,
+                  RECESS.clone().lerp(wallColor, 0.2));
+              }
               continue;
             }
             if (floor === 0 && isFront && style.storefront) {
@@ -1590,6 +2230,13 @@ export function buildBuildings(
                 shopW, 0.08, glassBottom, glassTop);
               facadeQuad(details, edge, along, base + 2.62, base + 2.8,
                 shopW + 0.3, 0.12, trim);
+              // Montantes da vitrine (Refino 12, 4 tris).
+              if (budgetTake(derivedBudget, 4)) {
+                for (const side of [-1, 1]) {
+                  facadeQuad(details, edge, along + side * shopW * 0.25,
+                    base + 0.42, base + 2.52, 0.06, 0.1, trim);
+                }
+              }
               derivedWindows++;
               continue;
             }
@@ -1603,6 +2250,23 @@ export function buildBuildings(
               trim, glassBottom, glassTop,
               seeded(building.id + sIdx * 41 + floor * 103, 33) > 0.9,
               style.windowW, isFront);
+            // Refino 12 barato: sombra da verga nos pavimentos
+            // baixos da frente (lateral de rua só no térreo) e
+            // mancha contida sob o peitoril quando a idade pede.
+            const soffitFloor = derivedTier === 0 ? 2
+              : derivedTier === 1 ? 1 : 0;
+            if ((isFront && floor <= soffitFloor) ||
+                (streetFacing && floor === 0)) {
+              addWindowRecess(details, edge, along, wy0, wy1,
+                style.windowW, 0, false, floorBase, style,
+                derivedBudget);
+            }
+            if (isFront && floor <= 1 && style.stain > 0.35 &&
+                budgetTake(derivedBudget, 2)) {
+              stainQuad(details, edge, along,
+                Math.max(floorBase + 0.1, wy0 - 0.85), wy0 - 0.18,
+                style.windowW * 0.55, wallColor, style.stain);
+            }
             derivedWindows++;
           }
         }
@@ -1615,12 +2279,16 @@ export function buildBuildings(
           derivedDoorAlong + side * 1.55, 0.85, front.length - 0.85,
         );
         if (Math.abs(along - derivedDoorAlong) > 1.25) {
+          const wy1 = Math.min(
+            base + 1.05 + style.windowH, wallTop - 0.6);
           sideWindow(details, glazing, front, along, base + 1.05,
-            Math.min(base + 1.05 + style.windowH, wallTop - 0.6),
-            trim, glassBottom, glassTop, false, style.windowW, true);
+            wy1, trim, glassBottom, glassTop, false, style.windowW, true);
+          addWindowRecess(details, front, along, base + 1.05, wy1,
+            style.windowW, 0, false, base, style, derivedBudget);
         }
       }
       addLotWall(derivedDoorAlong);
+      addRefino16(derivedDoorAlong);
       continue;
     }
 
@@ -1630,22 +2298,65 @@ export function buildBuildings(
     // todo imóvel tinha a mesma faixa de 0,44 m.
     const edgeStreet = edges.map((edge) =>
       distanceToRoad(grid, edge.mid[0], edge.mid[1]) <= 11);
+    // Refino 12 build completo: teto de 384 tris extras/prédio.
+    // Tier pelo nº estimado de vãos da frente (casarão de esquina
+    // conta a lateral de rua também) para a fachada cair de nível
+    // junta em prédio alto, sem detalhar só os primeiros vãos.
+    const budget: FacadeBudget = { left: 384 };
+    const floorsEst = Math.max(
+      1, Math.round(wallHeight / style.floorHeight));
+    const frontSlotsEst = front.length >= 2.4
+      ? Math.max(1, Math.min(
+          Math.round((front.length - 1.2) / style.spacing),
+          Math.floor((front.length - 1) / 2.1),
+        ))
+      : 0;
+    const tier = facadeDetailTier(
+      frontSlotsEst * floorsEst * (historic ? 1.6 : 1));
     edges.forEach((edge, edgeIndex) => {
+      const streetEdge = edge === front || edgeStreet[edgeIndex];
       if (parapet) {
         const parapetH = style.roofForm === "flat" ? 0.52 : 0.42;
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.06,
           wallTop + parapetH, edge.length, 0.07, wallColor);
         facadeQuad(details, edge, edge.length / 2, wallTop + parapetH,
           wallTop + parapetH + 0.13, edge.length, 0.14, trim);
+        // Pingadeira da platibanda (topo da capa avançando) e
+        // escorrimento contido sob ela, só frente/rua (Refino 12).
+        if (!church && streetEdge && budgetTake(budget, 2)) {
+          facadeSoffit(details, edge, edge.length / 2, edge.length,
+            wallTop + parapetH + 0.13, 0.02, 0.2, trim);
+        }
+        if (!church && streetEdge && style.stain > 0.28) {
+          const streaks = edge === front && edge.length > 8 ? 2 : 1;
+          for (let s = 0; s < streaks; s++) {
+            if (!budgetTake(budget, 2)) break;
+            const streakAlong = edge.length *
+              (0.2 + seeded(building.id + s * 17, 95) * 0.6);
+            stainQuad(details, edge, streakAlong,
+              wallTop - 0.3 - style.stain * 0.85, wallTop - 0.02,
+              0.55 + style.stain * 0.45, wallColor, style.stain);
+          }
+        }
       } else if (style.cornice === 2) {
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.52,
           wallTop - 0.34, edge.length, 0.08, trim);
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.22,
           wallTop - 0.05, edge.length, 0.12, trim);
+        if (!church && streetEdge && budgetTake(budget, 2)) {
+          facadeSoffit(details, edge, edge.length / 2, edge.length,
+            wallTop - 0.52, 0.02, 0.13,
+            RECESS.clone().lerp(wallColor, 0.25));
+        }
       } else if (style.cornice === 1) {
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.3,
           wallTop - 0.05, edge.length, 0.09, trim);
-      } else if (edge === front || edgeStreet[edgeIndex]) {
+        if (!church && streetEdge && budgetTake(budget, 2)) {
+          facadeSoffit(details, edge, edge.length / 2, edge.length,
+            wallTop - 0.3, 0.02, 0.14,
+            RECESS.clone().lerp(wallColor, 0.25));
+        }
+      } else if (streetEdge) {
         facadeQuad(details, edge, edge.length / 2, wallTop - 0.16,
           wallTop - 0.04, edge.length, 0.06,
           trim.clone().multiplyScalar(0.9));
@@ -1711,6 +2422,36 @@ export function buildBuildings(
     // fachada, e era esse o maior custo do lote. O orçamento
     // liberado paga muro, sacada contínua e vitrine na rua.
     const floors = Math.max(1, Math.round(wallHeight / style.floorHeight));
+    // Refino 12: entrada, marquise corrida e tubo de queda pagos
+    // antes do loop de vãos (posição da porta replicada da mesma
+    // fórmula do loop) — o teto corta recesso de pavimento alto,
+    // nunca a entrada da rua.
+    if (frontSlotsEst > 0) {
+      const doorSlotEst = Math.round(style.doorBias * (frontSlotsEst - 1));
+      const doorAlongEst = THREE.MathUtils.clamp(
+        ((doorSlotEst + 0.5) / frontSlotsEst) * front.length +
+          (seeded(building.id + doorSlotEst * 37, 86) - 0.5) * 0.26,
+        0.95, front.length - 0.95,
+      );
+      const corrida = style.storefront ||
+        style.useClass === "institutional";
+      if (corrida) {
+        addMarqueeCorrida(details, front, base, wallTop, style,
+          budget, false);
+      }
+      addDoorStreetDetails(details, front, doorAlongEst, base,
+        base + (historic ? 2.42 : 2.24), wallTop, style, budget,
+        false, corrida);
+      const centers = Array.from(
+        { length: frontSlotsEst },
+        (_, sIdx) => ((sIdx + 0.5) / frontSlotsEst) * front.length,
+      );
+      addDownpipe(details, front, base,
+        parapet
+          ? wallTop + (style.roofForm === "flat" ? 0.52 : 0.42)
+          : wallTop - 0.12,
+        centers, style, budget, false);
+    }
     let sideWindows = 0;
     let frontWindows = 0;
     let doorAlong = front.length / 2;
@@ -1747,7 +2488,10 @@ export function buildBuildings(
           (edge.length - 1.4) / (style.spacing * 1.15),
         ));
         for (let sIdx = 0; sIdx < sideSlots && sideWindows < 32; sIdx++) {
-          const along = ((sIdx + 0.5) / sideSlots) * edge.length;
+          const along = THREE.MathUtils.clamp(
+            ((sIdx + 0.5) / sideSlots) * edge.length +
+              (style.phase - 0.5) * style.spacing * 0.5,
+            0.9, edge.length - 0.9);
           for (let floor = 0; floor < floors && sideWindows < 32; floor++) {
             const floorBase = base + floor * (wallHeight / floors);
             const wy0 = floorBase + (floor === 0 ? 1.05 : 0.85);
@@ -1757,6 +2501,16 @@ export function buildBuildings(
               trim, glassBottom, glassTop,
               seeded(building.id + sIdx * 43 + floor * 107, 35) > 0.9,
               style.windowW, true);
+            // Refino 12: lateral de rua também ganha profundidade
+            // nos pavimentos baixos (frente tem prioridade no teto).
+            const sideLevel = tier === 0
+              ? (floor === 0 ? 1 : floor === 1 ? 0 : -1)
+              : tier === 1 ? (floor === 0 ? 0 : -1) : -1;
+            if (sideLevel >= 0) {
+              addWindowRecess(details, edge, along, wy0, wy1,
+                style.windowW, sideLevel as 0 | 1, false, floorBase,
+                style, budget);
+            }
             sideWindows++;
           }
         }
@@ -1773,7 +2527,8 @@ export function buildBuildings(
       for (let sIdx = 0; sIdx < slots; sIdx++) {
         const jitter = (seeded(building.id + sIdx * 37, 86) - 0.5) * 0.26;
         const along = THREE.MathUtils.clamp(
-          ((sIdx + 0.5) / slots) * edge.length + jitter,
+          ((sIdx + 0.5) / slots) * edge.length + jitter +
+            (style.phase - 0.5) * style.spacing * 0.55,
           0.95, edge.length - 0.95,
         );
         if (isFront && sIdx === doorSlot) doorAlong = along;
@@ -1818,6 +2573,18 @@ export function buildBuildings(
               shutter.clone().multiplyScalar(0.85), [0, 0.5, 0, 1]);
             facadeQuad(details, edge, along, base + 2.34, base + 2.5,
               gateW + 0.34, 0.12, trim);
+            // Ombreiras + sombra da verga do portão (Refino 12).
+            if (budgetTake(budget, 6)) {
+              const jamb = wallColor.clone().multiplyScalar(0.48)
+                .lerp(RECESS, 0.35);
+              for (const side of [-1, 1]) {
+                facadeJamb(details, edge, along + side * (gateW / 2 + 0.02),
+                  base + 0.02, base + 2.34, 0.05, 0.14, jamb);
+              }
+              facadeSoffit(details, edge, along, gateW + 0.24,
+                base + 2.34, 0.05, 0.16,
+                RECESS.clone().lerp(wallColor, 0.2));
+            }
             continue;
           }
           if (floor === 0 && isFront && style.storefront) {
@@ -1830,6 +2597,28 @@ export function buildBuildings(
               0.07, 0.1, trim);
             facadeQuad(details, edge, along, base + 2.66, base + 2.86,
               shopW + 0.32, 0.13, trim);
+            // Vitrine com montantes, travessa, ombreiras e rodapé
+            // de vidro (Refino 12, 12 tris; sem teto, só montantes).
+            // A porta do comércio é o vão da porta, recuada sob a
+            // marquise corrida — sem placa/marca inventada.
+            if (budgetTake(budget, 12)) {
+              for (const side of [-1, 1]) {
+                facadeQuad(details, edge, along + side * shopW * 0.25,
+                  base + 0.4, base + 2.56, 0.06, 0.1, trim);
+                facadeJamb(details, edge, along + side * (shopW / 2 + 0.01),
+                  base + 0.4, base + 2.56, 0.05, 0.13,
+                  wallColor.clone().multiplyScalar(0.48).lerp(RECESS, 0.35));
+              }
+              facadeQuad(details, edge, along, base + 2.16, base + 2.23,
+                shopW, 0.1, trim);
+              facadeQuad(details, edge, along, base + 0.4, base + 0.62,
+                shopW, 0.095, trim.clone().multiplyScalar(0.72));
+            } else if (budgetTake(budget, 4)) {
+              for (const side of [-1, 1]) {
+                facadeQuad(details, edge, along + side * shopW * 0.25,
+                  base + 0.4, base + 2.56, 0.06, 0.1, trim);
+              }
+            }
             frontWindows++;
             continue;
           }
@@ -1877,6 +2666,14 @@ export function buildBuildings(
             winW + 0.42, 0.18, trim);
           facadeQuad(details, edge, along, wy0 - 0.3, wy0 - 0.2,
             winW + 0.26, 0.06, RECESS);
+          // Refino 12: recesso profundo do vão (ombreiras, verga
+          // em sombra, pingadeira, mancha) no nível do tier.
+          const recessLevel = windowRecessLevel(tier, floor);
+          if (recessLevel >= 0) {
+            addWindowRecess(details, edge, along, wy0, wy1, winW,
+              recessLevel as 0 | 1 | 2, style.arched, floorBase,
+              style, budget);
+          }
           if (!historic && floor > 0 && slotSeed > 0.52 && slotSeed < 0.74) {
             const acX = edge.a[0] + edge.tangent[0] * along +
               edge.normal[0] * 0.22;
@@ -1886,12 +2683,38 @@ export function buildBuildings(
               0.72, 0.34, wy0 - 0.72, wy0 - 0.34,
               new THREE.Color(0xd8d5cc).multiplyScalar(1 - style.age * 0.15));
           }
-          if (floor === 0 && (historic || style.useClass === "house") &&
-              slotSeed < 0.72) {
-            // Gradil térreo: 3 barras bastam na distância da rua.
-            for (let bar = -1; bar <= 1; bar++) {
-              facadeQuad(details, edge, along + bar * (winW * 0.3), wy0, wy1,
-                0.035, 0.16, IRON);
+          if (floor === 0 && slotSeed < 0.72 &&
+              (historic || style.useClass === "house" ||
+               ((style.useClass === "apartment" ||
+                 style.useClass === "institutional") &&
+                style.grilleFull))) {
+            // Grade térrea: 3 barras de base; onde o quarteirão
+            // pede grade completa (Refino 12, +8 tris), entram
+            // trilhos superior/inferior e barras de fechamento.
+            // Prédio/institucional só ganha grade completa, nunca
+            // as 3 barras soltas de casa.
+            // Custo no teto: +8 do fechamento; em prédio/
+            // institucional as 3 barras-base também são novas
+            // (+6), em casa/casarão elas já existiam.
+            const grilleCost = historic || style.useClass === "house"
+              ? 8 : 14;
+            const complete = style.grilleFull &&
+              budgetTake(budget, grilleCost);
+            if (complete || historic || style.useClass === "house") {
+              for (let bar = -1; bar <= 1; bar++) {
+                facadeQuad(details, edge, along + bar * (winW * 0.3),
+                  wy0, wy1, 0.035, 0.16, IRON);
+              }
+            }
+            if (complete) {
+              for (const side of [-1, 1]) {
+                facadeQuad(details, edge, along + side * winW * 0.46,
+                  wy0, wy1, 0.035, 0.16, IRON);
+              }
+              facadeQuad(details, edge, along, wy1 - 0.05, wy1,
+                winW + 0.08, 0.165, IRON);
+              facadeQuad(details, edge, along, wy0, wy0 + 0.05,
+                winW + 0.08, 0.165, IRON);
             }
           }
           if (style.shutterMode > 0 && floor > 0) {
@@ -1921,12 +2744,36 @@ export function buildBuildings(
               facadeQuad(details, edge, along + bar * (winW * 0.24),
                 wy0 - 0.25, wy0 + 0.52, 0.03, 0.58, IRON);
             }
+            // Refino 12 sacada: sombra sob a laje + corrimão com
+            // topo e trilho inferior do balizamento (6 tris nos
+            // pavimentos baixos; tier 2 só a sombra no 1º andar).
+            const sacadaCost = tier === 2 ? (floor === 1 ? 2 : 0)
+              : floor <= 2 ? 6 : 0;
+            if (sacadaCost > 0 && budgetTake(budget, sacadaCost)) {
+              facadeSoffit(details, edge, along, winW + 0.62,
+                wy0 - 0.36, 0.02, 0.6,
+                RECESS.clone().lerp(wallColor, 0.3));
+              if (sacadaCost === 6) {
+                facadeSoffit(details, edge, along, winW + 0.62,
+                  wy0 + 0.58, 0.53, 0.63, IRON);
+                facadeQuad(details, edge, along, wy0 - 0.18, wy0 - 0.13,
+                  winW + 0.62, 0.58, IRON);
+              }
+            }
           } else if (isFront && floor >= 1 && style.balcony === 3) {
             facadeQuad(details, edge, along, wy0 + 0.5, wy0 + 0.56,
               winW + 0.3, 0.2, IRON);
             for (let bar = -2; bar <= 2; bar++) {
               facadeQuad(details, edge, along + bar * (winW * 0.24),
                 wy0 - 0.18, wy0 + 0.5, 0.03, 0.2, IRON);
+            }
+            // Refino 12 julieta: corrimão com topo + trilho
+            // inferior fechando o balizamento (4 tris, idem sacada).
+            if (tier < 2 && floor <= 2 && budgetTake(budget, 4)) {
+              facadeSoffit(details, edge, along, winW + 0.3,
+                wy0 + 0.56, 0.15, 0.25, IRON);
+              facadeQuad(details, edge, along, wy0 - 0.12, wy0 - 0.07,
+                winW + 0.3, 0.2, IRON);
             }
           }
         }
@@ -1951,6 +2798,20 @@ export function buildBuildings(
         facadeQuad(details, front, along, slabY + 0.11, slabY + 0.82,
           0.03, 0.62, IRON);
       }
+      // Refino 12: sombra sob a laje corrida, corrimão com topo,
+      // trilho inferior e fechamentos laterais do gradil (10 tris).
+      if (budgetTake(budget, 10)) {
+        facadeSoffit(details, front, front.length / 2, front.length - 0.9,
+          slabY, 0.02, 0.64, RECESS.clone().lerp(wallColor, 0.3));
+        facadeSoffit(details, front, front.length / 2, front.length - 0.9,
+          slabY + 0.88, 0.57, 0.67, IRON);
+        facadeQuad(details, front, front.length / 2,
+          slabY + 0.18, slabY + 0.23, front.length - 0.9, 0.62, IRON);
+        for (const endAlong of [0.45, front.length - 0.45]) {
+          facadeJamb(details, front, endAlong, slabY + 0.11, slabY + 0.88,
+            0.05, 0.62, IRON);
+        }
+      }
     }
     // Frente de um vão só ganha janela ao lado da porta (sem
     // fachada cega térrea quando a frente comporta os dois).
@@ -1960,12 +2821,20 @@ export function buildBuildings(
         doorAlong + side * 1.55, 0.85, front.length - 0.85,
       );
       if (Math.abs(along - doorAlong) > 1.25) {
+        const wy1 = Math.min(
+          base + 1.02 + style.windowH, wallTop - 0.7);
         sideWindow(details, glazing, front, along, base + 1.02,
-          Math.min(base + 1.02 + style.windowH, wallTop - 0.7),
-          trim, glassBottom, glassTop, false, style.windowW, true);
+          wy1, trim, glassBottom, glassTop, false, style.windowW, true);
+        const extraLevel = windowRecessLevel(tier, 0);
+        if (extraLevel >= 0) {
+          addWindowRecess(details, front, along, base + 1.02, wy1,
+            style.windowW, extraLevel as 0 | 1 | 2, false, base,
+            style, budget);
+        }
       }
     }
     addLotWall(doorAlong);
+    addRefino16(doorAlong);
   }
 
   if (wallGeometries.length) {
@@ -2053,6 +2922,8 @@ export function buildBuildings(
   joineryMesh.castShadow = false;
   joineryMesh.name = "joinery";
   if (joineryMesh.geometry.index && joineryMesh.geometry.index.count) group.add(joineryMesh);
+  group.userData.physicsColliders = physicsColliders;
+  group.userData.refino16 = refino16Stats;
   return group;
 }
 

@@ -5,18 +5,119 @@ import type { Building, Road } from "./buildings";
 import { BuildingStream } from "./building-stream";
 import {
   buildStreets, buildVegetation, buildStreetLights, buildStreetFurniture,
-  createSky,
+  avenueLaneModel, avenuePairAt, createSky,
   roadGradePoints, ROAD_CROSSFALL, WALK_CROSSFALL,
 } from "./streets";
 import {
   CollisionWorld, buildEnterables, buildDoorMarkers, buildInterior,
   buildPins, createAvatar, createCar, createSign, disposeGroup,
   pointInPolygon, GROUP_COLORS, GROUP_LABELS,
-  findSafeCarSpawn, findCarExitPoint,
+  findSafeCarSpawn, findCarExitPoint, showInteractGuide,
+  createCarDynamicsState, stepCarDynamics, slideVelocity,
+  smoothCameraDistance, weightTransfer,
   type Avatar, type Enterable,
 } from "./gameplay";
 import { TileWorld } from "./tiles";
-import { derivePbr } from "./materials";
+import {
+  SURFACES, createCharacterState, stepCharacter, impactDamage,
+  AVATAR_HEIGHT, AVATAR_STEP_MAX, CAR_HEIGHT, CAR_STEP_MAX,
+  CAR_MASS_KG, type SurfaceKind, type StaticCollider,
+} from "./physics";
+import { createLandmarkPlanner } from "./landmarks";
+import { buildShore16 } from "./shore";
+import {
+  presenceMessage, shoulderCameraFrame, type Presence,
+} from "./urban-core";
+import {
+  PRESENCE_STAGES21, counterMessage21, initialPresence21,
+  panelLayout21, presenceKindForGroup21, presencePreview21,
+  transitionPresence21, type Presence21,
+} from "./presence21";
+import { derivePbr, PBR_PRESETS } from "./materials";
+import {
+  APRON_RING_DISTANCES, ARRIVAL_BANDS, REFINO17_CAPS,
+  apronDescent, hudTopLayout, labelOcclusion, labelOpacity,
+  normalizeSearchText, rankSearchCandidates,
+} from "./refino17";
+import { PerfMeter, formatPerfLine, heapMbNow } from "./perf-meter";
+import {
+  SceneBudgetGovernor, hudLayout20, sceneBudget, streamTaskScore,
+  type SceneBudget, type SceneKind,
+} from "./scene-budget";
+import { buildHistoric19 } from "./historic";
+import {
+  classifyHistoricPlace, findHistoricNodes, historicContext,
+  historicSpawnYaw,
+} from "./historic-core";
+import {
+  advanceGait22, contactShadow22, doorFeasibility22, gaitParams22,
+  handPose22, initialDoor22, trafficParams22,
+} from "./refino22";
+import {
+  defaultAccessibility23, deriveAccessibility23, hudLayout23,
+  matchNeighborhoods23,
+} from "./refino23";
+import { evaluateScene24 } from "./refino24";
+import { advanceWeather25, initialWeather25, setWeather25, weatherEffects25, wetFriction25, type WeatherKind25 } from "./refino25";
+import { attendantLine26, findRoute26, initialQueue26, interiorPlan26 } from "./refino26";
+import { PRIVACY27, safetyChecklist27 } from "./refino27";
+import {
+  evaluateAllBaselines30, formatProofChecklist30,
+  proofChecklist30, proofReportTemplate30,
+} from "./refino30";
+import {
+  attendantDialogue29, buildRouteGraph29, findRoute29,
+  initialQueue29, interiorKindForPlace29, interiorService29,
+  queueAction29, type InteriorKind29, type Queue29,
+  type RouteGraph29, type RouteMode29, type RouteResult29,
+} from "./refino29";
+import {
+  advanceGuide31, buildRouteGuide31, guideHudLayout31,
+  minimapRoutePoints31, type GuideState31, type RouteGuide31,
+} from "./refino31";
+import {
+  interiorDetail32, queueScene32, urbanLife32,
+} from "./refino32";
+import {
+  cacheBudget33, evaluateCriticalScenes33, orderStreamTasks33,
+  planCache33,
+} from "./refino33";
+import {
+  avatarPose34, camera34, carInterior34, impact34, npcPush34,
+} from "./refino34";
+import {
+  facadeVariant35, repetition35, seaLight35,
+  streetVariant35, vegetationVariant35,
+} from "./refino35";
+import {
+  captionQueue36, mixSounds36, soundAccess36,
+} from "./refino36";
+import {
+  acceptCarPose37, aerialNightLift37, startTransition37,
+  streamBoost37, transitionHour37,
+  type DaylightTransition37, type StreamBoostKind37,
+} from "./refino37";
+import {
+  landingFaceYaw38, landingVerdict38, nightLegibility38,
+} from "./refino38";
+import {
+  doorClearance39, interiorJourney39, queuePositions39,
+  stoppingDistance39, sweptSteps39,
+} from "./refino39";
+import { historicCoverage40, historicVisit40 } from "./refino40";
+import {
+  GROUND_PALETTE41, SLEEVE_HEM41, openGroundDetail41,
+  sleeveHemVerdict41,
+} from "./refino41";
+import {
+  camera42, gait42, npcYield42, soundCaption42,
+} from "./refino42";
+import { neighborhoodCoverage43 } from "./refino43";
+import {
+  drainage28, weatherBudget28, wetSurfaceProfile28, windGust28,
+  windshield28, type WeatherBudget28, type WetSurface28,
+  type Windshield28,
+} from "./refino28";
 import {
   applyDaylight, daylightState,
   type DaylightMode, type DaylightState,
@@ -93,7 +194,12 @@ loadingBarEl.appendChild(loadingFillEl);
 loadingEl.textContent = "";
 loadingEl.append(loadingTextEl, loadingBarEl);
 const bootLog: { atMs: number; pct: number; text: string }[] = [];
+let loadingPctMax = 0;
 function setLoading(pct: number, text: string): void {
+  // Refino 11: downloads em paralelo reportam fora de ordem; a
+  // barra nunca anda para tras nem troca o texto por fase antiga.
+  if (pct < loadingPctMax - 0.01) return;
+  loadingPctMax = Math.max(loadingPctMax, pct);
   bootLog.push({ atMs: Math.round(performance.now()), pct, text });
   loadingTextEl.textContent = text;
   loadingFillEl.style.width = `${Math.round(Math.min(100, Math.max(0, pct)))}%`;
@@ -110,7 +216,11 @@ const bootWarnings: string[] = [];
 async function fetchJsonProgress<T>(
   url: string, fromPct: number, toPct: number, label: string,
 ): Promise<T> {
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    // Cache HTTP padrao (revalida quando o deploy troca o arquivo);
+    // prioridade alta para o mapa nao competir com imagem/fonte.
+    priority: "high",
+  } as RequestInit);
   if (!response.ok) {
     throw new Error(`${url}: HTTP ${response.status}`);
   }
@@ -120,14 +230,16 @@ async function fetchJsonProgress<T>(
     return (await response.json()) as T;
   }
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
   let received = 0;
-  let text = "";
+  // Refino 11: chunks em array + decode unico no fim. Concatenar
+  // string a cada chunk era O(n^2) nos JSON de varios MB e
+  // travava a thread principal durante o download.
+  const chunks: Uint8Array[] = [];
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     received += value.byteLength;
-    text += decoder.decode(value, { stream: true });
+    chunks.push(value);
     const mb = (received / 1048576).toFixed(1).replace(".", ",");
     if (total > 0) {
       const ratio = Math.min(1, received / total);
@@ -139,9 +251,11 @@ async function fetchJsonProgress<T>(
       setLoading(fromPct, `${label} ${mb} MB baixados`);
     }
   }
-  text += decoder.decode();
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   try {
-    return JSON.parse(text) as T;
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
   } catch {
     throw new Error(`${url}: JSON invalido ou truncado`);
   }
@@ -234,6 +348,7 @@ scene.add(sun.target);
 // Refino 7: nasce no horario real do aparelho (declarado no painel);
 // o dono pode fixar amanhecer/dia/entardecer/noite sem recarregar.
 let daylightMode: DaylightMode = "auto";
+let weather25 = initialWeather25("sol");
 let daylight: DaylightState = daylightState(daylightMode);
 const refreshDaylight = (): void => {
   daylight = daylightState(daylightMode);
@@ -241,6 +356,23 @@ const refreshDaylight = (): void => {
   applyDaylight(daylight, {
     renderer, scene, sky: skyMesh, sun, hemisphere,
   });
+  // Refino 38: piso noturno também na rua (não só aérea).
+  hemisphere.intensity *= nightLegibility38(daylight.night).hemiScale;
+};
+// Refino 16 (P0): troca manual de horário anima a hora exibida
+// em ~2,5 s pelo caminho curto do relógio — antes o salto
+// dia→noite era instantâneo (e o automático só refrescava a
+// cada 20 s, degrau visível no crepúsculo).
+// Refino 37: transição por relógio real. Antes avançava por dt
+// de quadro clampado (0,05 s): em aparelho lento/headless a hora
+// manual quase não andava e "Manhã 10:00" seguia noite (prova
+// local 13/14). Agora 2,5 s de relógio, com poucos ou muitos
+// quadros, e o estado final é sempre a hora escolhida.
+let daylightTransition: DaylightTransition37 | null = null;
+const startDaylightTransition = (targetHour: number): void => {
+  daylightTransition = startTransition37(
+    daylight.hour, targetHour, performance.now());
+  if (!daylightTransition) refreshDaylight();
 };
 refreshDaylight();
 
@@ -281,6 +413,126 @@ const fbm2 = (x: number, z: number, baseScale: number, seed = 0): number =>
   valueNoise(x, z, baseScale / 2.13, seed + 7) * 0.28 +
   valueNoise(x, z, baseScale / 4.7, seed + 13) * 0.20;
 
+/**
+ * Refino 17 (P1): detalhe de fragmento do chão (terreno, saia e
+ * áreas) sem geometria/draw novo. A causa do "lote plano/falésia
+ * verde/mar-mangue chapados" na aérea era cor só por vértice
+ * (grade de ~13 m no terreno, 6 m nas áreas): dentro da célula
+ * não havia nada. Aqui entram manchas correlacionadas em 3
+ * escalas, variação por lote genérico (grade girada 11x16 m com
+ * borda suave — textura de quadra, não inventa uso nem divisa
+ * real), copa de mangue/verde por máscara de cor do próprio
+ * vértice e, no modo água, estria de corrente/brilho. Tudo
+ * desbota com a distância p/ não aliasar no horizonte.
+ */
+function groundDetail17(
+  material: THREE.MeshStandardMaterial, mode: "land" | "water",
+): THREE.MeshStandardMaterial {
+  const withDefines = material as THREE.MeshStandardMaterial & {
+    defines?: Record<string, number>;
+  };
+  withDefines.defines = { ...(withDefines.defines ?? {}),
+    ...(mode === "water" ? { GROUND17_WATER: 1 } : {}) };
+  material.customProgramCacheKey = () => `ground17-${mode}`;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>",
+        "#include <common>\nvarying vec3 vWorld17;")
+      .replace("#include <begin_vertex>",
+        "#include <begin_vertex>\n" +
+        "vWorld17 = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vWorld17;
+        float hash17(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float noise17(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash17(i), hash17(i + vec2(1, 0)), u.x),
+                     mix(hash17(i + vec2(0, 1)),
+                         hash17(i + vec2(1, 1)), u.x), u.y);
+        }
+        float fbm17(vec2 p) {
+          return noise17(p) * 0.52 + noise17(p * 2.13 + 7.3) * 0.28 +
+            noise17(p * 4.7 + 13.1) * 0.20;
+        }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          float camD17 = distance(cameraPosition, vWorld17);
+          float nearFade17 = 1.0 - smoothstep(500.0, 2200.0, camD17);
+          float patch17 = fbm17(vWorld17.xz * 0.011);
+          float mid17 = fbm17(vWorld17.xz * 0.045 + 17.0);
+          float fine17 = noise17(vWorld17.xz * 0.32);
+          diffuseColor.rgb *= 0.86 + patch17 * 0.18 + mid17 * 0.12 +
+            (fine17 - 0.5) * 0.10 * nearFade17;
+        #ifdef GROUND17_WATER
+          // Rio/estuário/piscina: corrente anisotrópica + brilho
+          // rendado; some o plano azul/verde único da aérea.
+          float flow17 = fbm17(vec2(vWorld17.x * 0.012,
+            vWorld17.z * 0.05) + vec2(0.0, patch17 * 2.0));
+          float lace17 = smoothstep(0.62, 0.92,
+            noise17(vWorld17.xz * 0.16 + flow17 * 3.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.62, 0.85, 0.82) + vec3(0.0, 0.03, 0.03),
+            flow17 * 0.55);
+          diffuseColor.rgb += vec3(0.05, 0.07, 0.07) * lace17 *
+            (0.35 + 0.65 * nearFade17);
+        #else
+          // Lote genérico: célula girada com tom próprio e borda
+          // suave (muro/divisa lidos de cima sem inventar lote
+          // real); força contida e menor no verde fechado.
+          vec2 lotP17 = mat2(0.86, -0.51, 0.51, 0.86) * vWorld17.xz;
+          vec2 lotUv17 = vec2(lotP17.x / 11.0, lotP17.y / 16.0);
+          vec2 lotCell17 = floor(lotUv17);
+          vec2 lotFrac17 = fract(lotUv17);
+          float lotHash17 = hash17(lotCell17);
+          float lotEdge17 = smoothstep(0.0, 0.06, lotFrac17.x) *
+            smoothstep(1.0, 0.94, lotFrac17.x) *
+            smoothstep(0.0, 0.045, lotFrac17.y) *
+            smoothstep(1.0, 0.955, lotFrac17.y);
+          float green17 = smoothstep(0.02, 0.10,
+            diffuseColor.g - diffuseColor.r);
+          // Refino 41: chão aberto gasto — terra/cimento manchado
+          // no não-verde e verde dessaturado/escuro, sem o bege/
+          // verde chapado das capturas do Arruda/Mercado.
+          float dirt41 = smoothstep(0.35, 0.75, mid17);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.72, 0.66, 0.55),
+            (1.0 - green17) * dirt41 * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.78, 0.88, 0.70),
+            green17 * 0.45);
+          diffuseColor.rgb *= 0.92;
+          diffuseColor.rgb *= 1.0 +
+            (lotHash17 - 0.5) * 0.16 * (1.0 - green17 * 0.55) *
+            (0.45 + 0.55 * nearFade17);
+          diffuseColor.rgb *= mix(0.82, 1.0, lotEdge17) *
+            (1.0 - green17 * 0.4) + green17 * 0.4;
+          // Copa (mangue/mata/grama): speckle de copa clara/
+          // escura e canal de lama onde o ruído cruza o meio —
+          // dentro da área real, sem expandir geografia.
+          float canopy17 = noise17(vWorld17.xz * 0.55);
+          float canopy2 = fbm17(vWorld17.xz * 0.07 + 41.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.55, 0.72, 0.55),
+            green17 * smoothstep(0.45, 0.85, canopy2) * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(1.12, 1.18, 0.92),
+            green17 * smoothstep(0.6, 0.95, canopy17) * 0.35 *
+            (0.4 + 0.6 * nearFade17));
+          float channel17 = smoothstep(0.90, 0.985,
+            1.0 - abs(fbm17(vec2(vWorld17.x * 0.006,
+              vWorld17.z * 0.013) + 23.0) - 0.5) * 2.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            vec3(0.10, 0.16, 0.13), green17 * channel17 * 0.5);
+        #endif
+        }`);
+  };
+  return material;
+}
+
 function buildTerrain(world: World): THREE.Group {
   const t = world.terrain!;
   const width = t.maxX - t.minX;
@@ -314,13 +566,13 @@ function buildTerrain(world: World): THREE.Group {
   const seabed = new THREE.Color(0x39585a);
   const wetSand = new THREE.Color(0xcbb489);
   const sand = new THREE.Color(0xe0cda3);
-  const grass = new THREE.Color(0x718f5b);
+  const grass = new THREE.Color(GROUND_PALETTE41.grass);
   // Refino 4: chao urbano quente/cinzento dos dois lados da costura
   // (antes o oeste lia verde-azulado e a faixa vertical da camada
   // antiga aparecia na vista aerea).
-  const urban = new THREE.Color(0x96917f);
-  const lot = new THREE.Color(0x828a68); // quintal/terreno baldio
-  const block = new THREE.Color(0xa29a86); // quadra edificada gasta
+  const urban = new THREE.Color(GROUND_PALETTE41.urban);
+  const lot = new THREE.Color(GROUND_PALETTE41.lot); // quintal/terreno baldio
+  const block = new THREE.Color(GROUND_PALETTE41.block); // quadra edificada gasta
   const mangrove = new THREE.Color(0x5d7d5c); // mangue/estuario
   // Refino 8: mangue com copa escura/clara, lama de maré e canal
   // molhado — antes era um verde único chapado/quadriculado.
@@ -328,7 +580,7 @@ function buildTerrain(world: World): THREE.Group {
   const mangroveLight = new THREE.Color(0x7a945f);
   const mudflat = new THREE.Color(0x6f6248); // lama exposta
   const channel = new THREE.Color(0x2c4a42); // canal/água escura
-  const dryGrass = new THREE.Color(0x9aa065);
+  const dryGrass = new THREE.Color(GROUND_PALETTE41.dryGrass);
   const hill = new THREE.Color(0x5f8552);
   const rock = new THREE.Color(0x8a7a68);
   const haze = new THREE.Color(0x8fa8a0);
@@ -360,12 +612,11 @@ function buildTerrain(world: World): THREE.Group {
     // Declive local (vizinhos da grade) para rocha/terra exposta.
     const gx = Math.min(gridX - 2, Math.max(1, col * step));
     const gz = Math.min(gridY - 2, Math.max(1, row * step));
-    const slope = Math.hypot(
-      (t.heights[gz * gridX + gx + 1] - t.heights[gz * gridX + gx - 1]) /
-        (2 * cellX),
-      (t.heights[(gz + 1) * gridX + gx] - t.heights[(gz - 1) * gridX + gx]) /
-        (2 * cellZ),
-    );
+    const gradX = (t.heights[gz * gridX + gx + 1] -
+      t.heights[gz * gridX + gx - 1]) / (2 * cellX);
+    const gradZ = (t.heights[(gz + 1) * gridX + gx] -
+      t.heights[(gz - 1) * gridX + gx]) / (2 * cellZ);
+    const slope = Math.hypot(gradX, gradZ);
     // Refino 8: máscaras suaves e deformadas por ruído no lugar
     // dos cortes retos antigos (wx>150, wz<1700, wx<250, h<1,35):
     // eram essas retas que desenhavam a costura Salgadinho/eixo e
@@ -444,7 +695,16 @@ function buildTerrain(world: World): THREE.Group {
       smoothstep(0.5, 0.95, slope) * smoothstep(1.2, 3.2, h) * 0.6);
     // Microvariação correlacionada (não ruído uniforme): brilho e
     // calor variam juntos em manchas de dezenas de metros.
-    color.multiplyScalar(0.94 + micro * 0.11 + (patch - 0.5) * 0.05);
+    // Refino 17: hillshade assado do gradiente real do MDT +
+    // mancha de ~23 m. Sem isso a encosta da borda lia como
+    // falésia verde lisa na aérea (a luz da cena achata a grade
+    // de 13 m); o relevo medido passa a sombrear a si mesmo.
+    const hillshade = THREE.MathUtils.clamp(
+      1 + (gradX * -0.55 + gradZ * -0.35) * 0.55, 0.86, 1.12);
+    const micro23 = fbm2(wx, wz, 23, 167);
+    color.multiplyScalar(
+      (0.94 + micro * 0.11 + (patch - 0.5) * 0.05 +
+        (micro23 - 0.5) * 0.07) * hillshade);
     // Refino 10 — borda do bbox sem placa branca: o fade antigo
     // (94% para névoa clara em 780 m) pintava a faixa sul/sudeste
     // — nodata oceânico/estuário preenchido — como slab
@@ -482,12 +742,12 @@ function buildTerrain(world: World): THREE.Group {
     tex.repeat.set(width / 14, depth / 14);
     tex.needsUpdate = true;
   }
-  const material = new THREE.MeshStandardMaterial({
+  const material = groundDetail17(new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 1,
     map: grain.map, bumpMap: grain.bump, bumpScale: 0.18,
     normalMap: grain.normal, normalScale: new THREE.Vector2(0.35, 0.35),
     roughnessMap: grain.rough,
-  });
+  }), "land");
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "terrain";
   mesh.receiveShadow = true;
@@ -503,13 +763,15 @@ function buildTerrain(world: World): THREE.Group {
   // Custo: perímetro (~1.884 pontos) x 5 faixas ≈ 18,8 mil
   // triângulos na camada base, fatiados por tile como o terreno.
   const perimeter: { x: number; z: number; y: number;
-    ox: number; oz: number; r: number; g: number; b: number }[] = [];
+    ox: number; oz: number; tx: number; tz: number;
+    r: number; g: number; b: number }[] = [];
   const pushEdge = (row: number, col: number, ox: number, oz: number) => {
     const idx = row * rowVerts + col;
     const len = Math.hypot(ox, oz) || 1;
     perimeter.push({
       x: position.getX(idx), z: position.getZ(idx),
       y: position.getY(idx), ox: ox / len, oz: oz / len,
+      tx: -oz / len, tz: ox / len,
       r: colors[idx * 3], g: colors[idx * 3 + 1], b: colors[idx * 3 + 2],
     });
   };
@@ -525,7 +787,16 @@ function buildTerrain(world: World): THREE.Group {
   for (let row = segmentsY - 1; row >= 1; row--) {
     pushEdge(row, 0, -1, 0);
   }
-  const ringDist = [0, 70, 190, 420, 780, 1250];
+  // Refino 11: aneis mais densos perto da borda e descida
+  // exponencial. O perfil antigo (smoothstep em 1.250 m) mantinha
+  // ~93% da altura a 190 m da borda norte/oeste: plato verde
+  // suspenso terminando em penhasco/slab. Agora a encosta desce
+  // 27% a 70 m, 58% a 190 m e 85% a 420 m — morro continuando,
+  // nao maquete cortada. Sul (slab branco) preservado do Refino 10.
+  // Refino 17: anéis densos perto da borda (antes 35/90/200:
+  // cada faixa virava uma falésia reta entre anéis) — custo
+  // declarado em docs/REFINO-17.md via apronTriangles.
+  const ringDist = [...APRON_RING_DISTANCES];
   const apronPos: number[] = [];
   const apronCol: number[] = [];
   const apronUv: number[] = [];
@@ -545,14 +816,21 @@ function buildTerrain(world: World): THREE.Group {
     for (const p of perimeter) {
       const warpDist = dist === 0 ? 0 :
         dist * (1 + (fbm2(p.x, p.z, 430, 131) - 0.5) * 0.55);
-      const x = p.x + p.ox * warpDist;
-      const z = p.z + p.oz * warpDist;
-      const t = smoothstep(0, 1250, dist);
+      // Refino 17: deslocamento tangencial por anel quebra as
+      // listras radiais (cada vértice da borda descia em linha
+      // reta até o fim da saia = falésia verde listrada).
+      const tangentShift = dist === 0 ? 0 :
+        (fbm2(p.x + dist * 0.7, p.z - dist * 0.7, 260, 173) - 0.5) *
+        Math.min(90, dist * 0.42);
+      const x = p.x + p.ox * warpDist + p.tx * tangentShift;
+      const z = p.z + p.oz * warpDist + p.tz * tangentShift;
+      const t = apronDescent(dist);
       const relief = dist === 0 ? 0 :
-        (fbm2(x, z, 310, 137) - 0.5) *
-        Math.min(7, Math.max(0, p.y) * 0.3) * (1 - t);
-      const y = THREE.MathUtils.lerp(p.y, -0.35, Math.pow(t, 1.3)) +
-        relief;
+        ((fbm2(x, z, 310, 137) - 0.5) +
+          (fbm2(x, z, 97, 179) - 0.5) * 0.55) *
+        Math.min(7, Math.max(0, p.y) * 0.3) * (1 - t) *
+        smoothstep(20, 140, dist);
+      const y = THREE.MathUtils.lerp(p.y, -0.35, t) + relief;
       const seaSide = THREE.MathUtils.clamp(
         0.5 + (p.ox - p.oz) * 0.5, 0, 1);
       const southSide = THREE.MathUtils.clamp(p.oz, 0, 1);
@@ -561,14 +839,23 @@ function buildTerrain(world: World): THREE.Group {
       // Manchas correlacionadas (quadra/mangue/canal) sobre o
       // destino: sem elas cada vértice da borda vira uma listra
       // radial até o fim da saia.
-      const patchApron = fbm2(x, z, 330, 141);
+      const patchApron = fbm2(x, z, 330, 141) * 0.65 +
+        fbm2(x, z, 83, 181) * 0.35;
       scratch.lerp(apronUrban,
         smoothstep(0.55, 0.85, patchApron) * (1 - seaSide) * 0.55);
+      // Encosta norte/oeste: mata escura com terra/rocha exposta
+      // em manchas na descida (declive), sem o verde unico de slab.
+      const descent = Math.max(0, p.y) > 4 && dist > 0
+        ? t * (1 - seaSide) : 0;
+      scratch.lerp(new THREE.Color(0x3f5c40), descent * 0.55);
+      scratch.lerp(new THREE.Color(0x7d6c55),
+        descent * smoothstep(0.58, 0.86, fbm2(x, z, 150, 151)) * 0.5);
       const channelApron = smoothstep(0.90, 0.985,
         1 - Math.abs(fbm2(x * 0.45, z, 170, 149) - 0.5) * 2);
       scratch.lerp(apronChannel, channelApron * 0.65);
       color.setRGB(p.r, p.g, p.b).lerp(scratch, smoothstep(40, 900, dist));
-      const microApron = 0.92 + fbm2(x, z, 120, 139) * 0.16;
+      const microApron = 0.90 + fbm2(x, z, 120, 139) * 0.13 +
+        fbm2(x, z, 31, 191) * 0.07;
       apronPos.push(x, y, z);
       apronCol.push(
         color.r * microApron, color.g * microApron, color.b * microApron);
@@ -669,9 +956,7 @@ function groundGrainTextureUncached(): GrainTexture {
   map.anisotropy = coarsePointer ? 4 : 8;
   const bump = new THREE.CanvasTexture(canvas);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-  const derived = derivePbr(canvas, {
-    roughDark: 0.78, roughLight: 0.99, normalStrength: 0.9,
-  });
+  const derived = derivePbr(canvas, PBR_PRESETS.terreno);
   derived.rough.repeat.set(240, 240);
   derived.normal?.repeat.set(240, 240);
   return { map, bump, rough: derived.rough, normal: derived.normal };
@@ -836,8 +1121,12 @@ function buildAreas(
       }
       const ordered = twiceArea > 0 ? [...points].reverse() : points;
       const ids = ordered.map(([x, z]) => vertexAt(x, z, yAt(x, z)));
-      for (let i = 1; i < ids.length - 1; i++) {
-        targetIdx.push(ids[0], ids[i], ids[i + 1]);
+      // Refino 18: leque em polígono côncavo desenhava triângulo
+      // fora da área (laje/polígono flutuante sobre rua/mar).
+      // Triangulação real do recorte, mesmo buffer/draw.
+      const contour = ordered.map(([x, z]) => new THREE.Vector2(x, z));
+      for (const tri of THREE.ShapeUtils.triangulateShape(contour, [])) {
+        targetIdx.push(ids[tri[0]], ids[tri[1]], ids[tri[2]]);
       }
     };
 
@@ -948,20 +1237,23 @@ function buildAreas(
     group.add(mesh);
   };
   buildAreaMesh(positions, colors, uvs, indices,
-    new THREE.MeshStandardMaterial({
+    groundDetail17(new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 1,
       map: grain.map, bumpMap: grain.bump, bumpScale: 0.15,
       normalMap: grain.normal, normalScale: new THREE.Vector2(0.3, 0.3),
       roughnessMap: grain.rough,
-    }), "areas");
+    }), "land"), "areas");
   // Água de área (rio/estuário/piscina): brilho de sol/céu sem
   // transparência (sem briga de ordenação com o mar). +1 draw.
   buildAreaMesh(waterPositions, waterColors, waterUvs, waterIndices,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.32, metalness: 0.05,
+    groundDetail17(new THREE.MeshStandardMaterial({
+      // Refino 13: roughness varia pelo grain existente (0 byte
+      // novo) em vez de 0,32 chapado; sem metalness em água.
+      vertexColors: true, roughness: 0.38, metalness: 0,
+      roughnessMap: grain.rough,
       envMapIntensity: 0.75,
       normalMap: grain.normal, normalScale: new THREE.Vector2(0.18, 0.18),
-    }), "areas-water");
+    }), "water"), "areas-water");
 
   // Mar: shader leve recortado pela grade do MDT (Refino 3).
   // Antes era um plano quadrado de 7 km a y=0,25 cobrindo tudo a
@@ -1069,7 +1361,11 @@ function buildAreas(
           float depthOutside = mix(-0.9, 6.0, outsideSea);
           vec2 distIn = min(vWorld.xz - uBounds.xy,
             uBounds.zw - vWorld.xz);
-          float insideSoft = smoothstep(-300.0, 300.0,
+          // Refino 11: dentro do bbox a profundidade real manda
+          // (transicao so nos 60 m da borda). Antes a mistura de
+          // +-300 m diluia o mar na borda leste/sudeste e o disco
+          // verde aparecia atraves da agua como massa no mar.
+          float insideSoft = smoothstep(-60.0, 60.0,
             min(distIn.x, distIn.y));
           float seabed = ground;
           // So leito de verdade assenta: terra baixa do Recife
@@ -1083,14 +1379,14 @@ function buildAreas(
           float alpha = smoothstep(0.10, 0.34, depth);
           if (alpha < 0.004) discard;
           float deepMix = clamp(depth / 4.5, 0.0, 1.0);
-          vec3 shallow = vec3(0.008, 0.205, 0.245);
+          vec3 shallow = vec3(0.010, 0.150, 0.195);
           vec3 mid = vec3(0.004, 0.105, 0.205);
           vec3 deep = vec3(0.002, 0.065, 0.200);
           vec3 col = mix(shallow, mid, smoothstep(0.0, 0.45, deepMix));
           col = mix(col, deep, smoothstep(0.4, 1.0, deepMix));
           float patchNoise = fbm(vWorld.xz * 0.004); // 'patch' e palavra reservada no GLSL
-          col = mix(col, vec3(0.110, 0.350, 0.270),
-            (1.0 - deepMix) * smoothstep(0.55, 0.85, patchNoise) * 0.45);
+          col = mix(col, vec3(0.075, 0.240, 0.205),
+            (1.0 - deepMix) * smoothstep(0.55, 0.85, patchNoise) * 0.32);
           // Raso de estuário: lama esverdeada em manchas largas
           // correlacionadas, não turquesa uniforme até a margem.
           col = mix(col, vec3(0.150, 0.205, 0.095),
@@ -1102,7 +1398,16 @@ function buildAreas(
           float n2 = noise(p * 2.7 - vec2(uTime * 0.31, 0.0));
           float camDist0 = distance(cameraPosition, vWorld);
           float detailFade = 1.0 - smoothstep(450.0, 1500.0, camDist0);
-          float waveFade = 0.35 + 0.65 * detailFade;
+          // Refino 17: piso de ondulação mais alto — na aérea o
+          // mar virava plano chapado quando o detalhe zerava.
+          float waveFade = 0.58 + 0.42 * detailFade;
+          float current17 = fbm(vec2(vWorld.x * 0.0016,
+            vWorld.z * 0.006) + vec2(uTime * 0.006, 0.0));
+          col = mix(col, col * vec3(0.75, 1.08, 1.05) +
+            vec3(0.0, 0.02, 0.02), current17 * 0.5);
+          float glitter17 = smoothstep(0.78, 0.97,
+            noise(vWorld.xz * 0.045 + vec2(uTime * 0.05, 0.0)));
+          col += uSunColor * glitter17 * 0.05 * (1.0 - uNight);
           vec3 normal = normalize(vec3(
             (n1 - 0.5) * 0.72 * waveFade, 1.0,
             (n2 - 0.5) * 0.72 * waveFade));
@@ -1129,12 +1434,12 @@ function buildAreas(
             sin(depthWarp * 16.0 - uTime * 1.35 +
               noise(vWorld.xz * 0.018) * 4.5) * 0.5 + 0.5);
           float foam = foamBand * clamp(
-            smoothstep(0.55, 0.86, foamNoise) * 0.85 + breaker * 0.55,
+            smoothstep(0.55, 0.86, foamNoise) * 0.80 + breaker * 0.26,
             0.0, 1.0);
-          float foamFade = 0.5 + 0.5 * detailFade;
+          float foamFade = 0.72 + 0.28 * detailFade;
           vec3 foamColor = mix(vec3(0.930, 0.965, 0.945),
             vec3(0.42, 0.50, 0.58), uNight);
-          col = mix(col, foamColor, foam * 0.52 * foamFade);
+          col = mix(col, foamColor, foam * 0.38 * foamFade);
           // Neblina manual casada com a da cena + fade irregular
           // da borda do plano: o contorno de alpha zero ondula
           // para dentro (warp só negativo, nunca corta na reta
@@ -1162,6 +1467,37 @@ function buildAreas(
 
 async function main(): Promise<void> {
   setLoading(4, "Baixando o mapa real de Olinda…");
+  // Refino 11: base + expansoes + relevos baixam EM PARALELO desde
+  // o primeiro instante (antes era fila: base, depois camada 1,
+  // depois camada 2 — cada uma esperando a anterior terminar).
+  // A fusao continua na ordem antiga; so o download paraleliza.
+  const expansionDownloads = [
+    { data: "/data/olinda-orla-salgadinho.json",
+      terrain: "/data/terrain-4-1.json" },
+    { data: "/data/recife-eixo-encruzilhada-arruda.json",
+      terrain: "/data/terrain-eixo.json" },
+  ].map((layer, layerIndex) => {
+    const fromPct = 12 + layerIndex * 3;
+    const dataPromise = fetchJsonProgress<World>(
+      layer.data, fromPct, fromPct + 2,
+      layerIndex === 0
+        ? "Baixando a orla e Salgadinho…"
+        : "Baixando Encruzilhada, Campo Grande, Arruda e Aflitos…",
+    );
+    const terrainPromise = fetchJsonProgress<World["terrain"]>(
+      layer.terrain, fromPct, fromPct + 2,
+      "Baixando o relevo PE3D…",
+    ).catch((error: unknown) => {
+      bootWarnings.push(
+        `Relevo ${layer.terrain} indisponivel: ${String(error)}`,
+      );
+      return null;
+    });
+    // Sem handler ate a fusao: evita unhandled rejection se a
+    // base falhar antes; o erro real reaparece no await da camada.
+    dataPromise.catch(() => undefined);
+    return { layer, dataPromise, terrainPromise };
+  });
   const world = await fetchJsonProgress<World>(
     "/data/olinda-sitio-historico.json", 4, 11,
     "Baixando o mapa real de Olinda…",
@@ -1205,32 +1541,9 @@ async function main(): Promise<void> {
       return Math.hypot(cx - ox, cz - oz) < 2;
     });
   };
-  const expansions = [
-    { data: "/data/olinda-orla-salgadinho.json",
-      terrain: "/data/terrain-4-1.json" },
-    { data: "/data/recife-eixo-encruzilhada-arruda.json",
-      terrain: "/data/terrain-eixo.json" },
-  ];
-  for (const [layerIndex, layer] of expansions.entries()) {
+  for (const { layer, dataPromise, terrainPromise } of expansionDownloads) {
     try {
-      const fromPct = 12 + layerIndex * 3;
-      const [exp, terrain] = await Promise.all([
-        fetchJsonProgress<World>(
-          layer.data, fromPct, fromPct + 2,
-          layerIndex === 0
-            ? "Baixando a orla e Salgadinho…"
-            : "Baixando Encruzilhada, Campo Grande, Arruda e Aflitos…",
-        ),
-        fetchJsonProgress<World["terrain"]>(
-          layer.terrain, fromPct, fromPct + 2,
-          "Baixando o relevo PE3D…",
-        ).catch((error: unknown) => {
-          bootWarnings.push(
-            `Relevo ${layer.terrain} indisponivel: ${String(error)}`,
-          );
-          return null;
-        }),
-      ]);
+      const [exp, terrain] = await Promise.all([dataPromise, terrainPromise]);
       const buildingGeoms = new Map<number, [number, number][][]>();
       for (const b of world.buildings) {
         const list = buildingGeoms.get(b.id) ?? [];
@@ -1365,12 +1678,18 @@ async function main(): Promise<void> {
     ax: number; az: number; bx: number; bz: number;
     ay: number; by: number; // cota do perfil suavizado (Refino 2)
     half: number; walk: number; name: string | null; pedestrian: boolean;
+    kind: string; // classe OSM da via (superfície física, Refino 14)
     lift: number; // prioridade de altura desenhada (ver surfaceY)
+    // Refino 13: pista dupla provada (avenuePairAt no meio do
+    // segmento): lado do canteiro na normal (-uz, ux) e largura
+    // derivada dele. 0 = via única.
+    pairSide: number; median: number;
   }
   const surfaceSegments: SurfaceSegment[] = [];
   const surfaceGrid = new Map<string, number[]>();
   const SURFACE_CELL = 24;
   for (const road of world.roads) {
+    const laneModel = avenueLaneModel(road.kind);
     const half = road.width / 2;
     const walk = PEDESTRIAN_KINDS.has(road.kind) || road.kind === "service"
       ? 0
@@ -1387,10 +1706,28 @@ async function main(): Promise<void> {
       const a = profile[i];
       const b = profile[i + 1];
       const index = surfaceSegments.length;
+      // Refino 13: em pista dupla a meia-pista desenhada é a do
+      // sentido (dirCarriageway/2), não a largura nominal que
+      // cobria o canteiro e a pista parceira.
+      let segHalf = half;
+      let pairSide = 0;
+      let median = 0;
+      if (laneModel) {
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const pair = avenuePairAt(world.roads, road,
+          (a.x + b.x) / 2, (a.z + b.z) / 2,
+          (b.x - a.x) / segLen, (b.z - a.z) / segLen);
+        if (pair) {
+          segHalf = laneModel.dirCarriageway / 2;
+          pairSide = pair.side;
+          median = pair.median;
+        }
+      }
       surfaceSegments.push({
-        ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y, half, walk,
+        ax: a.x, az: a.z, bx: b.x, bz: b.z, ay: a.y, by: b.y,
+        half: segHalf, walk, kind: road.kind,
         name: road.name, pedestrian: PEDESTRIAN_KINDS.has(road.kind),
-        lift,
+        lift, pairSide, median,
       });
       const pad = half + walk + 1.4;
       for (let cx = Math.floor((Math.min(a.x, b.x) - pad) / SURFACE_CELL);
@@ -1452,14 +1789,33 @@ async function main(): Promise<void> {
       const len2 = dx * dx + dz * dz || 1;
       const tt = THREE.MathUtils.clamp(
         ((x - s.ax) * dx + (z - s.az) * dz) / len2, 0, 1);
-      const dist = Math.hypot(x - (s.ax + dx * tt), z - (s.az + dz * tt));
-      const reach = s.half + s.walk;
+      const px = s.ax + dx * tt, pz = s.az + dz * tt;
+      const dist = Math.hypot(x - px, z - pz);
+      // Refino 13: lado do canteiro alcança até o centro dele
+      // (a parceira cobre a outra metade); lado externo, calçada.
+      const segLen = Math.sqrt(len2);
+      const lateral = ((x - px) * (-dz / segLen) +
+        (z - pz) * (dx / segLen));
+      const onMedianSide = s.pairSide !== 0 &&
+        Math.sign(lateral) === s.pairSide;
+      const reach = s.half + (onMedianSide ? s.median / 2 : s.walk);
       if (dist > reach + 0.45) continue;
       const gradeY = s.ay + (s.by - s.ay) * tt;
       const roadY = gradeY + 0.34 + s.lift -
         ROAD_CROSSFALL * Math.min(dist, s.half);
       let surf: number;
-      if (s.walk > 0) {
+      if (onMedianSide && dist > s.half - 0.45) {
+        // Topo do canteiro em nível de calçada, rampa de meio-fio
+        // de 0,9 m a partir da pista do sentido.
+        const medianY = gradeY + 0.48 + s.lift +
+          ROAD_CROSSFALL * s.half - WALK_CROSSFALL * dist;
+        if (dist >= s.half + 0.45) surf = medianY;
+        else {
+          const k = (dist - (s.half - 0.45)) / 0.9;
+          const smooth = k * k * (3 - 2 * k);
+          surf = roadY + (medianY - roadY) * smooth;
+        }
+      } else if (s.walk > 0) {
         // Refino 9: mesma conta da fita desenhada em streets.ts —
         // walkOff = 0,48+lift+ROAD_CROSSFALL*inner e o canto cai
         // WALK_CROSSFALL*dist a partir do eixo. A fórmula antiga
@@ -1509,6 +1865,73 @@ async function main(): Promise<void> {
     return ground + lift;
   };
 
+  /**
+   * Refino 14: material físico sob o ponto, espelhando o que
+   * streets.ts desenha (paralelepípedo no núcleo histórico fora
+   * das vias maiores, asfalto fora, calçada na faixa lateral,
+   * canteiro grama/terra) e as áreas OSM (praia areia, mangue/
+   * wetland lama, parque grama, água). Sem inventar dado: é a
+   * mesma classificação visual, agora com atrito.
+   */
+  const surfaceKindAt = (x: number, z: number): SurfaceKind => {
+    let bestDist = Infinity;
+    let bestKind: SurfaceKind | null = null;
+    const key = `${Math.floor(x / SURFACE_CELL)},${Math.floor(z / SURFACE_CELL)}`;
+    for (const index of surfaceGrid.get(key) ?? []) {
+      const seg = surfaceSegments[index];
+      const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const tt = THREE.MathUtils.clamp(
+        ((x - seg.ax) * dx + (z - seg.az) * dz) / len2, 0, 1);
+      const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
+      const dist = Math.hypot(x - px, z - pz);
+      const segLen = Math.sqrt(len2);
+      const lateral = (x - px) * (-dz / segLen) + (z - pz) * (dx / segLen);
+      const onMedianSide = seg.pairSide !== 0 &&
+        Math.sign(lateral) === seg.pairSide;
+      const reach = seg.half + (onMedianSide ? seg.median / 2 : seg.walk);
+      if (dist > reach || dist >= bestDist) continue;
+      bestDist = dist;
+      if (onMedianSide && dist > seg.half) {
+        bestKind = seg.median >= 2.4 ? "grama" : "terra";
+      } else if (dist > seg.half) {
+        bestKind = "calcada";
+      } else if (seg.kind === "track") {
+        bestKind = "terra";
+      } else if (seg.kind === "steps" || seg.kind === "pedestrian" ||
+                 seg.kind === "footway") {
+        bestKind = "calcada";
+      } else if (seg.kind === "path") {
+        bestKind = "terra";
+      } else {
+        const historic = Math.hypot(x + 33, z - 78) < 720;
+        bestKind = historic && !MAJOR_KINDS.has(seg.kind) &&
+          seg.kind !== "cycleway" ? "paralelepipedo" : "asfalto";
+      }
+    }
+    if (bestKind) return bestKind;
+    for (const { area, minX, maxX, minZ, maxZ } of surfaceAreas) {
+      if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+      if (!pointInPolygon(x, z, area.polygon)) continue;
+      switch (area.kind) {
+        case "beach": return "areia";
+        case "water": return "agua";
+        case "wetland": case "mangrove": return "lama";
+        case "park": case "garden": case "grass": case "pitch":
+        case "cemetery": case "nature_reserve": case "tree_row":
+          return "grama";
+        case "wood": case "forest": return "terra";
+        default: return "terra";
+      }
+    }
+    // Fora de via/área: terreno PE3D cru (terra; areia na orla
+    // baixa a leste, lama no estuário baixo ao sul/oeste).
+    const ground = heightAt(x, z);
+    if (ground < 1.2 && x > 180) return "areia";
+    if (ground < 0.8) return "lama";
+    return "terra";
+  };
+
   // Ponto de rua real mais perto (projecao no eixo + calçada):
   // atalho de bairro/teleporte nao pousa mais em lote vazio.
   const snapToStreet = (
@@ -1543,12 +1966,109 @@ async function main(): Promise<void> {
   // esquadria/faixas/vegetação/postes (some longe, sub-pixel).
   // No celular os raios encolhem (a vista aérea continua expandindo
   // a base até cobrir o mapa inteiro).
+  // Refino 14: colisão nasce antes dos builders para registrar
+  // os colisores sólidos de cada lote (núcleo e segundo plano)
+  // sem bloquear o carregamento cedo do Refino 11.
+  // Refino 28: materiais molhados por superfície. Cada lote que
+  // entra (rua, área, prédio em streaming, marco) registra só os
+  // materiais nomeados; WeakRef não segura tile descartado. O
+  // perfil original é guardado uma vez e a resposta molhada é
+  // reaplicada quando o molhado muda de faixa — sem varrer a cena
+  // por quadro e sem tocar material de interior.
+  interface WetMaterialEntry28 {
+    ref: WeakRef<THREE.MeshStandardMaterial>;
+    surface: WetSurface28;
+    roughness: number;
+    envMapIntensity: number;
+    color: THREE.Color;
+  }
+  const wetMaterialEntries28: WetMaterialEntry28[] = [];
+  const wetMaterialSeen28 = new WeakSet<THREE.Material>();
+  let wetMaterialBucket28 = -1;
+  const wetSurfaceForMesh28 = (name: string): WetSurface28 | null => {
+    switch (name) {
+      case "asphalt": return "asfalto";
+      case "cobble": return "paralelepipedo";
+      case "walk": case "curb": case "path": return "calcada";
+      case "apron": case "terrain": case "terrain-apron": return "terra";
+      case "markings": return "pintura";
+      case "walls": case "volumes": case "details": case "joinery":
+        return "reboco";
+      case "roofs": return "telha";
+      case "glazing": return "vidro";
+      default: return null;
+    }
+  };
+  const applyWetMaterial28 = (
+    entry: WetMaterialEntry28,
+    wetness: number,
+  ): boolean => {
+    const material = entry.ref.deref();
+    if (!material) return false;
+    const profile = wetSurfaceProfile28(entry.surface, wetness);
+    material.roughness = Math.max(
+      0.04, entry.roughness * profile.roughnessScale);
+    material.envMapIntensity = entry.envMapIntensity * profile.envScale;
+    material.color.copy(entry.color).multiplyScalar(profile.colorScale);
+    return true;
+  };
+  const applyWetMaterials28 = (force = false): number => {
+    const bucket = Math.round(weather25.wetness * 50);
+    if (!force && bucket === wetMaterialBucket28) {
+      return wetMaterialEntries28.length;
+    }
+    wetMaterialBucket28 = bucket;
+    let alive = 0;
+    for (let i = wetMaterialEntries28.length - 1; i >= 0; i--) {
+      if (applyWetMaterial28(wetMaterialEntries28[i], weather25.wetness)) {
+        alive++;
+      } else {
+        wetMaterialEntries28.splice(i, 1);
+      }
+    }
+    return alive;
+  };
+  const registerWetMaterials28 = (root: THREE.Object3D): void => {
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const surface = wetSurfaceForMesh28(obj.name);
+      if (!surface) return;
+      const materials = Array.isArray(obj.material)
+        ? obj.material : [obj.material];
+      for (const material of materials) {
+        if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+        if (wetMaterialSeen28.has(material)) continue;
+        wetMaterialSeen28.add(material);
+        const entry: WetMaterialEntry28 = {
+          ref: new WeakRef(material),
+          surface,
+          roughness: material.roughness,
+          envMapIntensity: material.envMapIntensity,
+          color: material.color.clone(),
+        };
+        wetMaterialEntries28.push(entry);
+        applyWetMaterial28(entry, weather25.wetness);
+      }
+    });
+  };
+  const collision = new CollisionWorld(world.buildings, world.roads);
   const tileWorld = new TileWorld(coarsePointer
     ? { base: 1700, mid: 820, detail: 340 }
     : undefined);
+  const addBuilt = (
+    group: THREE.Object3D,
+    layerOf: (obj: THREE.Object3D) => "base" | "mid" | "detail",
+  ): void => {
+    collision.addStaticColliders(
+      group.userData.physicsColliders as StaticCollider[] | undefined);
+    registerWetMaterials28(group);
+    tileWorld.add(group, layerOf);
+  };
   setLoading(20, "Montando o relevo e as áreas verdes…");
   await yieldFrame();
-  tileWorld.add(buildTerrain(world), () => "base");
+  const terrainGroup28 = buildTerrain(world);
+  registerWetMaterials28(terrainGroup28);
+  tileWorld.add(terrainGroup28, () => "base");
   const areasGroup = buildAreas(world, heightAt);
   // O mar nao entra no streaming por tile: o plano de 9,6 km
   // clonado por tile sumia nos tiles fora do raio (na vista aerea
@@ -1560,31 +2080,17 @@ async function main(): Promise<void> {
     (window as unknown as { __olindaOcean?: unknown }).__olindaOcean =
       oceanMesh0;
   }
+  registerWetMaterials28(areasGroup);
   tileWorld.add(areasGroup, () => "mid");
-  // Ruas em lotes com respiro entre eles: construir as 2.329 vias
-  // numa chamada só era um bloco síncrono de segundos no celular.
-  const roadBatch = coarsePointer ? 175 : 350;
-  for (let i = 0; i < world.roads.length; i += roadBatch) {
-    setLoading(
-      26 + 18 * (i / world.roads.length),
-      "Pavimentando as ruas reais…",
-    );
-    await yieldFrame();
-    tileWorld.add(
-      buildStreets(
-        world.roads.slice(i, i + roadBatch), heightAt, world.buildings,
-      ),
-      (obj) => (obj.name === "markings" ? "detail" : "mid"),
-    );
-  }
-  // Edificações por streaming (src/building-stream.ts): completo só
-  // no entorno do spawn, impostor ao redor, resto em segundo plano.
-  // Nenhuma construção some — longe ela é volume com planta, altura
-  // e cores reais; ao aproximar, o tile sobe para o build completo.
+  // Refino 11 — nucleo jogavel primeiro, entorno em segundo plano.
+  // Antes TODAS as ruas, impostores ate 1,9 km, vegetacao, postes
+  // e mobiliario do mapa inteiro eram construidos antes de liberar
+  // o jogo (~10 min na 1a visita desktop). Agora so o entorno do
+  // spawn bloqueia; o resto entra por fila priorizada por distancia
+  // ao foco, em fatias de poucos ms por frame (processBackgroundBuild
+  // no animate), sem sumir com nada do mapa.
   const spawn = world.landmarks.find((p) => p.name === "Quatro Cantos") ??
     world.landmarks[0];
-  // Deep-link ?place= nasce lá: o entorno completo é o do destino,
-  // não o dos Quatro Cantos.
   const wantedPlace = new URLSearchParams(window.location.search)
     .get("place")?.toLowerCase();
   const bootFocus = wantedPlace
@@ -1592,57 +2098,263 @@ async function main(): Promise<void> {
         (p) => p.name.toLowerCase() === wantedPlace,
       ) ?? spawn
     : spawn;
+  // Refino 12: cada tarefa da fila carrega a distância ao foco de
+  // boot, para os lotes de marcos P1 entrarem intercalados por
+  // distância (perto primeiro), não atrás de todo o entorno longe.
+  interface BackgroundBuildTask {
+    dist: number;
+    /** Posição aproximada p/ repriorizar pelo foco atual. */
+    x?: number;
+    z?: number;
+    run: () => void;
+  }
+  const backgroundBuildQueue: BackgroundBuildTask[] = [];
+  // Refino 20: a fila nasceu ordenada pelo foco de boot e nunca
+  // reordenava — teleportar p/ outro bairro deixava o entorno
+  // novo atrás de lotes do spawn. Reordena pelo foco/rumo/cena
+  // atuais (score do orçamento) quando o foco anda >40 m ou a
+  // cada 1 s, dentro da fatia de background da cena.
+  let bgQueueFocusX = Infinity;
+  let bgQueueFocusZ = Infinity;
+  let bgQueueSortedAt = 0;
+  const processBackgroundBuild = (
+    budgetMs: number,
+    focusX = bootFocus.x, focusZ = bootFocus.z,
+    headingX = 0, headingZ = 0, scene: SceneKind = "pe",
+  ): void => {
+    const nowMs = performance.now();
+    if (backgroundBuildQueue.length > 1 &&
+        (Math.hypot(focusX - bgQueueFocusX, focusZ - bgQueueFocusZ) > 40 ||
+         nowMs - bgQueueSortedAt > 1000)) {
+      bgQueueFocusX = focusX;
+      bgQueueFocusZ = focusZ;
+      bgQueueSortedAt = nowMs;
+      const score = (task: BackgroundBuildTask): number => {
+        if (task.x === undefined || task.z === undefined) {
+          return streamTaskScore({
+            kind: "background", dist: task.dist, scene,
+          });
+        }
+        const dx = task.x - focusX;
+        const dz = task.z - focusZ;
+        const dist = Math.hypot(dx, dz);
+        const aheadDot = dist > 1 && (headingX || headingZ)
+          ? (dx * headingX + dz * headingZ) / dist : 0;
+        return streamTaskScore({
+          kind: "background", dist, aheadDot, scene,
+        });
+      };
+      backgroundBuildQueue.sort((a, b) => score(a) - score(b));
+    }
+    const deadline = performance.now() + budgetMs;
+    while (backgroundBuildQueue.length &&
+        performance.now() < deadline) {
+      backgroundBuildQueue.shift()!.run();
+    }
+  };
+  // Refino 37: rajada de streaming no teleporte/aérea. Antes o
+  // entorno novo entrava só em fatias de poucos ms por quadro:
+  // pousar na Encruzilhada mostrava plano vazio e o oeste da
+  // aérea nascia sem prédios (provas locais 06/12). Rajada
+  // síncrona curta + janela de fatias elevadas por relógio.
+  let streamBoostUntilMs = 0;
+  let streamBoostKind: StreamBoostKind37 = "nenhum";
+  const streamBoostNow = (): { backgroundMs: number; streamMs: number } => {
+    if (performance.now() > streamBoostUntilMs) {
+      return { backgroundMs: 0, streamMs: 0 };
+    }
+    const b = streamBoost37(streamBoostKind);
+    return { backgroundMs: b.backgroundMs, streamMs: b.streamMs };
+  };
+  const distToFocus = (x: number, z: number): number =>
+    Math.hypot(x - bootFocus.x, z - bootFocus.z);
+  const roadMinDist = (road: Road): number => Math.min(
+    ...road.points.map((pt) => distToFocus(pt[0], pt[2])),
+  );
+  const roadsByDistance = [...world.roads]
+    .sort((a, b) => roadMinDist(a) - roadMinDist(b));
+  const coreRadius = coarsePointer ? 700 : 650;
+  const roadBatch = coarsePointer ? 175 : 350;
+  let coreRoads = 0;
+  for (let i = 0; i < roadsByDistance.length; i += roadBatch) {
+    const slice = roadsByDistance.slice(i, i + roadBatch);
+    const buildSlice = (): void => {
+      addBuilt(
+        buildStreets(slice, heightAt, world.buildings,
+          { contextRoads: world.roads }),
+        (obj) => (obj.name === "markings" ? "detail" : "mid"),
+      );
+    };
+    if (roadMinDist(slice[0]) <= coreRadius || i < roadBatch * 4) {
+      setLoading(
+        26 + 18 * Math.min(1, i / Math.max(1, roadsByDistance.length)),
+        "Pavimentando as ruas do entorno…",
+      );
+      await yieldFrame();
+      buildSlice();
+      coreRoads += slice.length;
+    } else {
+      backgroundBuildQueue.push({
+        dist: roadMinDist(slice[0]),
+        x: slice[0].points[0][0], z: slice[0].points[0][2],
+        run: buildSlice,
+      });
+    }
+  }
+  // Edificações por streaming: completo no raio de detalhe e
+  // impostor so no entorno visivel do spawn; o resto do mapa
+  // entra pelo update() priorizado pelo foco (vista aerea inclusa).
+  const refino16Batches = {
+    casa: 0, conjunto: 0, torre: 0, tris: 0, colliders: 0,
+  };
+  let refino16Shore: unknown = null;
   const buildingStream = new BuildingStream(
     tileWorld, world.roads, heightAt,
     {
-      // Completo só onde o detalhe é visível (raio detail dos
-      // tiles); além disso o impostor já forma a mesma silhueta.
       fullRadius: coarsePointer ? 340 : 460,
       downgradeRadius: coarsePointer ? 900 : 1100,
       batchSize: coarsePointer ? 35 : 70,
+      onColliders: (colliders) => collision.addStaticColliders(colliders),
+      onBuiltObjects: (objects) => {
+        for (const object of objects) registerWetMaterials28(object);
+      },
+      onRefino16: (stats) => {
+        refino16Batches.casa += stats.casa;
+        refino16Batches.conjunto += stats.conjunto;
+        refino16Batches.torre += stats.torre;
+        refino16Batches.tris += stats.tris;
+        refino16Batches.colliders += stats.colliders;
+      },
     },
   );
   buildingStream.addBuildings(world.buildings);
   setLoading(46, "Levantando as construções do entorno…");
   await buildingStream.buildNear(
     new THREE.Vector3(bootFocus.x, bootFocus.y, bootFocus.z),
-    coarsePointer ? 1100 : 1900,
+    coarsePointer ? 750 : 700,
     (done, total) => setLoading(
       46 + 34 * (total ? done / total : 1),
       "Levantando as construções do entorno…",
     ),
   );
-  setLoading(84, "Plantando árvores e postes…");
-  const areaBatch = Math.ceil(world.areas.length / 4);
-  for (let i = 0; i < world.areas.length; i += areaBatch) {
-    await yieldFrame();
-    tileWorld.add(
-      buildVegetation(
-        world.areas.slice(i, i + areaBatch),
-        heightAt, world.buildings, world.roads,
-        // Arvores de calcada uma vez so (antes os 4 lotes de areas
-        // repetiam as mesmas ~1.000 instancias nos mesmos pontos).
-        { streetTrees: i === 0 },
-      ),
-      () => "detail",
-    );
+  setLoading(84, "Plantando árvores e postes do entorno…");
+  const areasByDistance = [...world.areas].sort((a, b) => {
+    const ca = centroid2(a.polygon), cb = centroid2(b.polygon);
+    return distToFocus(ca[0], ca[1]) - distToFocus(cb[0], cb[1]);
+  });
+  const areaBatch = Math.max(40, Math.ceil(world.areas.length / 10));
+  for (let i = 0; i < areasByDistance.length; i += areaBatch) {
+    const slice = areasByDistance.slice(i, i + areaBatch);
+    const c = centroid2(slice[0].polygon);
+    const buildSlice = (): void => {
+      addBuilt(
+        buildVegetation(slice, heightAt, world.buildings, world.roads,
+          { streetTrees: false }),
+        () => "detail",
+      );
+    };
+    if (distToFocus(c[0], c[1]) <= coreRadius || i === 0) {
+      await yieldFrame();
+      buildSlice();
+    } else {
+      backgroundBuildQueue.push({
+        dist: distToFocus(c[0], c[1]), x: c[0], z: c[1],
+        run: buildSlice,
+      });
+    }
   }
-  for (let i = 0; i < world.roads.length; i += 600) {
-    await yieldFrame();
-    tileWorld.add(
-      buildStreetLights(
-        world.roads.slice(i, i + 600), heightAt, world.buildings,
+  // Arvores de calcada, postes e mobiliario por fatia de vias
+  // ordenadas por distancia: perto nasce junto, longe entra depois.
+  for (let i = 0; i < roadsByDistance.length; i += 300) {
+    const slice = roadsByDistance.slice(i, i + 300);
+    const near = roadMinDist(slice[0]) <= coreRadius;
+    const tasks: (() => void)[] = [
+      () => addBuilt(
+        buildVegetation([], heightAt, world.buildings, slice,
+          { streetTrees: true, contextRoads: world.roads }),
+        () => "detail",
       ),
-      () => "detail",
-    );
-    // Refino 5: mobiliario urbano instanciado, so no raio detail.
-    tileWorld.add(
-      buildStreetFurniture(
-        world.roads.slice(i, i + 600), heightAt, world.buildings,
+      () => addBuilt(
+        buildStreetLights(slice, heightAt, world.buildings,
+          { contextRoads: world.roads }),
+        () => "detail",
       ),
-      () => "detail",
-    );
+      () => addBuilt(
+        buildStreetFurniture(slice, heightAt, world.buildings,
+          { contextRoads: world.roads }),
+        () => "detail",
+      ),
+    ];
+    if (near) {
+      for (const task of tasks) { await yieldFrame(); task(); }
+    } else {
+      const dist = roadMinDist(slice[0]);
+      backgroundBuildQueue.push(...tasks.map((run) => ({
+        dist, x: slice[0].points[0][0], z: slice[0].points[0][2], run,
+      })));
+    }
   }
+  void coreRoads;
+  // Refino 12 / marcos P1 (src/landmarks.ts): planejamento e lotes
+  // fora do boot, na mesma fila priorizada por distância do Refino
+  // 11. A primeira tarefa de segundo plano planeja (associação
+  // POI↔planta/área), enfileira os lotes por distância e reordena
+  // a fila; perto nasce logo depois do primeiro frame, longe
+  // depois. LOD detail/mid pelo TileWorld, pelo nome da malha.
+  const landmarkPlanner = createLandmarkPlanner(
+    world, heightAt, [bootFocus.x, bootFocus.z],
+  );
+  tileWorld.group.userData.landmarks = landmarkPlanner.stats;
+  backgroundBuildQueue.sort((a, b) => a.dist - b.dist);
+  backgroundBuildQueue.unshift({
+    dist: -1,
+    run: () => {
+      for (const job of landmarkPlanner.plan()) {
+        backgroundBuildQueue.push({
+          dist: job.distance,
+          run: () => addBuilt(
+            job.build(),
+            (obj) => (obj.name === "landmarks-mid" ? "mid" : "detail"),
+          ),
+        });
+      }
+      backgroundBuildQueue.sort((a, b) => a.dist - b.dist);
+    },
+  });
+  // Refino 16: orla/rio/mangue em segundo plano (não bloqueia o
+  // carregamento cedo); peças só onde área OSM comprova água/
+  // praia/mangue, colisores registrados como os demais lotes.
+  backgroundBuildQueue.push({
+    dist: 120,
+    run: () => {
+      const shore = buildShore16(
+        world.areas, world.roads, world.buildings, heightAt);
+      refino16Shore = shore.userData.refino16Shore;
+      addBuilt(shore, () => "mid");
+    },
+  });
+  // Refino 19: Centro Histórico (vertical slice) em segundo
+  // plano, perto do foco primeiro. Nó só onde POI/landmark/via
+  // nomeados associam; sem nó no recorte, nada nasce (0 draw).
+  let refino19Stats: unknown = null;
+  const historicNodes19 = findHistoricNodes(
+    [...world.landmarks.map((l) => ({ ...l, landmark: true })),
+      ...world.pois],
+    world.roads,
+  );
+  backgroundBuildQueue.push({
+    dist: historicNodes19.length
+      ? Math.min(...historicNodes19.map((n) => distToFocus(n.x, n.z)))
+      : 9999,
+    x: historicNodes19[0]?.x, z: historicNodes19[0]?.z,
+    run: () => {
+      const historic = buildHistoric19(world, heightAt);
+      refino19Stats = historic.userData.refino19;
+      addBuilt(historic,
+        (obj) => (obj.name === "historic19-mid" ? "mid" : "detail"));
+    },
+  });
+  backgroundBuildQueue.sort((a, b) => a.dist - b.dist);
   scene.add(tileWorld.group);
   // Refino 3: disco distante sob o mapa — fora do bbox nao e mais
   // vazio/ceu colado no chao nem a reta do retangulo do terreno:
@@ -1662,6 +2374,9 @@ async function main(): Promise<void> {
         uniforms: {
           uLand: { value: new THREE.Color(0x4e5f4c) },
           uHaze: { value: new THREE.Color(0xa9c0c4) },
+          uBounds: {
+            value: new THREE.Vector4(t.minX, t.minZ, t.maxX, t.maxZ),
+          },
           uCenter: {
             value: new THREE.Vector2(
               (t.minX + t.maxX) / 2, (t.minZ + t.maxZ) / 2,
@@ -1680,6 +2395,7 @@ async function main(): Promise<void> {
           uniform vec2 uCenter;
           uniform vec3 uLand;
           uniform vec3 uHaze;
+          uniform vec4 uBounds;
           varying vec3 vWorld;
           float hash(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -1711,11 +2427,27 @@ async function main(): Promise<void> {
             vec3 col = uLand * (0.78 + patchA * 0.42);
             col = mix(col, uLand * vec3(1.35, 1.26, 1.02),
               smoothstep(0.55, 0.85, patchB) * 0.55);
+            // Refino 11: leste/sudeste fora do bbox e leito do
+            // mar (azul-esverdeado escuro), nao terra verde; e o
+            // canal do disco usa fbm isotropico — o anisotropico
+            // antigo desenhava faixas horizontais dentro do mar.
+            float seaWarp = (fbm(vWorld.xz * 0.0016) - 0.5) * 700.0;
+            float eastSea = smoothstep(uBounds.z - 100.0,
+              uBounds.z + 700.0, vWorld.x + seaWarp * 0.4);
+            float southSea = smoothstep(0.0, 700.0,
+              vWorld.z - uBounds.w) *
+              smoothstep(650.0, 1750.0, vWorld.x + seaWarp);
+            float northSea = smoothstep(0.0, 700.0,
+              uBounds.y - vWorld.z) *
+              smoothstep(450.0, 1500.0, vWorld.x + seaWarp);
+            float seaMask = max(eastSea, max(southSea, northSea));
             float channelBand = smoothstep(0.90, 0.985,
-              1.0 - abs(fbm(vec2(vWorld.x * 0.00045, vWorld.z * 0.0011)
-                + 71.7) - 0.5) * 2.0);
+              1.0 - abs(fbm(vWorld.xz * 0.0008 + 71.7) - 0.5) * 2.0);
             col = mix(col, uLand * vec3(0.45, 0.72, 0.68),
-              channelBand * 0.6);
+              channelBand * 0.6 * (1.0 - seaMask));
+            vec3 seabedCol = vec3(0.010, 0.110, 0.150) *
+              (0.85 + patchA * 0.3);
+            col = mix(col, seabedCol, seaMask);
             col = mix(col, uHaze, smoothstep(2800.0, 5000.0, warped));
             float alpha = 1.0 - smoothstep(3600.0, 4900.0,
               d + fbm(vWorld.xz * 0.0011 + 19.3) * 800.0);
@@ -1742,7 +2474,7 @@ async function main(): Promise<void> {
 
   // Fase 3: avatar, colisão com prédios reais, portas e veículo.
   const start = world.landmarks.find((p) => p.name === "Quatro Cantos") ?? world.landmarks[0];
-  const collision = new CollisionWorld(world.buildings, world.roads);
+  // collision já nasceu antes dos builders (Refino 14).
   // Refino 6: sinalização dinâmica (nomes reais OSM, semáforos e
   // placas inferidos declarados) + tráfego/pedestres perto do foco.
   setLoading(92, "Ligando sinalizacao, trafego e som ambiente…");
@@ -1754,9 +2486,15 @@ async function main(): Promise<void> {
   const signage = buildSignage(world.roads, heightAt,
     (x, z) => collision.buildingAt(x, z) !== null);
   scene.add(signage.group);
+  // Refino 14: NPC enxerga prédio E peça sólida (muro/árvore/
+  // abrigo/poste) — pedestre desvia/para, tráfego freia.
+  const physicsBlocked = (x: number, z: number): boolean =>
+    collision.buildingAt(x, z) !== null ||
+    collision.physics.clearance(
+      x, z, surfaceY(x, z), AVATAR_HEIGHT, AVATAR_STEP_MAX, 0.42) < 0.42;
   const life = buildLife(
     world.roads, surfaceY,
-    (x, z) => collision.buildingAt(x, z) !== null,
+    physicsBlocked,
     signage.signalState,
     { x: start.x, z: start.z },
   );
@@ -1766,7 +2504,28 @@ async function main(): Promise<void> {
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
   scene.add(buildDoorMarkers(enterables));
+  // Refino 15: contagem de interiores públicos detalhados por
+  // tipo (elegíveis x avaliados) p/ auditoria em runtime.
+  const publicInteriorCounts: Record<string, { eligible: number; total: number }> = {};
+  for (const e of enterables) {
+    if (!e.publicInterior) continue;
+    const entry = publicInteriorCounts[e.publicInterior.type] ??
+      { eligible: 0, total: 0 };
+    entry.total++;
+    if (e.publicInterior.eligible) entry.eligible++;
+    publicInteriorCounts[e.publicInterior.type] = entry;
+  }
 
+  const commerceInteriorCounts:
+    Record<string, { eligible: number; total: number }> = {};
+  for (const e of enterables) {
+    if (!e.commerceInterior) continue;
+    const entry = commerceInteriorCounts[e.commerceInterior.type] ??
+      { eligible: 0, total: 0 };
+    entry.total++;
+    if (e.commerceInterior.eligible) entry.eligible++;
+    commerceInteriorCounts[e.commerceInterior.type] = entry;
+  }
   // Fase 4: pinos de todos os pontos comerciais/públicos por grupo.
   const pins = buildPins(world.pois, { enterables });
   scene.add(pins.mesh);
@@ -1787,10 +2546,22 @@ async function main(): Promise<void> {
   // frente penetrar 0,24 m na parede e criava parede invisível de
   // 0,84 m nas laterais.
   const carCircle = new THREE.Vector3();
-  const resolveCarCollision = (): boolean => {
+  // Refino 13: varredura do passo (sem túnel por prédio fino) e
+  // impacto com normal/profundidade para deslizar ao longo da
+  // parede em vez de cortar toda a velocidade no raspão.
+  const resolveCarCollision = (
+    prevX = car.group.position.x, prevZ = car.group.position.z,
+  ): { hit: boolean; nx: number; nz: number; depth: number;
+       kind: string | null } => {
     const yaw = car.group.rotation.y;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    let hit = false;
+    let worst: { hit: boolean; nx: number; nz: number; depth: number;
+      kind: string | null } =
+      { hit: false, nx: 0, nz: 0, depth: 0, kind: null };
+    const carBody = {
+      feetY: car.group.position.y, height: CAR_HEIGHT,
+      stepMax: CAR_STEP_MAX,
+    };
     for (let pass = 0; pass < 3; pass++) {
       let moved = false;
       for (const localZ of [0.95, -0.95]) {
@@ -1801,22 +2572,45 @@ async function main(): Promise<void> {
         );
         const beforeX = carCircle.x;
         const beforeZ = carCircle.z;
-        if (collision.resolve(carCircle, 0.85)) {
+        const impact = collision.resolveSwept(
+          carCircle, prevX + fx * localZ, prevZ + fz * localZ, 0.85,
+          undefined, carBody);
+        // Postes de sinalização do pool dinâmico (placa/semáforo).
+        for (const post of signage.colliders) {
+          const dx = carCircle.x - post.x, dz = carCircle.z - post.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = post.radius + 0.85;
+          if (dist >= minDist || dist < 0.001) continue;
+          carCircle.x = post.x + (dx / dist) * minDist;
+          carCircle.z = post.z + (dz / dist) * minDist;
+          if (minDist - dist > impact.depth) {
+            impact.depth = minDist - dist;
+            impact.nx = dx / dist;
+            impact.nz = dz / dist;
+            impact.kind = post.kind;
+            impact.hit = true;
+          }
+        }
+        if (carCircle.x !== beforeX || carCircle.z !== beforeZ) {
           car.group.position.x += carCircle.x - beforeX;
           car.group.position.z += carCircle.z - beforeZ;
-          hit = moved = true;
+          moved = true;
         }
+        if (impact.depth > worst.depth) worst = impact;
       }
       if (!moved) break;
     }
-    return hit;
+    worst.hit = worst.depth > 0.05;
+    return worst;
   };
 
   // Assenta o carro nas quatro rodas: altura, pitch e roll plenos a
   // partir da superfície nos contatos (eixos do modelo: frente
   // z=+1,10, traseira z=-1,35, bitola 1,31 m). Sem os fatores de
   // atenuação antigos (0,85/0,7), que deixavam roda flutuando.
-  const settleCarOnWheels = (snap: boolean, dt = 0): void => {
+  const settleCarOnWheels = (
+    snap: boolean, dt = 0, accel = 0, latAccel = 0,
+  ): void => {
     const yaw = car.group.rotation.y;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const rx = fz, rz = -fx; // eixo local +x (esquerda) no mundo
@@ -1833,8 +2627,10 @@ async function main(): Promise<void> {
     const left = (frontLeft + rearLeft) / 2;
     const right = (frontRight + rearRight) / 2;
     const targetY = rear + (front - rear) * (1.35 / 2.45);
-    const targetPitch = -Math.atan2(front - rear, 2.45);
-    const targetRoll = Math.atan2(left - right, 1.31);
+    // Refino 14: transferência de peso contida sobre a ladeira.
+    const transfer = weightTransfer(accel, latAccel);
+    const targetPitch = -Math.atan2(front - rear, 2.45) + transfer.pitch;
+    const targetRoll = Math.atan2(left - right, 1.31) + transfer.roll;
     if (snap) {
       car.group.position.y = targetY;
       car.group.rotation.x = targetPitch;
@@ -1932,10 +2728,16 @@ async function main(): Promise<void> {
   document.body.appendChild(carChip);
   let lastCarChipUpdate = 0;
 
+  // Refino 18: o total de construções subia durante a carga
+  // (derivados PE3D entrando) e lia como número errado/variável.
+  // Enquanto o entorno entra, o rótulo diz isso; fechou, vira o
+  // total final uma única vez.
+  let derivedSettledForStats = derivedFiles.length === 0;
   const updateStatsText = (): void => {
     const stats = world.meta.stats;
     statsEl.textContent =
-      `${stats.buildings.toLocaleString("pt-BR")} construções · ` +
+      `${stats.buildings.toLocaleString("pt-BR")} construções` +
+      `${derivedSettledForStats ? "" : " (entorno entrando…)"} · ` +
       `${stats.roads.toLocaleString("pt-BR")} trechos de via · ` +
       `${stats.namedRoads} ruas nomeadas · ${stats.pois} pontos reais`;
   };
@@ -2075,7 +2877,7 @@ async function main(): Promise<void> {
     return {
       place, el, labelY: roofY + 2.5,
       priority: labelPriority(place), tier: labelTier(place),
-      w: 0, h: 0,
+      w: 0, h: 0, occlusion: 0, occlusionAt: 0,
       cluster: labelCluster.get(place) ?? -1,
       // Dentro do cluster ganha o nome mais específico (Praia dos
       // Milagres > Milagres) no mesmo nível de prioridade.
@@ -2103,6 +2905,8 @@ async function main(): Promise<void> {
   // lateral é amortecida pela aderência; com freio de mão ela
   // sobrevive mais tempo e o carro desliza de forma controlada.
   const carVel = { x: 0, z: 0 };
+  const carDynamics = createCarDynamicsState();
+  let smoothedCamDist = camDist;
   // Câmeras a pé (C ou botão Câmera cicla nesta ordem). Nasce em
   // "longe" porque o enquadramento do spawn usa distância ampla.
   type FootCam = "perto" | "ombro" | "primeira" | "longe";
@@ -2125,16 +2929,102 @@ async function main(): Promise<void> {
   let coyoteUntil = 0;
   let jumpHeld = false;
   let landDip = 0;
+  // Refino 14: estado físico do avatar + sacudida/dano do carro.
+  const character = createCharacterState();
+  let carShake = 0;
+  let lastSurface: SurfaceKind = "calcada";
   let lastCamDragAt = 0;
   let lookYaw = 0;
   let lookPitch = 0;
   let inside: Enterable | null = null;
+  let presenceFlowStep = 0;
+  // Refino 21: modelo local de presença do ponto aberto. Nasce
+  // (e renasce a cada ponto) com a demonstração DESLIGADA, sem
+  // rede e sem persistência; ligar a demo não é aceite.
+  let presence21: Presence21 | null = null;
+  // Refino 29: interior/fila/atendente do ponto aberto e rota.
+  let interior29Kind: InteriorKind29 = "comercio";
+  let queue29: Queue29 = initialQueue29(false);
+  let attendantStep29 = 0;
+  let routeGraph29: RouteGraph29 | null = null;
+  let routeGraphBuildMs29: number | null = null;
+  let lastRoute29: RouteResult29 | null = null;
+  // Refino 31: guia sobre a rota real (setas/passos/recálculo).
+  let routeGuide31: RouteGuide31 | null = null;
+  let guideState31: GuideState31 | null = null;
+  let guideDestination31: { name: string; x: number; z: number } | null = null;
+  let guideProgress31 = 0;
+  let guideOffSince31: number | null = null;
+  let guideLastRecalc31: number | null = null;
+  let guideLastUpdate31 = 0;
   let interiorGroup: THREE.Group | null = null;
   let attendant: Avatar | null = null;
   let runToggle = false;
 
   const modeButton = document.querySelector<HTMLButtonElement>("#mode")!;
   const promptEl = document.querySelector<HTMLDivElement>("#prompt")!;
+  // Refino 23: acessibilidade real no HUD (sem persistência).
+  let accessibility23 = defaultAccessibility23({
+    prefersReducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    prefersContrastMore: window.matchMedia("(prefers-contrast: more)").matches,
+  });
+  const captions23El = document.querySelector<HTMLDivElement>("#captions23")!;
+  const syncAccessibility23 = (): void => {
+    const derived = deriveAccessibility23(accessibility23);
+    document.body.classList.toggle("a11y-contrast", derived.highContrast);
+    document.body.classList.toggle("a11y-reduced-motion", accessibility23.reducedMotion);
+    document.body.classList.toggle("a11y-large-targets", accessibility23.largeTargets);
+    captions23El.hidden = !derived.captionsEnabled;
+    const setBtn = (id: string, label: string, on: boolean) => {
+      const el = document.querySelector<HTMLButtonElement>(id)!;
+      el.textContent = `${label}: ${on ? "ligado" : "desligado"}`;
+      el.setAttribute("aria-pressed", String(on));
+    };
+    setBtn("#a11y-contrast", "Contraste alto", derived.highContrast);
+    setBtn("#a11y-captions", "Legendas", derived.captionsEnabled);
+    setBtn("#a11y-motion", "Movimento reduzido", accessibility23.reducedMotion);
+    setBtn("#a11y-targets", "Alvos grandes", accessibility23.largeTargets);
+    const layout = hudLayout23(window.innerWidth, window.innerHeight, {
+      settings: accessibility23,
+    });
+    document.documentElement.style.setProperty("--r23-target", `${layout.targetPx}px`);
+  };
+  document.querySelector<HTMLButtonElement>("#a11y-contrast")!.addEventListener("click", () => {
+    accessibility23 = { ...accessibility23, contrast: accessibility23.contrast === "alto" ? "padrao" : "alto" };
+    syncAccessibility23();
+  });
+  document.querySelector<HTMLButtonElement>("#a11y-captions")!.addEventListener("click", () => {
+    accessibility23 = { ...accessibility23, captions: !accessibility23.captions };
+    syncAccessibility23();
+  });
+  document.querySelector<HTMLButtonElement>("#a11y-motion")!.addEventListener("click", () => {
+    accessibility23 = { ...accessibility23, reducedMotion: !accessibility23.reducedMotion };
+    syncAccessibility23();
+  });
+  document.querySelector<HTMLButtonElement>("#a11y-targets")!.addEventListener("click", () => {
+    accessibility23 = { ...accessibility23, largeTargets: !accessibility23.largeTargets };
+    syncAccessibility23();
+  });
+  syncAccessibility23();
+  // Refino 23: bairro só com match exato no dado carregado.
+  const neighborhoods23 = matchNeighborhoods23({
+    landmarks: world.landmarks.map((p) => ({ ...p })),
+    pois: world.pois.map((p) => ({ ...p })),
+    roads: world.roads.map((r) => ({ name: r.name, points: r.points })),
+  });
+  document.querySelector<HTMLOutputElement>("#neighborhoods23")!.textContent =
+    "Bairros comprovados no dado carregado: " +
+    (neighborhoods23.neighborhoods.filter((r) => r.status === "presente-nos-dados").map((r) => r.neighborhood.name).join(", ") || "nenhum") +
+    ". Sem correspondência exata, nenhum spawn é inventado.";
+  // Refino 22: estado honesto porta/marcha/tráfego (GLB casca única).
+  const door22 = initialDoor22();
+  const doorFeasibility = doorFeasibility22({
+    hasSeparateDoorMesh: false, hasHingePivot: false, hasInteriorMesh: true,
+  });
+  let gait22State = advanceGait22(
+    { phase: 0, amplitude: 0, air: 0, distanceM: 0, steps: 0, phaseTotal: 0 }, 0, 0, true);
+  let regression24Cache: unknown = null;
+  let regression24At = 0;
   // Card de instrucoes temporario: aparece ao trocar modo/camera
   // e some em 6 s (ou no primeiro toque na tela), em vez de cobrir
   // o meio da vista para sempre. Prompt de interacao e permanente.
@@ -2161,12 +3051,20 @@ async function main(): Promise<void> {
       "active",
       mode === "carro" ? carCam !== "externa" : footCam === "primeira",
     );
+    // Refino 18: "Modo: andar" lia como estado e clicava para a
+    // vista aérea (confuso no desktop). O botão diz a AÇÃO; o
+    // estado atual vai no title.
     if (mode === "voar") {
-      modeButton.textContent = "Modo: vista aérea";
+      modeButton.textContent = "Voltar a pé";
+      modeButton.title = "Você está na vista aérea — voltar ao avatar";
     } else if (mode === "carro") {
-      modeButton.textContent = `Modo: carro · ${CAR_CAM_LABEL[carCam]}`;
-    } else if (mode === "andar") {
-      modeButton.textContent = `Modo: andar · ${FOOT_CAM_LABEL[footCam]}`;
+      modeButton.textContent = "Abrir vista aérea";
+      modeButton.title =
+        `Você está dirigindo (câmera ${CAR_CAM_LABEL[carCam]})`;
+    } else {
+      modeButton.textContent = "Abrir vista aérea";
+      modeButton.title =
+        `Você está a pé (câmera ${FOOT_CAM_LABEL[footCam]})`;
     }
   };
   // Braços do cockpit (no volante) só fazem sentido na câmera
@@ -2321,12 +3219,31 @@ async function main(): Promise<void> {
   };
   containSelect(timeModeSelect);
   timeModeSelect.addEventListener("change", () => {
+    timeModeSelect.blur();
     daylightMode = timeModeSelect.value === "auto"
       ? "auto" : Number(timeModeSelect.value);
-    refreshDaylight();
+    const nowDate = new Date();
+    startDaylightTransition(daylightMode === "auto"
+      ? nowDate.getHours() + nowDate.getMinutes() / 60
+      : daylightMode);
   });
   type QualityMode = "auto" | number;
   let qualityMode: QualityMode = "auto";
+  // Refino 20: orçamento por cena + governador sobre o medidor
+  // do Refino 18. Cena atual decide tetos/fatias; o governador
+  // (só no automático) decide o degrau com histerese/cooldown/
+  // graça de troca de cena. Manual continua soberano.
+  const deviceClass20 = coarsePointer || lowEnd
+    ? "touch" as const : "desktop" as const;
+  const sceneKind20 = (): SceneKind => inside
+    ? "interior"
+    : mode === "voar" ? "aerea"
+    : mode === "carro" ? "carro" : "pe";
+  const budgetGovernor = new SceneBudgetGovernor();
+  let currentBudget: SceneBudget = sceneBudget(
+    "pe", coarsePointer || lowEnd ? 1 : 0, deviceClass20);
+  let budgetPressureNow = 0;
+  let lastGovernorAt = 0;
   // A56/toque nasce equilibrado; desktop nasce alto. Automatico
   // desce com FPS medido e so volta a subir com folga sustentada.
   let qualityStep = coarsePointer || lowEnd ? 1 : 0;
@@ -2338,33 +3255,449 @@ async function main(): Promise<void> {
           detail: 340, mid: 820, base: 1700, full: 340, shadow: true },
         { ratio: 1.1, detail: 300, mid: 740, base: 1550, full: 300, shadow: true },
         { ratio: 1, detail: 240, mid: 620, base: 1350, full: 240, shadow: true },
-        { ratio: 0.85, detail: 180, mid: 500, base: 1150, full: 180, shadow: false },
+        { ratio: 0.85, detail: 180, mid: 500, base: 1150, full: 180, shadow: true },
       ]
     : [
         { ratio: Math.min(window.devicePixelRatio, maxPixelRatio),
           detail: 420, mid: 1050, base: 2600, full: 460, shadow: true },
         { ratio: 1.4, detail: 380, mid: 940, base: 2300, full: 400, shadow: true },
         { ratio: 1.15, detail: 320, mid: 800, base: 1950, full: 320, shadow: true },
-        { ratio: 1, detail: 260, mid: 650, base: 1600, full: 260, shadow: false },
+        { ratio: 1, detail: 260, mid: 650, base: 1600, full: 260, shadow: true },
       ];
   const applyQuality = (step: number): void => {
     qualityStep = THREE.MathUtils.clamp(Math.round(step), 0, 3);
     const profile = qualityProfiles[qualityStep];
+    currentBudget = sceneBudget(sceneKind20(), qualityStep, deviceClass20);
     renderer.setPixelRatio(shotMode ? 0.65 : profile.ratio);
-    sun.castShadow = profile.shadow && !shotMode;
+    // Interior: sombra externa desligada (luz própria do
+    // interior manda); fora, volta conforme o perfil.
+    sun.castShadow = profile.shadow && !shotMode && !inside;
+    // Caixa de sombra encolhe no degrau econômico: mesmo mapa,
+    // texel menor perto do avatar (sombra legível sem custo).
+    const half = shadowHalf * currentBudget.shadowScale;
+    sun.shadow.camera.left = -half;
+    sun.shadow.camera.right = half;
+    sun.shadow.camera.top = half;
+    sun.shadow.camera.bottom = -half;
+    sun.shadow.camera.updateProjectionMatrix();
     tileWorld.setRadii({
       base: profile.base, mid: profile.mid, detail: profile.detail,
     });
     buildingStream.setFullRadius(profile.full);
   };
   applyQuality(qualityStep);
+  // Refino 18: medidor FPS real opcional (?fps=1 ou painel).
+  // Nasce desligado; ligado, mostra FPS médio/quadro/1% low por
+  // cena e heap JS só onde performance.memory existe.
+  const perfMeter = new PerfMeter();
+  const perfEl = document.querySelector<HTMLDivElement>("#perf-meter")!;
+  const perfToggle =
+    document.querySelector<HTMLButtonElement>("#perf-toggle")!;
+  const perfReadout =
+    document.querySelector<HTMLOutputElement>("#perf-readout")!;
+  let perfOn = new URLSearchParams(window.location.search).has("fps");
+  const syncPerfToggle = (): void => {
+    perfEl.hidden = !perfOn;
+    perfToggle.textContent =
+      `Medidor FPS: ${perfOn ? "ligado" : "desligado"}`;
+    perfToggle.setAttribute("aria-pressed", String(perfOn));
+    if (!perfOn) perfReadout.textContent = "FPS medindo…";
+  };
+  perfToggle.addEventListener("click", () => {
+    perfOn = !perfOn;
+    if (perfOn) perfMeter.reset();
+    syncPerfToggle();
+  });
+  syncPerfToggle();
+  // Refino 30: checklist de prova no painel (sem storage). O
+  // aparelho é inferido só p/ escolher a lista; FPS/heap seguem
+  // vazios até leitura real do medidor no preview/A56/desktop.
+  const proofButton30 =
+    document.querySelector<HTMLButtonElement>("#proof-checklist30")!;
+  const proofOutput30 =
+    document.querySelector<HTMLOutputElement>("#proof-output30")!;
+  proofButton30.addEventListener("click", () => {
+    const open = proofOutput30.hidden;
+    proofOutput30.hidden = !open;
+    proofButton30.setAttribute("aria-expanded", String(open));
+    if (open) {
+      proofOutput30.textContent = formatProofChecklist30(
+        coarsePointer || lowEnd ? "a56" : "desktop");
+    }
+  });
+  const perfSceneLabel = (): string => inside
+    ? "interior"
+    : mode === "voar" ? "vista aérea"
+    : mode === "carro" ? `carro · ${CAR_CAM_LABEL[carCam]}`
+    : `a pé · ${FOOT_CAM_LABEL[footCam]}`;
+  const weatherSelect = document.querySelector<HTMLSelectElement>("#weather-mode")!;
+  containSelect(weatherSelect);
+  weatherSelect.addEventListener("change", () => {
+    weatherSelect.blur();
+    weather25 = setWeather25(weatherSelect.value as WeatherKind25, weather25);
+    syncWeatherNote28();
+  });
+  const weatherNote28 = document.querySelector<HTMLOutputElement>(
+    "#weather-note28")!;
+  const syncWeatherNote28 = (): void => {
+    weatherNote28.textContent = weather25.kind === "sol"
+      ? "Clima simulado: sol. Não é previsão nem observação real."
+      : `${weather25.label}: chuva/vento, poças e escoamento são ` +
+        "simulação local declarada, sem dado meteorológico real.";
+  };
+  syncWeatherNote28();
+
+  // Refino 28: campo visual de chuva/vento com teto por cena.
+  // Três draws no máximo (riscos, respingos, poças instanciadas),
+  // buffers pré-alocados e contagem pelo orçamento da cena/degrau.
+  // Interior zera partículas/poças; o som abafado continua. Poça
+  // nasce só sobre segmento de via real do dado, no lado baixo da
+  // seção desenhada — escoamento declarado, sem boca de lobo real.
+  const WEATHER28_MAX_STREAKS = 4200;
+  const WEATHER28_MAX_SPLASHES = 980;
+  const WEATHER28_MAX_PUDDLES = 176;
+  const weather28Group = new THREE.Group();
+  weather28Group.name = "weather28-simulated";
+  const rainPositions28 = new Float32Array(WEATHER28_MAX_STREAKS * 6);
+  const rainSeeds28 = new Float32Array(WEATHER28_MAX_STREAKS * 4);
+  const splashPositions28 = new Float32Array(WEATHER28_MAX_SPLASHES * 3);
+  const splashSeeds28 = new Float32Array(WEATHER28_MAX_SPLASHES * 4);
+  const splashBaseY28 = new Float32Array(WEATHER28_MAX_SPLASHES);
+  const splashCycle28 = new Int32Array(WEATHER28_MAX_SPLASHES).fill(-1);
+  const seeded28 = (index: number, salt: number): number => {
+    const value = Math.sin(index * 127.1 + salt * 311.7) * 43758.5453;
+    return value - Math.floor(value);
+  };
+  for (let i = 0; i < WEATHER28_MAX_STREAKS; i++) {
+    rainSeeds28.set([
+      seeded28(i, 1) * 2 - 1,
+      seeded28(i, 2),
+      seeded28(i, 3) * 2 - 1,
+      0.72 + seeded28(i, 4) * 0.55,
+    ], i * 4);
+  }
+  for (let i = 0; i < WEATHER28_MAX_SPLASHES; i++) {
+    splashSeeds28.set([
+      seeded28(i, 11) * 2 - 1,
+      seeded28(i, 12) * 2 - 1,
+      seeded28(i, 13),
+      0.75 + seeded28(i, 14) * 0.8,
+    ], i * 4);
+  }
+  const rainGeometry28 = new THREE.BufferGeometry();
+  rainGeometry28.setAttribute(
+    "position", new THREE.BufferAttribute(rainPositions28, 3));
+  rainGeometry28.setDrawRange(0, 0);
+  const rainMaterial28 = new THREE.LineBasicMaterial({
+    color: 0xcfe6f2, transparent: true, opacity: 0,
+    depthWrite: false, fog: true,
+  });
+  const rainLines28 = new THREE.LineSegments(
+    rainGeometry28, rainMaterial28);
+  rainLines28.name = "rain-streaks28";
+  rainLines28.frustumCulled = false;
+  rainLines28.renderOrder = 7;
+  weather28Group.add(rainLines28);
+
+  const splashCanvas28 = document.createElement("canvas");
+  splashCanvas28.width = 32;
+  splashCanvas28.height = 32;
+  {
+    const ctx = splashCanvas28.getContext("2d")!;
+    const gradient = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    gradient.addColorStop(0, "rgba(255,255,255,0.95)");
+    gradient.addColorStop(0.45, "rgba(210,235,248,0.55)");
+    gradient.addColorStop(1, "rgba(210,235,248,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 32, 32);
+  }
+  const splashTexture28 = new THREE.CanvasTexture(splashCanvas28);
+  const splashGeometry28 = new THREE.BufferGeometry();
+  splashGeometry28.setAttribute(
+    "position", new THREE.BufferAttribute(splashPositions28, 3));
+  splashGeometry28.setDrawRange(0, 0);
+  const splashMaterial28 = new THREE.PointsMaterial({
+    color: 0xd8edf7, size: 0.11, sizeAttenuation: true,
+    map: splashTexture28, transparent: true, opacity: 0,
+    depthWrite: false, fog: true,
+  });
+  const splashPoints28 = new THREE.Points(
+    splashGeometry28, splashMaterial28);
+  splashPoints28.name = "rain-splashes28";
+  splashPoints28.frustumCulled = false;
+  splashPoints28.renderOrder = 7;
+  weather28Group.add(splashPoints28);
+
+  const puddleGeometry28 = new THREE.CircleGeometry(1, 20);
+  puddleGeometry28.rotateX(-Math.PI / 2);
+  const puddleMaterial28 = new THREE.MeshStandardMaterial({
+    color: 0x22333e, roughness: 0.05, metalness: 0,
+    envMapIntensity: 2.4, transparent: true, opacity: 0,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3,
+  });
+  const puddles28 = new THREE.InstancedMesh(
+    puddleGeometry28, puddleMaterial28, WEATHER28_MAX_PUDDLES);
+  puddles28.name = "puddles28-declared-simulation";
+  puddles28.count = 0;
+  puddles28.frustumCulled = false;
+  puddles28.renderOrder = 4;
+  weather28Group.add(puddles28);
+  scene.add(weather28Group);
+
+  let weather28Budget: WeatherBudget28 = weatherBudget28({
+    kind: weather25.kind, intensity: weather25.intensity,
+    wetness: weather25.wetness, scene: sceneKind20(),
+    step: qualityStep, device: deviceClass20,
+    reducedMotion: accessibility23.reducedMotion,
+  });
+  let windshield28State: Windshield28 = windshield28({
+    rain01: 0, wetness: 0, speedKmh: 0,
+  });
+  let weather28PuddleCount = 0;
+  let weather28PuddleFocusX = Infinity;
+  let weather28PuddleFocusZ = Infinity;
+  let weather28PuddleBucket = -1;
+  let weather28GlassAt = 0;
+  const weather28Matrix = new THREE.Matrix4();
+  const weather28Position = new THREE.Vector3();
+  const weather28Quaternion = new THREE.Quaternion();
+  const weather28Euler = new THREE.Euler();
+  const weather28Scale = new THREE.Vector3();
+  const wrapWeather28 = (value: number, radius: number): number => {
+    const span = radius * 2;
+    return ((value + radius) % span + span) % span - radius;
+  };
+  const refreshPuddles28 = (
+    focusX: number,
+    focusZ: number,
+    budget: WeatherBudget28,
+  ): void => {
+    const bucket = Math.round(weather25.wetness * 20) * 1000 +
+      budget.puddleInstances;
+    if (Math.hypot(focusX - weather28PuddleFocusX,
+        focusZ - weather28PuddleFocusZ) < 18 &&
+        bucket === weather28PuddleBucket) return;
+    weather28PuddleFocusX = focusX;
+    weather28PuddleFocusZ = focusZ;
+    weather28PuddleBucket = bucket;
+    if (budget.puddleInstances <= 0) {
+      puddles28.count = 0;
+      weather28PuddleCount = 0;
+      return;
+    }
+    const radius = Math.min(110, Math.max(48, budget.radiusM * 1.8));
+    const candidates = new Set<number>();
+    const minCx = Math.floor((focusX - radius) / SURFACE_CELL);
+    const maxCx = Math.floor((focusX + radius) / SURFACE_CELL);
+    const minCz = Math.floor((focusZ - radius) / SURFACE_CELL);
+    const maxCz = Math.floor((focusZ + radius) / SURFACE_CELL);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        for (const index of surfaceGrid.get(`${cx},${cz}`) ?? []) {
+          candidates.add(index);
+        }
+      }
+    }
+    const ordered = [...candidates]
+      .filter((index) => {
+        const seg = surfaceSegments[index];
+        return !seg.pedestrian && seg.half >= 1.6 &&
+          Math.hypot((seg.ax + seg.bx) / 2 - focusX,
+            (seg.az + seg.bz) / 2 - focusZ) <= radius;
+      })
+      .sort((a, b) => seeded28(a, 29) - seeded28(b, 29));
+    let placed = 0;
+    for (const index of ordered) {
+      if (placed >= budget.puddleInstances) break;
+      const seg = surfaceSegments[index];
+      const dx = seg.bx - seg.ax;
+      const dz = seg.bz - seg.az;
+      const length = Math.hypot(dx, dz);
+      if (length < 2) continue;
+      const ux = dx / length;
+      const uz = dz / length;
+      const nx = -uz;
+      const nz = ux;
+      const t = 0.16 + seeded28(index, 31) * 0.68;
+      const cx = seg.ax + dx * t;
+      const cz = seg.az + dz * t;
+      const offset = Math.max(0.7, seg.half * 0.72);
+      const yPlus = surfaceY(cx + nx * offset, cz + nz * offset);
+      const yMinus = surfaceY(cx - nx * offset, cz - nz * offset);
+      const side = yPlus <= yMinus ? 1 : -1;
+      const x = cx + nx * offset * side;
+      const z = cz + nz * offset * side;
+      const slopePct = (seg.by - seg.ay) / length * 100;
+      const crossfallPct = (yPlus - yMinus) / (offset * 2) * 100;
+      const surface: WetSurface28 = seg.kind === "steps" ||
+          seg.kind === "footway" || seg.kind === "path"
+        ? "calcada" : "asfalto";
+      const drain = drainage28({
+        wetness: weather25.wetness, slopePct, crossfallPct, surface,
+      });
+      if (drain.pooling01 < 0.08) continue;
+      const poolScale = 0.45 + drain.pooling01;
+      weather28Position.set(x, surfaceY(x, z) + 0.028, z);
+      weather28Euler.set(0, Math.atan2(-dz, dx), 0);
+      weather28Quaternion.setFromEuler(weather28Euler);
+      weather28Scale.set(
+        (1.15 + seeded28(index, 37) * 2.5) * poolScale,
+        1,
+        (0.34 + seeded28(index, 41) * 0.72) * poolScale,
+      );
+      weather28Matrix.compose(
+        weather28Position, weather28Quaternion, weather28Scale);
+      puddles28.setMatrixAt(placed, weather28Matrix);
+      placed++;
+    }
+    puddles28.count = placed;
+    puddles28.instanceMatrix.needsUpdate = true;
+    weather28PuddleCount = placed;
+  };
+  const updateWeather28 = (dt: number, elapsedS: number): void => {
+    const sceneKind = sceneKind20();
+    weather28Budget = weatherBudget28({
+      kind: weather25.kind,
+      intensity: weather25.intensity,
+      wetness: weather25.wetness,
+      scene: sceneKind,
+      step: qualityStep,
+      device: deviceClass20,
+      reducedMotion: accessibility23.reducedMotion,
+    });
+    const budget = weather28Budget;
+    const focus = sceneKind === "aerea"
+      ? controls.target
+      : sceneKind === "carro" ? car.group.position : player.position;
+    const groundY = surfaceY(focus.x, focus.z);
+    const gust = windGust28(elapsedS, budget.wind01);
+    const windX = budget.windXMps * (0.45 + gust);
+    const windZ = budget.windZMps * (0.45 + gust);
+    const streakCount = Math.min(
+      WEATHER28_MAX_STREAKS, budget.rainStreaks);
+    const velocityLength = Math.hypot(
+      windX, budget.fallSpeedMps, windZ) || 1;
+    const dirX = windX / velocityLength;
+    const dirY = -budget.fallSpeedMps / velocityLength;
+    const dirZ = windZ / velocityLength;
+    for (let i = 0; i < streakCount; i++) {
+      const seed = i * 4;
+      const cycle = (rainSeeds28[seed + 1] +
+        elapsedS * budget.fallSpeedMps * rainSeeds28[seed + 3] /
+          Math.max(1, budget.heightM)) % 1;
+      const y = groundY + (1 - cycle) * budget.heightM;
+      const drift = (budget.heightM - (y - groundY)) /
+        Math.max(1, budget.fallSpeedMps);
+      const x = focus.x + wrapWeather28(
+        rainSeeds28[seed] * budget.radiusM + windX * drift * 0.32,
+        budget.radiusM);
+      const z = focus.z + wrapWeather28(
+        rainSeeds28[seed + 2] * budget.radiusM + windZ * drift * 0.32,
+        budget.radiusM);
+      const half = budget.streakLengthM * 0.5;
+      rainPositions28.set([
+        x - dirX * half, y - dirY * half, z - dirZ * half,
+        x + dirX * half, y + dirY * half, z + dirZ * half,
+      ], i * 6);
+    }
+    rainGeometry28.setDrawRange(0, streakCount * 2);
+    rainGeometry28.attributes.position.needsUpdate = streakCount > 0;
+    rainLines28.visible = streakCount > 0;
+    rainMaterial28.opacity = budget.opacity;
+
+    const splashCount = Math.min(
+      WEATHER28_MAX_SPLASHES, budget.splashPoints);
+    const splashRadius = Math.max(8, budget.radiusM * 0.72);
+    for (let i = 0; i < splashCount; i++) {
+      const seed = i * 4;
+      const phase = elapsedS * splashSeeds28[seed + 3] +
+        splashSeeds28[seed + 2] * 7;
+      const cycle = Math.floor(phase);
+      const life = phase - cycle;
+      const x = focus.x + splashSeeds28[seed] * splashRadius;
+      const z = focus.z + splashSeeds28[seed + 1] * splashRadius;
+      if (splashCycle28[i] !== cycle) {
+        splashCycle28[i] = cycle;
+        splashBaseY28[i] = surfaceY(x, z) + 0.035;
+      }
+      splashPositions28.set([
+        x,
+        splashBaseY28[i] + Math.sin(life * Math.PI) * 0.035,
+        z,
+      ], i * 3);
+    }
+    splashGeometry28.setDrawRange(0, splashCount);
+    splashGeometry28.attributes.position.needsUpdate = splashCount > 0;
+    splashPoints28.visible = splashCount > 0;
+    splashMaterial28.opacity = budget.splashOpacity;
+
+    refreshPuddles28(focus.x, focus.z, budget);
+    puddleMaterial28.opacity = budget.puddleOpacity;
+    puddles28.visible = weather28PuddleCount > 0 &&
+      budget.puddleOpacity > 0.01;
+    applyWetMaterials28();
+
+    windshield28State = windshield28({
+      rain01: budget.rain01,
+      wetness: weather25.wetness,
+      speedKmh: Math.abs(carSpeed * 3.6),
+      interiorCamera: mode === "carro" && carCam === "interior",
+    });
+    // Vidro/limpador a 10 Hz: traverse do carro é pequeno, mas
+    // não precisa disputar todo quadro com física/render.
+    weather28GlassAt -= dt;
+    if (weather28GlassAt <= 0) {
+      weather28GlassAt = 0.1;
+      const phase = windshield28State.wiperPeriodS
+        ? (elapsedS / windshield28State.wiperPeriodS) % 1 : 0;
+      car.group.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const materials = Array.isArray(obj.material)
+          ? obj.material : [obj.material];
+        for (const material of materials) {
+          if (material.name === "car-glass28" &&
+              material instanceof THREE.MeshPhysicalMaterial) {
+            material.roughness = 0.06 +
+              windshield28State.droplet01 * 0.16;
+            material.opacity = 0.55 +
+              windshield28State.droplet01 * 0.13 +
+              windshield28State.fog01 * 0.18;
+            material.envMapIntensity = 1.35 +
+              windshield28State.droplet01 * 0.55;
+          }
+          if (material.name === "windshield-rain28" &&
+              material instanceof THREE.ShaderMaterial) {
+            material.uniforms.uTime.value = elapsedS;
+            material.uniforms.uDroplet.value =
+              windshield28State.droplet01;
+            material.uniforms.uFog.value = windshield28State.fog01;
+            material.uniforms.uClear.value =
+              windshield28State.clearSector01;
+            material.uniforms.uWiperPhase.value = phase;
+          }
+        }
+        if (obj.name === "wiper28") {
+          if (obj.userData.weather28BaseRotationZ === undefined) {
+            obj.userData.weather28BaseRotationZ = obj.rotation.z;
+          }
+          const sweep = windshield28State.wiperOn
+            ? Math.sin(phase * Math.PI * 2) * 0.34 : 0;
+          obj.rotation.z =
+            (obj.userData.weather28BaseRotationZ as number) + sweep;
+        }
+      });
+    }
+  };
+
   const qualityModeSelect =
     document.querySelector<HTMLSelectElement>("#quality-mode")!;
   containSelect(qualityModeSelect);
   qualityModeSelect.addEventListener("change", () => {
+    qualityModeSelect.blur();
     qualityMode = qualityModeSelect.value === "auto"
       ? "auto" : Number(qualityModeSelect.value);
     if (qualityMode !== "auto") applyQuality(qualityMode);
+    budgetGovernor.reset();
     qualityTimer = 0;
     qualityGoodTimer = 0;
   });
@@ -2394,9 +3727,40 @@ async function main(): Promise<void> {
   const panelToggle = document.querySelector<HTMLButtonElement>("#panel-toggle")!;
   const helpDetails = document.querySelector<HTMLDetailsElement>("#help-details")!;
   const smallScreen = window.matchMedia("(max-width: 760px)");
+  // Refino 17 (HUD cortando): largura do card calculada p/ caber
+  // com botão aéreo + busca + safe-area (hudTopLayout); CSS lê
+  // as variáveis. Antes card flex:none + nowrap estourava 360px.
+  const applyHudLayout17 = (): void => {
+    const layout = hudTopLayout(window.innerWidth);
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--hud-card-max", `${layout.cardMax}px`);
+    rootStyle.setProperty("--hud-aerial-w", `${layout.aerialWidth}px`);
+    rootStyle.setProperty("--hud-gap", `${layout.gap}px`);
+    // Refino 20: painel/pill/barra/atalhos derivados da viewport
+    // (hudLayout20) p/ caber sem corte nas larguras medidas.
+    const layout20 = hudLayout20(
+      window.innerWidth, window.innerHeight);
+    rootStyle.setProperty("--r20-panel-w", `${layout20.panelWidth}px`);
+    rootStyle.setProperty("--r20-perf-max", `${layout20.perfMaxWidth}px`);
+    rootStyle.setProperty("--r20-aerial-w", `${layout20.aerialBarWidth}px`);
+    rootStyle.setProperty(
+      "--r20-landmarks-right", `${layout20.landmarksRight}px`);
+    // Refino 21: painel do ponto/presença sem corte (panelLayout21).
+    const layout21 = panelLayout21(
+      window.innerWidth, window.innerHeight);
+    rootStyle.setProperty("--r21-panel-w", `${layout21.panelWidth}px`);
+    rootStyle.setProperty(
+      "--r21-panel-maxh", `${layout21.panelMaxHeight}px`);
+    (window as unknown as { __olindaHudDirty?: boolean })
+      .__olindaHudDirty = true;
+  };
+  applyHudLayout17();
+  window.addEventListener("resize", applyHudLayout17);
+  window.addEventListener("orientationchange", applyHudLayout17);
   const setPanelOpen = (open: boolean): void => {
     document.body.classList.toggle("panel-open", open);
     panelToggle.setAttribute("aria-expanded", String(open));
+    (window as unknown as { __olindaHudDirty?: boolean }).__olindaHudDirty = true;
   };
   panelToggle.addEventListener("click", () => {
     const open = !document.body.classList.contains("panel-open");
@@ -2487,6 +3851,178 @@ async function main(): Promise<void> {
     return wanted;
   };
 
+  // Refino 11 — pouso seguro de atalho/teleporte.
+  // Refino 38: pouso SÓ em faixa pavimentada desenhada (calçada
+  // da via real ou via de pedestre), olhando ao longo da rua.
+  // Antes o ponto original fora da pista ganhava bônus e a folga
+  // aberta premiava lote: Encruzilhada pousava em área aberta sem
+  // rua no enquadramento (prova local 11-37/02). Agora lote,
+  // grama e meio de pista são recusados pelo núcleo puro, folga
+  // excessiva perde ponto e contexto (via nomeada/prédios perto)
+  // vence. Sem candidato pavimentado, snap p/ calçada mais perto.
+  let lastLanding38: unknown = null;
+  const safeSpawnPoint = (
+    x: number, z: number,
+  ): { x: number; z: number; faceYaw: number } => {
+    const clearance = (px: number, pz: number): number => {
+      if (collision.buildingAt(px, pz)) return 0;
+      for (const r of [1.2, 2.2, 3.2]) {
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          if (collision.buildingAt(px + Math.cos(a) * r,
+              pz + Math.sin(a) * r)) return r - 0.6;
+        }
+      }
+      return 3.2;
+    };
+    const buildingsNear = (px: number, pz: number): number => {
+      let n = 0;
+      for (const r of [10, 18, 28]) {
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + r;
+          if (collision.buildingAt(px + Math.cos(a) * r,
+              pz + Math.sin(a) * r)) n++;
+        }
+      }
+      return n;
+    };
+    let best: {
+      x: number; z: number; faceYaw: number; score: number;
+      road: string | null; surface: string;
+    } | null = null;
+    for (const seg of surfaceSegments) {
+      const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+      const len2 = dx * dx + dz * dz;
+      if (len2 < 9) continue;
+      const tt = THREE.MathUtils.clamp(
+        ((x - seg.ax) * dx + (z - seg.az) * dz) / len2, 0, 1);
+      const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
+      const dist = Math.hypot(x - px, z - pz);
+      if (dist > 260) continue;
+      const len = Math.sqrt(len2);
+      const ux = dx / len, uz = dz / len;
+      const nx = -uz, nz = ux;
+      const offsets = seg.pedestrian
+        ? [0]
+        : [1, -1].flatMap((side) => [0.65, 1.05].map((extra) =>
+            side * (seg.half + Math.min(extra,
+              Math.max(0.55, seg.walk - 0.2)))));
+      for (const off of offsets) {
+        const cx = px + nx * off, cz = pz + nz * off;
+        const clear = clearance(cx, cz);
+        if (clear < 1.2) continue;
+        const verdict = landingVerdict38({
+          lateralM: off, halfM: seg.half, walkM: seg.walk,
+          pedestrian: seg.pedestrian, namedRoad: !!seg.name,
+          clearanceM: clear,
+          distToPlaceM: Math.hypot(cx - x, cz - z),
+          buildingsNear: buildingsNear(cx, cz),
+        });
+        if (!verdict.paved) continue;
+        if (!best || verdict.score > best.score) {
+          best = {
+            x: cx, z: cz, score: verdict.score,
+            road: seg.name, surface: verdict.surface,
+            faceYaw: landingFaceYaw38({
+              dirX: ux, dirZ: uz, toPlaceX: x - cx, toPlaceZ: z - cz,
+            }),
+          };
+        }
+      }
+    }
+    if (best) {
+      lastLanding38 = {
+        road: best.road, surface: best.surface,
+        score: best.score,
+        distToPlaceM: Math.round(Math.hypot(best.x - x, best.z - z)),
+        paved: true,
+      };
+      return best;
+    }
+    const snapped = snapToStreet(x, z, 600);
+    lastLanding38 = {
+      road: null, surface: snapped ? "calcada-snap" : "sem-via",
+      paved: !!snapped,
+    };
+    return snapped
+      ? { x: snapped.x, z: snapped.z, faceYaw: camYaw }
+      : { x, z, faceYaw: camYaw };
+  };
+
+  // Refino 18: carro alcançável provado. Uma única tentativa de
+  // pose segura (offset fixo +14/+10) falhava em quadra densa e o
+  // carro nascia/ficava inalcançável ou longe demais do avatar
+  // (desktop 9+10). Agora tenta anéis de offsets ao redor do
+  // pouso e só aceita pose segura a até 60 m; sem pose, devolve
+  // false e quem chamou avisa — nunca empurra o carro p/ dentro
+  // de parede.
+  let lastCarBring37: unknown = null;
+  const bringCarNearPlayer = (): boolean => {
+    const px = player.position.x, pz = player.position.z;
+    const distNow = Math.hypot(
+      car.group.position.x - px, car.group.position.z - pz);
+    if (distNow <= 45 &&
+        !collision.buildingAt(car.group.position.x, car.group.position.z)) {
+      return true;
+    }
+    // Refino 37: anéis mais largos + fallback provado. Só o
+    // critério estrito falhava na Encruzilhada e o carro ficava
+    // a 4.882 m (prova local 06); fallback exige footprint/
+    // corredor/saída medidos e perto — nunca parede.
+    for (const ring of [14, 22, 32, 44, 60, 78]) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const pose = findSafeCarSpawn(collision, surfaceSegments,
+          px + Math.cos(a) * ring, pz + Math.sin(a) * ring, px, pz);
+        if (!pose) continue;
+        const verdict = acceptCarPose37({
+          safe: pose.safe,
+          footprintClearance: pose.footprintClearance,
+          driveClearance: pose.driveClearance,
+          forwardClearance: pose.forwardClearance,
+          exitSafe: pose.exit.safe,
+          distM: Math.hypot(pose.x - px, pose.z - pz),
+        });
+        lastCarBring37 = {
+          ring, safe: pose.safe,
+          footprint: Math.round(pose.footprintClearance * 100) / 100,
+          drive: Math.round(pose.driveClearance * 100) / 100,
+          forward: Math.round(pose.forwardClearance * 100) / 100,
+          exitSafe: pose.exit.safe,
+          exitClearance: Math.round(pose.exit.clearance * 100) / 100,
+          distM: Math.round(Math.hypot(pose.x - px, pose.z - pz)),
+          verdict: verdict.via, note: verdict.note,
+        };
+        if (!verdict.accept) continue;
+        car.group.position.set(pose.x, 0, pose.z);
+        car.group.rotation.y = pose.yaw;
+        carSpeed = 0;
+        carVel.x = 0; carVel.z = 0;
+        settleCarOnWheels(true);
+        resolvePlayerVsCar();
+        player.position.y = surfaceY(player.position.x, player.position.z);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Refino 37: rajada prioritária do entorno do pouso/aérea.
+  const burstStreaming37 = (
+    kind: StreamBoostKind37, focusX: number, focusZ: number,
+  ): void => {
+    const boost = streamBoost37(kind);
+    streamBoostKind = kind;
+    streamBoostUntilMs = performance.now() + boost.windowMs;
+    processBackgroundBuild(
+      boost.burstBackgroundMs, focusX, focusZ, 0, 0,
+      kind === "aerea" ? "aerea" : "pe");
+    buildingStream.update(
+      new THREE.Vector3(focusX, player.position.y, focusZ),
+      kind === "aerea" ? 1600 : 0, boost.burstStreamMs, 0, 0,
+      kind === "aerea" ? "aerea" : "pe");
+  };
+  let lastHistoricSpawn: unknown = null;
   const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
     if (inside) exitInterior();
     if (mode === "carro") exitCar();
@@ -2507,12 +4043,15 @@ async function main(): Promise<void> {
       }
       camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 5, 60);
     } else {
-      // Landmark de bairro/ponto no mapa: pousa na calçada da rua
-      // real mais perto se o centroide estiver longe de via
-      // (Encruzilhada/Campo Grande/Arruda caiam em lote verde).
-      const snapped = snapToStreet(place.x, place.z);
-      const target = snapped && snapped.dist > 6 ? snapped : place;
+      // Landmark de bairro/ponto: pouso seguro pontuado (fora da
+      // pista, calçada com folga, longe de laje/fachada), câmera
+      // nascendo de frente para o ponto sem ficar alta/espremida.
+      const target = safeSpawnPoint(place.x, place.z);
       player.position.set(target.x, 0, target.z);
+      if (yawDegrees === undefined) {
+        camYaw = target.faceYaw;
+        camPitch = Math.min(camPitch, 0.34);
+      }
       camDist = THREE.MathUtils.clamp(distance, 5, 60);
     }
     // Ponto de landmark/POI pode cair dentro de edificação derivada
@@ -2561,55 +4100,586 @@ async function main(): Promise<void> {
     );
     camera.position.copy(focus)
       .addScaledVector(dir, safeCameraDist(focus, dir, camDist));
+    // Se o enquadramento nasce espremido (parede/laje atrás),
+    // gira a câmera em torno do avatar até achar distância livre,
+    // sem subir o pitch (câmera alta era o sintoma nos Aflitos).
+    if (yawDegrees === undefined && !enterable) {
+      let bestYaw = camYaw;
+      let bestDist = safeCameraDist(focus, dir, camDist);
+      for (const off of [-0.5, 0.5, -1.0, 1.0, -1.6, 1.6, Math.PI]) {
+        const yaw = camYaw + off;
+        const d2 = new THREE.Vector3(
+          Math.sin(yaw) * Math.cos(camPitch),
+          Math.sin(camPitch),
+          Math.cos(yaw) * Math.cos(camPitch),
+        );
+        const safe = safeCameraDist(focus, d2, camDist);
+        if (safe > bestDist + 1.5) { bestDist = safe; bestYaw = yaw; }
+      }
+      if (bestYaw !== camYaw) {
+        camYaw = bestYaw;
+        dir.set(
+          Math.sin(camYaw) * Math.cos(camPitch),
+          Math.sin(camPitch),
+          Math.cos(camYaw) * Math.cos(camPitch),
+        );
+        camera.position.copy(focus)
+          .addScaledVector(dir, safeCameraDist(focus, dir, camDist));
+        player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+      }
+    }
     const cameraFloor = surfaceY(camera.position.x, camera.position.z) + 0.7;
     if (camera.position.y < cameraFloor) camera.position.y = cameraFloor;
     camera.lookAt(player.position.x, player.position.y + 1.75, player.position.z);
-    streetEl.textContent = place.name;
+    // Refino 16 (P1): teleporte não abandona o carro — ele vem
+    // p/ a via real mais perto do pouso, alinhado, com corredor
+    // de saída provado (mesma regra do spawn). Sem pose segura,
+    // o carro fica onde estava e o guia avisa (nunca preso novo).
+    {
+      if (!bringCarNearPlayer() &&
+          Math.hypot(car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z) > 120) {
+        showInteractGuide(
+          "Seu carro ficou onde estava: sem vaga segura provada " +
+          "perto daqui. A pill do carro mostra distância/direção.");
+      }
+    }
+    // Refino 37: entorno do pouso entra já (ruas/prédios do
+    // eixo), sem plano vazio esperando fatias por quadro.
+    burstStreaming37("teleporte", player.position.x, player.position.z);
+    // Contexto do atalho: nome do lugar + via real mais perto,
+    // p/ pouso não ler como "bairro errado/de costas" (Aflitos
+    // exibindo Espinheiro era rótulo vizinho sem contexto).
+    {
+      let nearestRoad: string | null = null;
+      let nearestRoadDist = Infinity;
+      for (const seg of surfaceSegments) {
+        if (!seg.name || seg.pedestrian) continue;
+        const d = Math.sqrt(segmentDistance2(
+          player.position.x, player.position.z, seg));
+        if (d < nearestRoadDist) {
+          nearestRoadDist = d;
+          nearestRoad = seg.name;
+        }
+      }
+      // Refino 19: pouso em nó do Centro Histórico mostra o
+      // contexto do lugar e nasce olhando p/ o marco/porta/rua/
+      // ladeira (rumo do núcleo puro), não de costas p/ o ponto.
+      const historicKind = classifyHistoricPlace(place) ??
+        historicNodes19.find((n) =>
+          Math.hypot(n.x - place.x, n.z - place.z) < 60)?.kind ??
+        null;
+      if (historicKind && yawDegrees === undefined) {
+        let roadDir: [number, number] | null = null;
+        let uphillDir: [number, number] | null = null;
+        let bestSegDist = Infinity;
+        for (const seg of surfaceSegments) {
+          if (seg.pedestrian) continue;
+          const d = Math.sqrt(segmentDistance2(
+            player.position.x, player.position.z, seg));
+          if (d >= bestSegDist) continue;
+          bestSegDist = d;
+          const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+          const len = Math.hypot(dx, dz) || 1;
+          roadDir = [dx / len, dz / len];
+          const rise = heightAt(seg.bx, seg.bz) -
+            heightAt(seg.ax, seg.az);
+          uphillDir = rise >= 0 ? roadDir
+            : [-roadDir[0], -roadDir[1]];
+        }
+        const yaw19 = historicSpawnYaw({
+          kind: historicKind,
+          fromX: player.position.x, fromZ: player.position.z,
+          nodeX: place.x, nodeZ: place.z,
+          roadDir, uphillDir,
+        });
+        // camYaw é o rumo da câmera atrás do avatar: frente do
+        // avatar = rumo histórico desejado.
+        camYaw = Math.atan2(-Math.sin(yaw19), -Math.cos(yaw19));
+        player.rotation.y = yaw19;
+        const focus19 = player.position.clone();
+        focus19.y += 1.75;
+        const dir19 = new THREE.Vector3(
+          Math.sin(camYaw) * Math.cos(camPitch),
+          Math.sin(camPitch),
+          Math.cos(camYaw) * Math.cos(camPitch),
+        );
+        camera.position.copy(focus19).addScaledVector(
+          dir19, safeCameraDist(focus19, dir19, camDist));
+        const floor19 = surfaceY(
+          camera.position.x, camera.position.z) + 0.7;
+        if (camera.position.y < floor19) camera.position.y = floor19;
+        camera.lookAt(focus19);
+        streetEl.textContent =
+          `${place.name} · ${historicContext(historicKind).context}`;
+        lastHistoricSpawn = {
+          kind: historicKind, name: place.name,
+          yawDeg: Math.round(THREE.MathUtils.radToDeg(yaw19)),
+          context: historicContext(historicKind).context,
+        };
+      } else {
+        streetEl.textContent = nearestRoad && nearestRoadDist < 90
+          ? `${place.name} · ${nearestRoad}` : place.name;
+      }
+    }
+    // Refino 17 (atalho vazio): tráfego/pedestre reposicionados
+    // nas faixas de chegada e sinalização selecionada já no
+    // pouso — antes tudo nascia a 50–215 m e a placa só entrava
+    // no próximo ciclo do pool, rua morta ao chegar.
+    life.reseed(player.position.x, player.position.z);
+    signage.update(
+      0, player.position.x, player.position.z, performance.now() / 1000);
+    document.querySelectorAll<HTMLButtonElement>("#landmarks button")
+      .forEach((button) => {
+        const active = button.dataset.placeName === place.name;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-current", active ? "true" : "false");
+        if (active) {
+          button.scrollIntoView(
+            { block: "nearest", inline: "center", behavior: "smooth" });
+        }
+      });
   };
 
   const nav = document.querySelector<HTMLElement>("#landmarks")!;
+  // Refino 17 (chips inconsistentes): chip mostra nome +
+  // distância viva e estado ativo do pouso; antes era só nome,
+  // sem relação com onde o avatar está nem com o minimapa.
+  const chipDistances: { place: Place; el: HTMLElement }[] = [];
   for (const place of world.landmarks) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = place.name;
+    button.dataset.placeName = place.name;
+    const nameEl = document.createElement("span");
+    nameEl.className = "chip-name";
+    nameEl.textContent = place.name;
+    const distEl = document.createElement("span");
+    distEl.className = "chip-dist";
+    button.append(nameEl, distEl);
     button.addEventListener("click", () => flyTo(place));
     nav.appendChild(button);
+    chipDistances.push({ place, el: distEl });
   }
+  let lastChipDistAt = 0;
+  const updateChipDistances = (now: number): void => {
+    if (now - lastChipDistAt < 900) return;
+    lastChipDistAt = now;
+    for (const { place, el } of chipDistances) {
+      const dist = Math.hypot(
+        place.x - player.position.x, place.z - player.position.z);
+      el.textContent = dist < 950
+        ? `${Math.round(dist)} m`
+        : `${(dist / 1000).toFixed(1).replace(".", ",")} km`;
+    }
+  };
+  // Refino 11: fileira de atalhos transbordava sem indicar que
+  // rola. Classes can-scroll-left/right ligam o desbotamento da
+  // borda (CSS) so do lado que ainda tem conteudo.
+  const updateLandmarkScrollHints = (): void => {
+    const maxScroll = nav.scrollWidth - nav.clientWidth;
+    nav.classList.toggle("can-scroll-left", nav.scrollLeft > 4);
+    nav.classList.toggle(
+      "can-scroll-right", maxScroll > 4 && nav.scrollLeft < maxScroll - 4);
+  };
+  nav.addEventListener("scroll", updateLandmarkScrollHints,
+    { passive: true });
+  window.addEventListener("resize", updateLandmarkScrollHints);
+  requestAnimationFrame(updateLandmarkScrollHints);
+  // Painel cortava "Como jogar" sem sinal de rolagem: dica fixa
+  // no rodape do painel enquanto houver conteudo abaixo.
+  const panelEl = document.querySelector<HTMLElement>("#panel")!;
+  const panelScrollHint = document.createElement("div");
+  panelScrollHint.id = "panel-scroll-hint";
+  panelScrollHint.textContent = "Role para ver mais ↓";
+  panelScrollHint.hidden = true;
+  panelEl.appendChild(panelScrollHint);
+  const updatePanelScrollHint = (): void => {
+    panelScrollHint.hidden = !(
+      panelEl.scrollHeight > panelEl.clientHeight + 8 &&
+      panelEl.scrollTop < panelEl.scrollHeight - panelEl.clientHeight - 8);
+  };
+  panelEl.addEventListener("scroll", updatePanelScrollHint,
+    { passive: true });
+  window.addEventListener("resize", updatePanelScrollHint);
+  helpDetails.addEventListener("toggle", updatePanelScrollHint);
+  requestAnimationFrame(updatePanelScrollHint);
 
-  // Busca por pontos reais e ruas nomeadas.
-  const searchable = new Map<string, Place>();
+  // Busca por marcos, pontos reais e ruas nomeadas.
+  // Refino 17 (Enter sem sugestão/teleporte): antes só o texto
+  // exato do datalist no evento change teleportava — sem marco
+  // na lista, sem acento normalizado, sem sugestão própria e
+  // Enter com texto parcial não fazia nada. Agora lista própria
+  // ranqueada (rankSearchCandidates), teclado ↑/↓/Enter/Esc,
+  // Enter escolhe o destacado ou o melhor palpite, e sem
+  // resultado avisa em vez de silêncio.
+  interface SearchEntry extends Place { rank: number }
+  const searchEntries: SearchEntry[] = [];
+  const seenSearch = new Set<string>();
+  const addSearchEntry = (entry: SearchEntry): void => {
+    const key = normalizeSearchText(entry.name);
+    if (!key || seenSearch.has(key)) return;
+    seenSearch.add(key);
+    searchEntries.push(entry);
+  };
+  for (const place of world.landmarks) {
+    addSearchEntry({ ...place, rank: 0 });
+  }
   for (const poi of world.pois) {
-    // Sem nome no OSM se repete ("Restaurante (sem nome…)"): a busca
-    // desambigua pelo endereço/coordenada em vez de sobrescrever.
+    // Sem nome no OSM se repete: desambigua pelo endereço.
     let label = poi.name;
-    if (searchable.has(label.toLowerCase())) {
+    if (seenSearch.has(normalizeSearchText(label))) {
       label = `${poi.name} — ${poi.address ?? `${poi.lat.toFixed(4)}, ${poi.lon.toFixed(4)}`}`;
     }
-    searchable.set(label.toLowerCase(), { ...poi, name: label });
+    addSearchEntry({ ...poi, name: label, rank: 1 });
   }
   for (const road of world.roads) {
-    if (!road.name || searchable.has(road.name.toLowerCase())) continue;
+    if (!road.name) continue;
     const mid = road.points[Math.floor(road.points.length / 2)];
-    searchable.set(road.name.toLowerCase(), {
-      name: road.name, x: mid[0], y: mid[1], z: mid[2], lat: 0, lon: 0,
+    addSearchEntry({
+      name: road.name, x: mid[0], y: mid[1], z: mid[2],
+      lat: 0, lon: 0, rank: 2,
     });
   }
-  const datalist = document.querySelector<HTMLDataListElement>("#places")!;
-  [...searchable.values()]
-    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-    .forEach((place) => {
-      const option = document.createElement("option");
-      option.value = place.name;
-      datalist.appendChild(option);
-    });
   const search = document.querySelector<HTMLInputElement>("#search")!;
-  search.addEventListener("change", () => {
-    const place = searchable.get(search.value.trim().toLowerCase());
-    if (place) {
-      flyTo(place, 110, 70);
-      if (smallScreen.matches) setPanelOpen(false);
+  search.removeAttribute("list");
+  search.setAttribute("role", "combobox");
+  search.setAttribute("aria-expanded", "false");
+  search.setAttribute("aria-controls", "search-suggestions");
+  search.setAttribute("aria-autocomplete", "list");
+  const suggestionBox = document.createElement("div");
+  suggestionBox.id = "search-suggestions";
+  suggestionBox.setAttribute("role", "listbox");
+  suggestionBox.hidden = true;
+  search.insertAdjacentElement("afterend", suggestionBox);
+  const searchNote = document.createElement("p");
+  searchNote.id = "search-note";
+  searchNote.hidden = true;
+  suggestionBox.insertAdjacentElement("afterend", searchNote);
+  let suggestions: SearchEntry[] = [];
+  let highlighted = -1;
+  const hideSuggestions = (): void => {
+    suggestionBox.hidden = true;
+    search.setAttribute("aria-expanded", "false");
+    highlighted = -1;
+  };
+  const goToSearchEntry = (entry: SearchEntry): void => {
+    search.value = entry.name;
+    searchNote.hidden = true;
+    hideSuggestions();
+    flyTo(entry, entry.rank === 2 ? 60 : 16);
+    if (smallScreen.matches) setPanelOpen(false);
+  };
+  const renderSuggestions = (): void => {
+    suggestions = rankSearchCandidates(
+      searchEntries, search.value, REFINO17_CAPS.searchSuggestions);
+    highlighted = suggestions.length ? 0 : -1;
+    suggestionBox.replaceChildren();
+    suggestions.forEach((entry, index) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "search-option";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(index === highlighted));
+      if (index === highlighted) option.classList.add("active");
+      const kind = entry.rank === 0 ? "Marco"
+        : entry.rank === 2 ? "Rua" : "Ponto";
+      const dist = Math.hypot(
+        entry.x - player.position.x, entry.z - player.position.z);
+      option.textContent = `${entry.name} · ${kind} · ` +
+        (dist < 950 ? `${Math.round(dist)} m`
+          : `${(dist / 1000).toFixed(1).replace(".", ",")} km`);
+      option.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        goToSearchEntry(entry);
+      });
+      suggestionBox.appendChild(option);
+    });
+    suggestionBox.hidden = suggestions.length === 0;
+    search.setAttribute(
+      "aria-expanded", String(suggestions.length > 0));
+    searchNote.hidden = !(search.value.trim().length >= 2 &&
+      suggestions.length === 0);
+    if (!searchNote.hidden) {
+      searchNote.textContent =
+        "Nada encontrado com esse nome no mapa. " +
+        "Tente parte do nome, sem acento.";
+    }
+  };
+  const moveHighlight = (delta: number): void => {
+    if (!suggestions.length) return;
+    highlighted = (highlighted + delta + suggestions.length) %
+      suggestions.length;
+    [...suggestionBox.children].forEach((child, index) => {
+      child.classList.toggle("active", index === highlighted);
+      child.setAttribute("aria-selected", String(index === highlighted));
+    });
+  };
+  search.addEventListener("input", renderSuggestions);
+  search.addEventListener("focus", () => {
+    if (search.value.trim()) renderSuggestions();
+  });
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (suggestionBox.hidden) renderSuggestions();
+      else moveHighlight(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveHighlight(-1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const entry = suggestions[highlighted] ??
+        rankSearchCandidates(searchEntries, search.value, 1)[0];
+      if (entry) goToSearchEntry(entry);
+      else renderSuggestions(); // mostra o aviso de nada encontrado
+    } else if (event.key === "Escape") {
+      hideSuggestions();
     }
   });
+  search.addEventListener("blur", () => {
+    // pointerdown da opção já tratou o clique; blur só fecha.
+    window.setTimeout(hideSuggestions, 120);
+  });
+
+  // Refino 29: rota a pé/carro sobre o grafo das vias locais.
+  // Grafo nasce sob demanda (primeiro cálculo) e fica em cache;
+  // linha/marcadores são 3 draws substituídos a cada rota.
+  const routeOrigin29El =
+    document.querySelector<HTMLInputElement>("#route-origin29")!;
+  const routeDestination29El =
+    document.querySelector<HTMLInputElement>("#route-destination29")!;
+  const routeOutput29El =
+    document.querySelector<HTMLOutputElement>("#route-output29")!;
+  const routeWalk29El =
+    document.querySelector<HTMLButtonElement>("#route-walk29")!;
+  const routeCar29El =
+    document.querySelector<HTMLButtonElement>("#route-car29")!;
+  let routeMode29: RouteMode29 = "pe";
+  const routeGroup29 = new THREE.Group();
+  routeGroup29.name = "route29";
+  scene.add(routeGroup29);
+  const clearRoute29 = (message?: string): void => {
+    lastRoute29 = null;
+    routeGuide31 = null; guideState31 = null;
+    guideProgress31 = 0; guideOffSince31 = null;
+    const guideEl31 = document.querySelector<HTMLElement>("#route-guide31");
+    if (guideEl31) guideEl31.hidden = true;
+    for (const child of [...routeGroup29.children]) {
+      routeGroup29.remove(child);
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[];
+      if (Array.isArray(material)) material.forEach((m) => m.dispose());
+      else material?.dispose();
+    }
+    if (message) routeOutput29El.textContent = message;
+  };
+  const setRouteMode29 = (mode29: RouteMode29): void => {
+    routeMode29 = mode29;
+    routeWalk29El.setAttribute("aria-pressed", String(mode29 === "pe"));
+    routeCar29El.setAttribute("aria-pressed", String(mode29 === "carro"));
+  };
+  routeWalk29El.addEventListener("click", () => setRouteMode29("pe"));
+  routeCar29El.addEventListener("click", () => setRouteMode29("carro"));
+  document.querySelector<HTMLButtonElement>("#route-clear29")!
+    .addEventListener("click", () => clearRoute29(
+      "Rota limpa. Escolha o destino para calcular pelas vias do dado."));
+  const resolveRoutePlace29 = (
+    text: string,
+  ): { name: string; x: number; z: number } | null => {
+    const normalized = normalizeSearchText(text);
+    if (!normalized || normalized === "minha posicao" ||
+        normalized === "eu" || normalized === "aqui") {
+      const origin = routeMode29 === "carro"
+        ? car.group.position : player.position;
+      return {
+        name: routeMode29 === "carro" ? "Seu carro" : "Minha posição",
+        x: origin.x, z: origin.z,
+      };
+    }
+    const entry = rankSearchCandidates(searchEntries, text, 1)[0];
+    return entry ? { name: entry.name, x: entry.x, z: entry.z } : null;
+  };
+  const formatDistance29 = (meters: number): string => meters < 950
+    ? `${Math.round(meters)} m`
+    : `${(meters / 1000).toFixed(2).replace(".", ",")} km`;
+  const calculateRoute29 = (recalculated31 = false): void => {
+    const origin = resolveRoutePlace29(routeOrigin29El.value);
+    const destination = resolveRoutePlace29(routeDestination29El.value);
+    if (!origin || !destination ||
+        normalizeSearchText(routeDestination29El.value) === "") {
+      routeOutput29El.textContent =
+        "Não encontrei esse destino no mapa carregado. " +
+        "Tente parte do nome, sem acento; nenhuma rota foi inventada.";
+      return;
+    }
+    if (!routeGraph29) {
+      const started = performance.now();
+      routeGraph29 = buildRouteGraph29(world.roads);
+      routeGraphBuildMs29 = Math.round(performance.now() - started);
+    }
+    const weatherFx = weatherEffects25(weather25, { hour: daylight.hour });
+    const result = findRoute29(
+      routeGraph29, origin, destination, routeMode29, {
+        speedScale: routeMode29 === "carro"
+          ? weatherFx.trafficSpeedScale : weatherFx.pedestrianScale,
+      });
+    lastRoute29 = result;
+    clearRoute29();
+    lastRoute29 = result;
+    guideDestination31 = destination;
+    if (!result.found) {
+      routeOutput29El.textContent =
+        `${origin.name} → ${destination.name}: ${result.durationLabel} ` +
+        result.note;
+      return;
+    }
+    routeGuide31 = buildRouteGuide31(
+      result.points, routeMode29, destination.name);
+    guideProgress31 = 0; guideOffSince31 = null;
+    if (recalculated31) guideLastRecalc31 = performance.now();
+    const curvePoints = result.points.map((point) =>
+      new THREE.Vector3(
+        point.x, surfaceY(point.x, point.z) + 0.48, point.z));
+    if (curvePoints.length >= 2) {
+      const path = new THREE.CurvePath<THREE.Vector3>();
+      for (let i = 0; i < curvePoints.length - 1; i++) {
+        path.add(new THREE.LineCurve3(curvePoints[i], curvePoints[i + 1]));
+      }
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(
+          path, Math.min(900, Math.max(24, curvePoints.length * 4)),
+          0.34, 6, false),
+        new THREE.MeshBasicMaterial({
+          color: 0xff7a1a, transparent: true, opacity: 0.92,
+          depthTest: false,
+        }),
+      );
+      tube.name = "route-line29";
+      tube.renderOrder = 20;
+      tube.frustumCulled = false;
+      routeGroup29.add(tube);
+      for (const [point, color, name] of [
+        [curvePoints[0], 0x1f9d55, "route-origin29"],
+        [curvePoints[curvePoints.length - 1], 0xd92b2b,
+          "route-destination29"],
+      ] as const) {
+        const marker = new THREE.Mesh(
+          new THREE.SphereGeometry(0.85, 16, 12),
+          new THREE.MeshBasicMaterial({
+            color, transparent: true, opacity: 0.95, depthTest: false,
+          }),
+        );
+        marker.name = name;
+        marker.position.copy(point).y += 0.55;
+        marker.renderOrder = 21;
+        marker.frustumCulled = false;
+        routeGroup29.add(marker);
+      }
+    }
+    const streetsText = result.streets.length
+      ? result.streets.slice(0, 8)
+          .map((street) =>
+            `${street.name} (${formatDistance29(street.distanceM)})`)
+          .join(" → ")
+      : "vias sem nome no dado";
+    const stepsText = result.steps.slice(0, 8)
+      .map((step, index) =>
+        `${index + 1}. ${step.instruction} · ` +
+        formatDistance29(step.distanceM))
+      .join("\n");
+    routeOutput29El.textContent =
+      `${origin.name} → ${destination.name} ` +
+      `(${routeMode29 === "pe" ? "a pé" : "de carro"}): ` +
+      `${formatDistance29(result.distanceM)} · ${result.durationLabel}.\n` +
+      `Pelas vias: ${streetsText}.\n${stepsText}\n` +
+      `Acesso até a via: ${formatDistance29(result.accessDistanceM)} ` +
+      `(declarado à parte). ${result.speedAssumption}. ${result.note}` +
+      (recalculated31
+        ? "\nRota recalculada da sua posição pelas vias do dado."
+        : "\nGuia ativo: siga a seta no topo; fora da linha, " +
+          "o recálculo é pelas vias do dado, sem atalho.");
+  };
+  document.querySelector<HTMLButtonElement>("#route-calc29")!
+    .addEventListener("click", () => calculateRoute29());
+  routeDestination29El.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      calculateRoute29();
+    }
+  });
+  routeOrigin29El.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      calculateRoute29();
+    }
+  });
+
+  // Refino 31: cartão-guia (seta/manobra/restante/bússola),
+  // legenda acessível e recálculo honesto com histerese/cooldown.
+  const guideEl31 = document.querySelector<HTMLElement>("#route-guide31")!;
+  const guideArrow31 = document.querySelector<HTMLElement>("#route-guide-arrow31")!;
+  const guideText31 = document.querySelector<HTMLElement>("#route-guide-text31")!;
+  const guideMeta31 = document.querySelector<HTMLElement>("#route-guide-meta31")!;
+  const updateGuide31 = (now: number): void => {
+    if (!routeGuide31) { guideEl31.hidden = true; return; }
+    if (now - guideLastUpdate31 < 250) return;
+    guideLastUpdate31 = now;
+    const pos = routeGuide31.mode === "carro"
+      ? car.group.position : player.position;
+    const headingDeg = mode === "carro"
+      ? ((Math.atan2(Math.sin(car.group.rotation.y),
+          Math.cos(car.group.rotation.y)) * 180 / Math.PI) + 360) % 360
+      : ((Math.atan2(-Math.sin(camYaw), Math.cos(camYaw)) *
+          180 / Math.PI) + 360) % 360;
+    // Rumo do avatar/carro no mundo: frente = (sin yaw, cos yaw)
+    // com z sul; converte p/ rumo geográfico do guia.
+    const worldHeading31 = routeGuide31.mode === "carro"
+      ? (Math.atan2(Math.sin(car.group.rotation.y),
+          -Math.cos(car.group.rotation.y)) * 180 / Math.PI + 360) % 360
+      : headingDeg;
+    const state = advanceGuide31(routeGuide31, pos, {
+      headingDeg: worldHeading31, previousProgressM: guideProgress31,
+      offRouteSinceMs: guideOffSince31, nowMs: now,
+      lastRecalculateMs: guideLastRecalc31,
+      speedKmh: routeGuide31.mode === "carro"
+        ? Math.max(8, Math.abs(carSpeed * 3.6)) : 4.6,
+    });
+    guideState31 = state;
+    guideProgress31 = state.progressM;
+    if (state.status === "fora-da-rota") {
+      if (guideOffSince31 === null) guideOffSince31 = now;
+    } else guideOffSince31 = null;
+    const layout = guideHudLayout31(window.innerWidth, window.innerHeight, {
+      largeTargets: accessibility23.largeTargets,
+    });
+    guideEl31.hidden = false;
+    guideEl31.style.width = `${layout.widthPx}px`;
+    guideEl31.style.left = `${layout.leftPx}px`;
+    guideEl31.style.top = `${layout.topPx}px`;
+    guideEl31.style.minHeight = `${layout.minHeightPx}px`;
+    guideArrow31.textContent = state.arrow;
+    guideArrow31.style.transform =
+      `rotate(${state.arrowRelativeRad}rad)`;
+    guideText31.textContent = state.instruction;
+    guideMeta31.textContent =
+      `Restam ${state.remainingM >= 950
+        ? `${(state.remainingM / 1000).toFixed(2).replace(".", ",")} km`
+        : `${Math.round(state.remainingM)} m`} · ≈ ${state.etaMin ?? "—"} min ` +
+      `(estimativa) · rumo ${state.cardinal} ${state.bearingDeg}°`;
+    if (accessibility23.captions) captions23El.textContent = state.caption;
+    if (state.shouldRecalculate && guideDestination31) {
+      guideLastRecalc31 = now;
+      routeOrigin29El.value = "Minha posição";
+      routeDestination29El.value = guideDestination31.name;
+      calculateRoute29(true);
+    }
+    if (state.status === "chegou") {
+      guideMeta31.textContent =
+        `Chegada em ${routeGuide31.destinationName}. ` +
+        "Limpe a rota no painel quando quiser.";
+    }
+  };
 
   modeButton.addEventListener("click", () => toggleFly());
   document.querySelector<HTMLButtonElement>("#top")!
@@ -2640,26 +4710,164 @@ async function main(): Promise<void> {
   });
 
   // Painel do ponto: status de ativação e contato público do OSM.
+  // Refino 21: escada mapeado→presença→conectado→experiência como
+  // modelo local + demonstração desligada por padrão (sem rede,
+  // sem gravar nada). Aceite/integração/conteúdo reais acontecem
+  // fora da demo; o painel só mostra a prévia do que falta.
   const pointPanel = document.querySelector<HTMLElement>("#point-panel")!;
   const pointNote = document.querySelector<HTMLParagraphElement>("#point-note")!;
+  const presence21Stages =
+    document.querySelector<HTMLOListElement>("#presence21-stages")!;
+  const presence21Status =
+    document.querySelector<HTMLElement>("#presence21-status")!;
+  const presence21Missing =
+    document.querySelector<HTMLUListElement>("#presence21-missing")!;
+  const presence21Demo =
+    document.querySelector<HTMLButtonElement>("#presence21-demo")!;
+  const renderPresence21 = (): void => {
+    if (!presence21) return;
+    const preview = presencePreview21(presence21);
+    presence21Stages.replaceChildren();
+    PRESENCE_STAGES21.forEach((stage, i) => {
+      const li = document.createElement("li");
+      li.textContent = stage.label;
+      li.title = stage.description;
+      li.className = i < preview.stageIndex ? "done"
+        : i === preview.stageIndex ? "current" : "todo";
+      if (i === preview.stageIndex) li.setAttribute("aria-current", "step");
+      presence21Stages.appendChild(li);
+    });
+    presence21Status.textContent =
+      `Estado atual: ${preview.stageLabel}. ${preview.honestLabel}`;
+    presence21Missing.replaceChildren();
+    if (!preview.missing.length) {
+      const li = document.createElement("li");
+      li.textContent = "Nada no modelo; operação real depende da " +
+        "integração autorizada fora desta versão local.";
+      presence21Missing.appendChild(li);
+    }
+    for (const item of preview.missing) {
+      const li = document.createElement("li");
+      li.textContent = item.label;
+      presence21Missing.appendChild(li);
+    }
+    presence21Demo.setAttribute(
+      "aria-pressed", String(preview.localDemoEnabled));
+    presence21Demo.textContent = preview.localDemoEnabled
+      ? "Demonstração local: ligada (só teste)"
+      : "Demonstração local: desligada";
+  };
+  const interiorFlow29El =
+    document.querySelector<HTMLParagraphElement>("#interior-flow29")!;
+  const interiorAttendant29El =
+    document.querySelector<HTMLParagraphElement>("#interior-attendant29")!;
+  const queueOutput29El =
+    document.querySelector<HTMLOutputElement>("#queue-output29")!;
+  const queueButtons29 = [
+    document.querySelector<HTMLButtonElement>("#queue-ticket29")!,
+    document.querySelector<HTMLButtonElement>("#queue-call29")!,
+    document.querySelector<HTMLButtonElement>("#queue-done29")!,
+  ];
+  const renderInterior29 = (message?: string): void => {
+    const service = interiorService29(interior29Kind);
+    const demo = presence21?.localDemoEnabled ?? false;
+    queue29 = { ...queue29, enabled: demo };
+    interiorFlow29El.textContent =
+      `Fluxo genérico: ${service.flow.join(" → ")}. ` +
+      `${service.queuePolicy} Acessibilidade: ` +
+      `${service.accessibility.join(", ")}. ${service.privacy}`;
+    interiorAttendant29El.textContent =
+      attendantDialogue29(interior29Kind, demo, attendantStep29).line;
+    // Refino 32: zonas/mobiliário/wayfinding por tipologia +
+    // fila encenada coerente com horário/clima simulados.
+    const detail32 = interiorDetail32(interior29Kind);
+    const queue32 = queueScene32({
+      kind: interior29Kind, hour: daylight.hour,
+      weather: weather25.kind, demoEnabled: demo,
+      waiting: queue29.waiting, serving: queue29.serving,
+    });
+    document.querySelector<HTMLElement>("#interior-detail32")!.textContent =
+      `Zonas genéricas: ${detail32.zones.map((z) =>
+        `${z.name} (${z.furniture.join(", ")})`).join(" · ")}. ` +
+      `Orientação: ${detail32.wayfinding.join(", ")}. ` +
+      `Posto do atendente: ${detail32.attendantPost}. ` +
+      `Fila (simulação): ${queue32.posture}; ` +
+      `${queue32.visiblePeople} pessoa(s) encenada(s) na demo. ` +
+      `${queue32.attendantLine} ${detail32.note} ` +
+      // Refino 39: jornada detalhada por zonas + fila física.
+      `Jornada genérica: ${interiorJourney39(interior29Kind).steps
+        .map((st) => `${st.zone} — visitante: ${st.visitor}; ` +
+          `atendente: ${st.attendant} (folga ${st.clearanceM} m; ` +
+          `${st.collision})`).join(" · ")}. ` +
+      `${queuePositions39({ demoEnabled: demo,
+        waiting: queue29.waiting }).note}`;
+    for (const button of queueButtons29) button.disabled = !demo;
+    if (message !== undefined) queueOutput29El.textContent = message;
+    else if (!demo) {
+      queueOutput29El.textContent =
+        "Fila demonstrativa desligada: sem aceite, nenhuma senha é emitida.";
+    } else {
+      queueOutput29El.textContent = queue29.myTicket
+        ? `Sua senha genérica da demo: ${queue29.myTicket}. ` +
+          `Aguardando: ${queue29.waiting}; chamando: ${queue29.serving}.`
+        : `Demonstração local ligada. Aguardando: ${queue29.waiting}; ` +
+          `chamando: ${queue29.serving}. Nada é registrado.`;
+    }
+  };
+  const runQueueAction29 = (
+    action: "pegar-senha" | "chamar-proxima" | "concluir",
+  ): void => {
+    const result = queueAction29(queue29, action);
+    queue29 = result.queue;
+    attendantStep29++;
+    renderInterior29(
+      result.message + (result.waitEstimateMin !== null
+        ? ` Espera demonstrativa ≈ ${result.waitEstimateMin} min ` +
+          "(estimativa da demo, não fila real)."
+        : ""));
+  };
+  queueButtons29[0].addEventListener("click", () =>
+    runQueueAction29("pegar-senha"));
+  queueButtons29[1].addEventListener("click", () =>
+    runQueueAction29("chamar-proxima"));
+  queueButtons29[2].addEventListener("click", () =>
+    runQueueAction29("concluir"));
+  presence21Demo.addEventListener("click", () => {
+    if (!presence21) return;
+    // Só alterna a flag local: sem rede, sem storage, sem aceite.
+    presence21 = transitionPresence21(presence21, {
+      type: presence21.localDemoEnabled
+        ? "desligar-demo-local" : "ligar-demo-local",
+    }).presence;
+    attendantStep29++;
+    renderPresence21();
+    renderInterior29();
+    pointNote.hidden = false;
+    pointNote.textContent = presence21.localDemoEnabled
+      ? "Demonstração local ligada só neste aparelho: fale com o " +
+        "balcão (E ou botão Balcão) p/ ensaiar o atendimento. " +
+        "Nada foi enviado, gravado ou ativado de verdade."
+      : "Demonstração local desligada. O ponto segue sem aceite: " +
+        "sem catálogo, preço, pedido, protocolo ou agendamento.";
+  });
   document.querySelector<HTMLButtonElement>("#point-close")!
     .addEventListener("click", () => { pointPanel.hidden = true; });
   document.querySelector<HTMLButtonElement>("#point-activate")!
     .addEventListener("click", () => {
-      // Placeholder documentado (docs/PARCEIROS.md): nada é enviado.
+      // Prévia do que falta (modelo local): nada é enviado/gravado.
       pointNote.hidden = false;
-      pointNote.textContent =
-        "O cadastro de parceiros abre em breve. Quando abrir, o " +
-        "responsável pelo ponto ativa aqui, cadastra catálogo/serviços " +
-        "e escolhe o atendente: agente de IA ou humano em home office. " +
-        "Nenhum dado foi enviado agora.";
+      pointNote.textContent = presence21
+        ? `${presencePreview21(presence21).nextStep} Ativar de ` +
+          "verdade exige esse registro fora da demonstração; " +
+          "nenhum dado foi enviado ou gravado agora."
+        : "Abra um ponto p/ ver o que falta para ativar.";
     });
   const showPointPanel = (place: Place): void => {
     document.querySelector<HTMLElement>("#point-group")!.textContent =
       GROUP_LABELS[place.group ?? ""] ?? "Ponto";
     document.querySelector<HTMLElement>("#point-name")!.textContent = place.name;
     document.querySelector<HTMLElement>("#point-status")!.textContent =
-      "● Ainda não ativado";
+      "● Ainda não ativado (sem aceite registrado)";
     const details = document.querySelector<HTMLUListElement>("#point-details")!;
     details.replaceChildren();
     const rows: [string, string | undefined][] = [
@@ -2681,8 +4889,18 @@ async function main(): Promise<void> {
       details.appendChild(li);
     }
     document.querySelector<HTMLElement>("#point-attendant")!.textContent =
-      "O atendente virtual já está no balcão. Ao ativar o ponto, ele " +
-      "passa a atender de verdade: agente de IA ou humano em home office.";
+      "O atendente genérico já está no balcão como presença. Ele só " +
+      "atende de verdade com aceite de quem responde pelo lugar, " +
+      "integração autorizada e conteúdo/fluxo do responsável.";
+    // Refino 21: modelo novo a cada ponto, demo sempre desligada.
+    // Dentro do interior o ponto já é "presença"; fora, "mapeado".
+    presence21 = initialPresence21(
+      presenceKindForGroup21(place.group), inside !== null);
+    interior29Kind = interiorKindForPlace29(place.group, place.category);
+    queue29 = initialQueue29(false);
+    attendantStep29 = 0;
+    renderPresence21();
+    renderInterior29();
     pointNote.hidden = true;
     pointPanel.hidden = false;
   };
@@ -2751,10 +4969,29 @@ async function main(): Promise<void> {
   // obstáculos (userData.obstacleRects orientados, ou AABBs em
   // userData.aabbs/obstacles/furnitureAABBs). Círculo do avatar
   // r=0,45 m empurrado para fora de cada retângulo.
-  const resolveInteriorFurniture = (): void => {
-    if (!interiorGroup) return;
+  const resolveInteriorFurniture = (
+    prevX = player.position.x, prevZ = player.position.z,
+  ): { hit: boolean; nx: number; nz: number; depth: number } | null => {
+    if (!interiorGroup) return null;
     const data = interiorGroup.userData as Record<string, unknown>;
     const radius = 0.45;
+    // Refino 15: interior detalhado colide pelo PhysicsWorld do
+    // Refino 14 (divisórias/balcão/móveis/NPCs, varredura
+    // anti-túnel e deslize), não pela lista de retângulos.
+    const interiorPhysics = data.interiorPhysics as {
+      resolveSwept: (
+        pos: { x: number; z: number }, px: number, pz: number,
+        r: number, feetY: number, height: number, stepMax: number,
+      ) => { hit: boolean; nx: number; nz: number; depth: number };
+    } | undefined;
+    if (interiorPhysics) {
+      const floorY = (data.floorY as number | undefined) ??
+        player.position.y;
+      return interiorPhysics.resolveSwept(
+        player.position, prevX, prevZ, radius,
+        floorY, AVATAR_HEIGHT, AVATAR_STEP_MAX,
+      );
+    }
     const rects = data.obstacleRects;
     if (Array.isArray(rects) && rects.length) {
       for (const item of rects) {
@@ -2796,10 +5033,10 @@ async function main(): Promise<void> {
         player.position.x = closestX + dx * radius;
         player.position.z = closestZ + dz * radius;
       }
-      return;
+      return null;
     }
     const aabbs = data.aabbs ?? data.obstacles ?? data.furnitureAABBs;
-    if (!Array.isArray(aabbs)) return;
+    if (!Array.isArray(aabbs)) return null;
     for (const item of aabbs) {
       let minX = NaN, maxX = NaN, minZ = NaN, maxZ = NaN;
       let minY: number | undefined;
@@ -2849,6 +5086,7 @@ async function main(): Promise<void> {
       player.position.x = closestX + dx * radius;
       player.position.z = closestZ + dz * radius;
     }
+    return null;
   };
 
   function enterInterior(e: Enterable): void {
@@ -2858,13 +5096,24 @@ async function main(): Promise<void> {
     scene.add(interiorGroup);
     showPointPanel(e.place as Place);
     const [ox, oz] = e.outward;
+    // Soleira física (Refino 14/15): nasce logo dentro da porta,
+    // na cota do piso interno, no saguão livre do layout — sem
+    // teleportar 6,5 m para dentro de móvel/divisória.
+    const spawn = interiorGroup.userData.spawn as
+      { x: number; z: number } | undefined;
+    const facadeX = e.facade ? e.facade[0] : e.door.x - ox * 0.7;
+    const facadeZ = e.facade ? e.facade[1] : e.door.z - oz * 0.7;
     player.position.set(
-      e.door.x - ox * 6.5, e.base + 0.16, e.door.z - oz * 6.5,
+      spawn?.x ?? facadeX - ox * 1.35,
+      e.physics.thresholdY,
+      spawn?.z ?? facadeZ - oz * 1.35,
     );
-    collision.resolveInside(player.position, e.polygon, 0.9);
+    collision.resolveInside(player.position, e.polygon, 0.55);
+    resolveInteriorFurniture(player.position.x, player.position.z);
+    collision.resolveInside(player.position, e.polygon, 0.55);
     player.rotation.y = Math.atan2(-ox, -oz);
     camYaw = Math.atan2(ox, oz);
-    camDist = 6; camPitch = 0.22;
+    camDist = 4.6; camPitch = 0.22;
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
     camera.updateProjectionMatrix();
@@ -2878,11 +5127,24 @@ async function main(): Promise<void> {
     const e = inside;
     inside = null;
     attendant = null;
+    presence21 = null; // demo local não sobrevive à saída
     pointPanel.hidden = true;
     if (interiorGroup) { scene.remove(interiorGroup); disposeGroup(interiorGroup); interiorGroup = null; }
-    player.position.set(
-      e.door.x + e.outward[0] * 1.6, 0, e.door.z + e.outward[1] * 1.6,
-    );
+    // Retorno seguro à rua: primeiro ponto fora da fachada com
+    // folga real de parede/peça; sem folga, o de maior folga.
+    const facadeX = e.facade ? e.facade[0] : e.door.x - e.outward[0] * 0.7;
+    const facadeZ = e.facade ? e.facade[1] : e.door.z - e.outward[1] * 0.7;
+    let exitX = facadeX + e.outward[0] * 1.6;
+    let exitZ = facadeZ + e.outward[1] * 1.6;
+    let bestClear = -Infinity;
+    for (const dist of [1.6, 2.3, 3.0, 3.8]) {
+      const cx = facadeX + e.outward[0] * dist;
+      const cz = facadeZ + e.outward[1] * dist;
+      const clear = collision.pointClearance(cx, cz, 4);
+      if (clear > bestClear) { bestClear = clear; exitX = cx; exitZ = cz; }
+      if (clear >= 0.75) { exitX = cx; exitZ = cz; break; }
+    }
+    player.position.set(exitX, 0, exitZ);
     collision.resolve(player.position, 0.45, e.building?.id);
     resolvePlayerVsCar();
     player.position.y = surfaceY(player.position.x, player.position.z);
@@ -2975,6 +5237,9 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
     controls.enabled = true;
     if (frameAll) frameWholeMap();
+    // Refino 37: impostores/ruas do mapa inteiro em rajada —
+    // oeste não nasce plano escuro vazio à noite.
+    burstStreaming37("aerea", controls.target.x, controls.target.z);
     updateCameraButtons();
     drawMinimap(world, player, car.group, showPins, controls.target);
   }
@@ -3043,22 +5308,87 @@ async function main(): Promise<void> {
   });
   function interact(): void {
     if (mode === "carro") { exitCar(); return; }
-    if (mode !== "andar") return;
+    // Refino 11: E/botao NUNCA e clique morto, em teclado ou toque.
+    // Fora da zona, o guia diz o que falta (distancia/direcao do
+    // alvo mais perto) em vez de depender do estado do prompt.
+    if (mode === "voar") {
+      showInteractGuide(
+        "Você está na vista aérea: use “Descer aqui” ou " +
+        "“Voltar ao avatar” e chegue junto ao carro ou a uma " +
+        "porta para entrar (E ou botão Entrar).",
+      );
+      return;
+    }
     if (inside) {
-      const d = Math.hypot(inside.door.x - player.position.x,
-        inside.door.z - player.position.z);
-      if (d < 4.5) exitInterior();
+      const facadeX = inside.facade ? inside.facade[0]
+        : inside.door.x - inside.outward[0] * 0.7;
+      const facadeZ = inside.facade ? inside.facade[1]
+        : inside.door.z - inside.outward[1] * 0.7;
+      const d = Math.hypot(facadeX - player.position.x,
+        facadeZ - player.position.z);
+      if (d < 3.0) { exitInterior(); return; }
+      // Refino 16: ponto de presença (balcão/atendente genérico).
+      // Comércio/serviço desativado sem aceite; repartição com
+      // fluxo demonstrativo sem vínculo oficial/dado pessoal.
+      const presence = interiorGroup?.userData.presence as
+        Presence | undefined;
+      const presencePoint = interiorGroup?.userData.presencePoint as
+        { x: number; z: number; radius: number } | undefined;
+      if (presence && presencePoint &&
+          Math.hypot(presencePoint.x - player.position.x,
+            presencePoint.z - player.position.z) <=
+            presencePoint.radius) {
+        const flows = ["informacao", "protocolo", "agendamento"] as const;
+        const flow = presence.kind === "reparticao"
+          ? flows[presenceFlowStep++ % flows.length] : undefined;
+        // Refino 21: fala coerente com demo desligada/ligada;
+        // presenceMessage (Refino 16/19) segue de reserva.
+        showInteractGuide(presence21
+          ? counterMessage21(presence21, flow)
+          : presenceMessage(presence, flow));
+        return;
+      }
+      showInteractGuide(
+        `Para sair de ${inside.place.name}, volte até a porta ` +
+        `(faltam ${Math.max(1, Math.round(d - 2.5))} m).`,
+      );
       return;
     }
     const e = nearestEnterable();
+    const carD = Math.hypot(car.group.position.x - player.position.x,
+      car.group.position.z - player.position.z);
     if (e && (!nearCar() ||
         Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z) <
-        Math.hypot(car.group.position.x - player.position.x,
-          car.group.position.z - player.position.z))) {
+        carD)) {
       enterInterior(e);
-    } else if (nearCar()) {
-      enterCar();
+      return;
     }
+    if (nearCar()) { enterCar(); return; }
+    // Alvo mais perto (porta ou carro) com direcao relativa a camera.
+    let nearestDoor: Enterable | null = null;
+    let doorD = Infinity;
+    for (const cand of enterables) {
+      const d = Math.hypot(cand.door.x - player.position.x,
+        cand.door.z - player.position.z);
+      if (d < doorD) { doorD = d; nearestDoor = cand; }
+    }
+    const target = nearestDoor && doorD < carD
+      ? { name: nearestDoor.place.name, x: nearestDoor.door.x,
+          z: nearestDoor.door.z, d: doorD }
+      : { name: "seu carro 🚗", x: car.group.position.x,
+          z: car.group.position.z, d: carD };
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    const tx = (target.x - player.position.x) / (target.d || 1);
+    const tz = (target.z - player.position.z) / (target.d || 1);
+    const rel = Math.atan2(tx * -fz + tz * fx, tx * fx + tz * fz);
+    const direction = Math.abs(rel) < 0.6 ? "à frente"
+      : Math.abs(rel) > 2.5 ? "atrás de você"
+      : rel > 0 ? "à sua direita" : "à sua esquerda";
+    showInteractGuide(
+      `Ainda não dá para entrar: ${target.name} está a ` +
+      `${Math.round(target.d)} m, ${direction}. Aproxime até ` +
+      `aparecer o aviso de entrar (até 4 m) e aperte E de novo.`,
+    );
   }
 
   // Câmera de terceira pessoa: arrastar gira, roda/pinça aproxima.
@@ -3189,13 +5519,15 @@ async function main(): Promise<void> {
       controls.update();
       drawMinimap(world, player, car.group, showPins, controls.target);
     } else {
-      flyTo({ name: "Ponto no mapa", x, y: heightAt(x, z), z, lat: 0, lon: 0 }, 220, 150);
+      flyTo({ name: "Ponto no mapa", x, y: heightAt(x, z), z, lat: 0, lon: 0 }, 26);
     }
   });
 
   const keys = new Set<string>();
   window.addEventListener("keydown", (event) => {
-    if ((event.target as HTMLElement).tagName === "INPUT") return;
+    const targetTag = (event.target as HTMLElement).tagName;
+    if (targetTag === "INPUT" || targetTag === "TEXTAREA" ||
+        targetTag === "SELECT") return;
     const key = event.key.toLowerCase();
     if (key === " ") {
       event.preventDefault();
@@ -3205,7 +5537,7 @@ async function main(): Promise<void> {
         queueJump();
       }
     }
-    if (key === "e" && mode !== "voar" && !event.repeat) interact();
+    if (key === "e" && !event.repeat) interact();
     if (key === "f" && !event.repeat) toggleFly();
     if (key === "escape" && mode === "voar") exitAerial();
     if (mode === "voar" && (key === "+" || key === "=" || key === "-")) {
@@ -3219,6 +5551,10 @@ async function main(): Promise<void> {
       controls.update();
     }
     if (key === "c" && !event.repeat) cycleCamera();
+    if (key === "l" && !event.repeat) {
+      accessibility23 = { ...accessibility23, captions: !accessibility23.captions };
+      syncAccessibility23();
+    }
     keys.add(key);
   });
   window.addEventListener("keyup", (event) => {
@@ -3271,13 +5607,34 @@ async function main(): Promise<void> {
   // (não ao vértice: no meio de um trecho longo o vértice mais
   // próximo pode ser de outra rua). Limiar de 35 m: além disso o
   // rótulo volta ao nome do sítio em vez de inventar uma rua.
-  const namedSegments = surfaceSegments.filter((s) => s.name);
+  // Refino 11: grade espacial das vias nomeadas. Antes cada
+  // checagem varria TODOS os segmentos nomeados do mapa (e o
+  // minimapa redesenhava todas as vias/pinos) a cada 350 ms —
+  // custo fixo alto mesmo parado, pior na vista aerea.
+  const namedGrid = new Map<string, SurfaceSegment[]>();
+  for (const segment of surfaceSegments) {
+    if (!segment.name) continue;
+    const cell = 64;
+    for (let cx = Math.floor((Math.min(segment.ax, segment.bx) - 40) / cell);
+         cx <= Math.floor((Math.max(segment.ax, segment.bx) + 40) / cell); cx++) {
+      for (let cz = Math.floor((Math.min(segment.az, segment.bz) - 40) / cell);
+           cz <= Math.floor((Math.max(segment.az, segment.bz) + 40) / cell); cz++) {
+        const key = `${cx},${cz}`;
+        const list = namedGrid.get(key) ?? [];
+        list.push(segment);
+        namedGrid.set(key, list);
+      }
+    }
+  }
   let lastStreetCheck = 0;
   const updateStreet = (now: number): void => {
     if (now - lastStreetCheck < 350) return;
     lastStreetCheck = now;
     let best = "";
     let bestDistance2 = Infinity;
+    const namedSegments = namedGrid.get(
+      `${Math.floor(player.position.x / 64)},${Math.floor(player.position.z / 64)}`,
+    ) ?? [];
     for (const segment of namedSegments) {
       const d2 = segmentDistance2(player.position.x, player.position.z, segment);
       if (d2 < bestDistance2) { bestDistance2 = d2; best = segment.name!; }
@@ -3294,8 +5651,9 @@ async function main(): Promise<void> {
       `${lat.toFixed(5)}, ${lon.toFixed(5)} · altitude ${player.position.y.toFixed(0)} m`;
     drawMinimap(
       world, player, car.group, showPins,
-      mode === "voar" ? controls.target : undefined,
+      mode === "voar" ? controls.target : undefined, routeGuide31,
     );
+    updateChipDistances(now);
   };
 
   // Deep-links de conferência visual:
@@ -3316,6 +5674,12 @@ async function main(): Promise<void> {
     const dz = car.group.position.z - player.position.z;
     if (Math.hypot(dx, dz) > 1) camYaw = Math.atan2(-dx, -dz) + 0.10;
   }
+  // Refino 18: spawn inicial provado — avatar fora de prédio/
+  // telhado (o ponto do marco pode cair sobre casarão e o
+  // resolve sozinho não garantia saída) e carro alcançável.
+  // flyTo já pousa seguro; a prova abaixo é a rede final e o
+  // resultado vai p/ __olindaStats.spawnProof.
+  const spawnProof = { avatarClear: false, carNear: false, carDistM: 0 };
   flyTo(
     initial,
     Number(params.get("dist")) || 13,
@@ -3387,6 +5751,20 @@ async function main(): Promise<void> {
       camera.lookAt(focus);
       player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
     }
+  }
+  {
+    if (collision.buildingAt(player.position.x, player.position.z)) {
+      const safe = safeSpawnPoint(initial.x, initial.z);
+      player.position.set(safe.x, surfaceY(safe.x, safe.z), safe.z);
+      collision.resolve(player.position, 0.45);
+      player.position.y = surfaceY(player.position.x, player.position.z);
+    }
+    spawnProof.carNear = bringCarNearPlayer();
+    spawnProof.avatarClear =
+      !collision.buildingAt(player.position.x, player.position.z);
+    spawnProof.carDistM = Math.round(Math.hypot(
+      car.group.position.x - player.position.x,
+      car.group.position.z - player.position.z));
   }
   const wantedMode = params.get("mode");
   if (wantedMode === "aerea" || wantedMode === "aerial" || wantedMode === "fly") {
@@ -3494,12 +5872,26 @@ async function main(): Promise<void> {
     placeStreaming();
   };
   window.addEventListener("resize", placeStreaming);
+  // Refino 18: banner com prazo duro. Antes o aviso de boot
+  // sumia em 9 s mas o loop de streaming reabria "Entorno
+  // carregando…" por até 25 s (e o "100% pronto" persistia no
+  // desktop). Agora: aviso tem janela própria, o banner de
+  // entorno morre em 18 s no máximo e nada reabre depois.
+  let streamingNoticeUntil = 0;
+  const showStreamingNotice = (text: string, ms = 7000): void => {
+    streamingNoticeUntil = performance.now() + ms;
+    setStreaming(text);
+    setTimeout(() => {
+      if (performance.now() >= streamingNoticeUntil) {
+        streamingEl.hidden = true;
+      }
+    }, ms + 50);
+  };
   if (bootWarnings.length) {
-    setStreaming(
+    showStreamingNotice(
       `${bootWarnings.length} camada(s) nao carregaram; ` +
       "o restante do mundo abriu. Detalhe no console/stats.",
     );
-    setTimeout(() => { streamingEl.hidden = true; }, 9000);
   }
   let derivedLoaded = derivedFiles.length === 0;
   const loadDerivedBuildings = async (): Promise<void> => {
@@ -3511,10 +5903,11 @@ async function main(): Promise<void> {
     let derivedFailed = 0;
     for (const file of derivedFiles) {
       try {
-        const part = await fetchJsonProgress<{ buildings: Building[] }>(
-          `/data/${file}`, 100, 100,
-          `Baixando edificacoes PE3D ${derivedDone + 1}/${derivedFiles.length}…`,
-        );
+        // Sem setLoading: a tela de boot já fechou e o banner
+        // finito é quem fala do entorno (nada de "100%" preso).
+        const response = await fetch(`/data/${file}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const part = (await response.json()) as { buildings: Building[] };
         const fresh: Building[] = [];
         for (const b of part.buildings) {
           if (!knownBuildingIds.has(b.id)) {
@@ -3528,7 +5921,8 @@ async function main(): Promise<void> {
           collision.addBuildings(fresh);
           buildingStream.addBuildings(fresh);
           world.meta.stats.buildings = world.buildings.length;
-          updateStatsText();
+          // Refino 11: contagem do HUD nao sobe durante a carga;
+          // atualiza uma unica vez quando os derivados fecham.
         }
       } catch (error) {
         derivedFailed++;
@@ -3541,21 +5935,28 @@ async function main(): Promise<void> {
       await yieldFrame();
     }
     if (derivedFailed) {
-      setStreaming(
+      showStreamingNotice(
         `${derivedFailed} arquivo(s) de edificacoes PE3D nao carregaram; ` +
         "o restante do mundo segue aberto.",
       );
-      setTimeout(() => { streamingEl.hidden = true; }, 9000);
     }
     derivedLoaded = true;
+    derivedSettledForStats = true;
+    updateStatsText();
   };
   // Primeiro frame primeiro; modelos e derivados logo depois.
-  setTimeout(() => {
-    startModels();
-    void loadDerivedBuildings();
-  }, 350);
+  // Modelos primeiro (avatar/carro do conceito), derivados
+  // depois: os dois disputando banda/CPU atrasavam o primeiro
+  // passeio no desktop.
+  setTimeout(() => { startModels(); }, 350);
+  setTimeout(() => { void loadDerivedBuildings(); }, 1600);
 
+  const streamingStartedAt = performance.now();
+  let streamingDone = false;
   let fpsEma = 60;
+  let audioSnapCache: ReturnType<typeof life.audioSnapshot> | null = null;
+  let audioSnapTimer = 0;
+  let ambienceAccum = 0;
   let daylightTimer = 0;
   let lastStreamingUiAt = 0;
   const tilesDebugEl = params.has("tiles")
@@ -3576,17 +5977,21 @@ async function main(): Promise<void> {
   let hudRectsViewport = "";
   const refreshHudRects = (now: number): ScreenRect[] => {
     const viewport = `${window.innerWidth}x${window.innerHeight}`;
-    if (now - hudRectsAt < 120 && viewport === hudRectsViewport) {
+    const dirty = (window as unknown as {
+      __olindaHudDirty?: boolean }).__olindaHudDirty;
+    if (!dirty && now - hudRectsAt < 120 && viewport === hudRectsViewport) {
       return hudRects;
     }
     hudRectsAt = now;
     hudRectsViewport = viewport;
+    (window as unknown as { __olindaHudDirty?: boolean })
+      .__olindaHudDirty = false;
     const selectors = [
       "#hud-card", "#place", "#btn-aerial", "#panel-toggle",
       "#panel", "#point-panel", "#prompt", "#car-chip", "#speed",
       "#streaming", "#touch-actions", "#joystick", "#landmarks",
-      "#aerial-bar", "#attribution", "#tiles-debug",
-      "#car-controls button",
+      "#aerial-bar", "#attribution", "#tiles-debug", "#perf-meter",
+      "#car-controls button", "#route-guide31",
     ];
     const rects: ScreenRect[] = [];
     for (const selector of selectors) {
@@ -3595,8 +6000,8 @@ async function main(): Promise<void> {
         if (r.width < 4 || r.height < 4) continue;
         // Margem de respiro: rótulo encostado no HUD também lê mal.
         rects.push({
-          left: r.left - 6, top: r.top - 6,
-          right: r.right + 6, bottom: r.bottom + 6,
+          left: r.left - 10, top: r.top - 10,
+          right: r.right + 10, bottom: r.bottom + 10,
         });
       }
     }
@@ -3612,8 +6017,13 @@ async function main(): Promise<void> {
   const right = new THREE.Vector3();
   const movement = new THREE.Vector3();
 
-  const animate = (): void => {
+  let lastPerfUiAt = 0;
+  const animate = (stampMs = performance.now()): void => {
     requestAnimationFrame(animate);
+    // Delta bruto do rAF p/ o medidor e p/ a qualidade adaptativa
+    // (o clamp de 50 ms da física escondia queda abaixo de 20 FPS
+    // e o fpsEma antigo nunca via o quadro real).
+    const rawFrameMs = perfMeter.sample(stampMs);
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
 
@@ -3700,62 +6110,76 @@ async function main(): Promise<void> {
         joystick.x,
         -1, 1,
       );
+      // Refino 13: dinâmica por pedal com curso, freio/ré com
+      // engate, arrasto/rolamento/freio-motor separados, ladeira
+      // medida no pitch assentado e esterço com teto por
+      // velocidade (gameplay.stepCarDynamics, medido headless).
       const heading0 = car.group.rotation.y;
       const fwdX = Math.sin(heading0), fwdZ = Math.cos(heading0);
-      let fwdSpeed = carVel.x * fwdX + carVel.z * fwdZ;
-      if (handbrake) {
-        // Freio de mão: trava as rodas traseiras, para rápido.
-        const decel = 13 * dt;
-        fwdSpeed = Math.abs(fwdSpeed) <= decel
-          ? 0 : fwdSpeed - Math.sign(fwdSpeed) * decel;
-      } else if (gas > 0) {
-        const accel = 7 * Math.max(0.12, 1 - Math.max(0, fwdSpeed) / 23);
-        fwdSpeed += accel * gas * dt;
-      } else if (brakeInput > 0) {
-        if (fwdSpeed > 0.4) {
-          fwdSpeed = Math.max(0, fwdSpeed - 11 * brakeInput * dt);
-        } else {
-          fwdSpeed = Math.max(-7, fwdSpeed - 4.5 * brakeInput * dt);
-        }
-      } else {
-        // Freio-motor + arrasto ao soltar tudo.
-        const decel = (1.1 + 0.012 * fwdSpeed * fwdSpeed) * dt;
-        fwdSpeed = Math.abs(fwdSpeed) <= decel
-          ? 0 : fwdSpeed - Math.sign(fwdSpeed) * decel;
-      }
-      fwdSpeed = THREE.MathUtils.clamp(fwdSpeed, -7, 21.5);
-      // Esterço máximo cai com a velocidade; retorno ao centro é
-      // mais rápido que a entrada (volante se autocentra).
-      const steerMax = 0.55 / (1 + (Math.abs(fwdSpeed) / 9) ** 2);
-      const steerTarget = -steerInput * steerMax;
-      const steerRate = Math.abs(steerInput) > 0.05 ? 7 : 11;
-      carSteer += (steerTarget - carSteer) * (1 - Math.exp(-dt * steerRate));
-      if (Math.abs(fwdSpeed) > 0.05) {
-        const yawRate = (fwdSpeed / 2.45) * Math.tan(carSteer) *
-          (handbrake ? 1.45 : 1);
-        car.group.rotation.y += yawRate * dt;
-      }
+      const lat0X = fwdZ, lat0Z = -fwdX;
+      carDynamics.fwdSpeed = carVel.x * fwdX + carVel.z * fwdZ;
+      carDynamics.latSpeed = carVel.x * lat0X + carVel.z * lat0Z;
+      carDynamics.steer = carSteer;
+      const grade = THREE.MathUtils.clamp(
+        -Math.tan(car.group.rotation.x), -0.35, 0.35);
+      lastSurface = surfaceKindAt(
+        car.group.position.x, car.group.position.z);
+      const surfaceProps = SURFACES[lastSurface];
+      const yawRate = stepCarDynamics(carDynamics, {
+        gas, brake: brakeInput, steer: steerInput, handbrake, grade,
+        surfaceMu: wetFriction25(surfaceProps.muStatic, weather25, lastSurface),
+        rolling: surfaceProps.rolling,
+      }, dt);
+      carSteer = carDynamics.steer;
+      let fwdSpeed = carDynamics.fwdSpeed;
+      car.group.rotation.y += yawRate * dt;
       const heading = car.group.rotation.y;
       const nFwdX = Math.sin(heading), nFwdZ = Math.cos(heading);
-      // Lateral (perpendicular à frente) amortecida pela aderência;
-      // com freio de mão a traseira solta e o carro desliza.
       const latX = nFwdZ, latZ = -nFwdX;
-      let latSpeed = carVel.x * latX + carVel.z * latZ;
-      latSpeed *= Math.exp(-dt * (handbrake ? 2.0 : 8.5));
+      const latSpeed = carDynamics.latSpeed;
       carVel.x = nFwdX * fwdSpeed + latX * latSpeed;
       carVel.z = nFwdZ * fwdSpeed + latZ * latSpeed;
+      const prevCarX = car.group.position.x;
+      const prevCarZ = car.group.position.z;
       car.group.position.x += carVel.x * dt;
       car.group.position.z += carVel.z * dt;
       car.group.position.x = THREE.MathUtils.clamp(car.group.position.x, t.minX + 6, t.maxX - 6);
       car.group.position.z = THREE.MathUtils.clamp(car.group.position.z, t.minZ + 6, t.maxZ - 6);
-      if (resolveCarCollision() ||
-          life.collideCircle(car.group.position, 1.05)) {
-        carVel.x *= 0.3;
-        carVel.z *= 0.3;
-        fwdSpeed *= 0.3;
+      const impact = resolveCarCollision(prevCarX, prevCarZ);
+      if (impact.hit) {
+        const into = slideVelocity(
+          carVel, impact.nx, impact.nz, impact.depth);
+        if (into > 0.8) {
+          carDynamics.damage = Math.min(1,
+            carDynamics.damage + impactDamage(into, CAR_MASS_KG) * 0.55);
+          carShake = Math.min(1, carShake + into * 0.09);
+        }
+        fwdSpeed = carVel.x * nFwdX + carVel.z * nFwdZ;
+      }
+      const npcHit = life.collideCircleDetailed(
+        car.group.position, 1.05,
+        Math.hypot(carVel.x, carVel.z), true);
+      if (npcHit.hit) {
+        const into = slideVelocity(
+          carVel, npcHit.nx, npcHit.nz, npcHit.depth);
+        // NPC cede/empurra (life.ts); aqui o carro perde a
+        // componente normal e um pouco do tangencial por massa.
+        if (npcHit.kind === "npc-pedestre") {
+          carVel.x *= 0.82;
+          carVel.z *= 0.82;
+        }
+        if (into > 1.5 && npcHit.kind !== "npc-pedestre") {
+          carDynamics.damage = Math.min(1,
+            carDynamics.damage + impactDamage(into, CAR_MASS_KG) * 0.4);
+          carShake = Math.min(1, carShake + into * 0.07);
+        }
+        fwdSpeed = carVel.x * nFwdX + carVel.z * nFwdZ;
       }
       carSpeed = fwdSpeed;
-      settleCarOnWheels(false, dt);
+      carShake *= Math.exp(-dt * 6);
+      settleCarOnWheels(false, dt,
+        carDynamics.accel + carShake * 6,
+        yawRate * fwdSpeed);
       for (const wheel of car.wheels) wheel.rotation.x += (carSpeed / 0.333) * dt;
       // Ackermann: a roda interna esterça mais que a externa.
       const track = car.frontPivots.length >= 2
@@ -3788,33 +6212,105 @@ async function main(): Promise<void> {
         camYaw += yawDiff * Math.min(1, dt * 1.6);
       }
     } else {
-      // Andar/correr: velocidades realistas (2,2 / 5,5 m/s),
-      // aceleração e frenagem suaves, joystick analógico
-      // proporcional. A animação recebe a velocidade real.
+      // Andar/correr com física de vida real (Refino 14):
+      // atrito da superfície, ladeira, degrau/soleira/meio-fio,
+      // queda com gravidade 9,81 e pulo humano com buffer/coyote
+      // (physics.stepCharacter, medido na auditoria sintética).
       const maxSpeed = running ? 5.5 : 2.2;
       const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-      // Frente da câmera no plano: de trás do avatar para onde ele olha.
       const fx = -sin, fz = -cos;
       const rx = -fz, rz = fx;
       const desiredX = (fx * inputY + rx * inputX) * maxSpeed;
       const desiredZ = (fz * inputY + rz * inputX) * maxSpeed;
-      const accelRate = grounded ? (inputMag > 0.05 ? 11 : 14) : 3.2;
-      const dvx = desiredX - playerVel.x;
-      const dvz = desiredZ - playerVel.z;
-      const dvLen = Math.hypot(dvx, dvz);
-      const dvMax = accelRate * dt;
-      if (dvLen > dvMax && dvLen > 0) {
-        playerVel.x += (dvx / dvLen) * dvMax;
-        playerVel.z += (dvz / dvLen) * dvMax;
-      } else {
-        playerVel.x = desiredX;
-        playerVel.z = desiredZ;
+      lastSurface = inside ? "interior"
+        : surfaceKindAt(player.position.x, player.position.z);
+      const sink = SURFACES[lastSurface].sink * 0.7;
+      character.x = player.position.x;
+      character.z = player.position.z;
+      character.y = player.position.y;
+      character.vx = playerVel.x;
+      character.vz = playerVel.z;
+      character.vy = velY;
+      character.grounded = grounded;
+      const wasGrounded = grounded;
+      const nowS = performance.now() / 1000;
+      const jumpPressed = nowS <= jumpBufferUntil;
+      if (jumpPressed) jumpBufferUntil = 0;
+      const prevPlayerX = player.position.x;
+      const prevPlayerZ = player.position.z;
+      stepCharacter(character, {
+        desiredX, desiredZ, jumpPressed, jumpHeld, running,
+      }, dt, (x, z) => inside
+        ? inside.base + 0.16
+        : surfaceY(x, z) - sink,
+      lastSurface, (state) => {
+        // Colisão horizontal na posição já movida: prédio+peça
+        // sólida varridos (sem túnel nem canto preso), carro do
+        // jogador, NPC/estacionado e postes de sinalização.
+        player.position.x = THREE.MathUtils.clamp(
+          state.x, t.minX + 4, t.maxX - 4);
+        player.position.z = THREE.MathUtils.clamp(
+          state.z, t.minZ + 4, t.maxZ - 4);
+        player.position.y = state.y;
+        if (inside) {
+          collision.resolveInside(player.position, inside.polygon, 0.6);
+          const hit = resolveInteriorFurniture(prevPlayerX, prevPlayerZ);
+          if (hit?.hit) {
+            const vel = { x: state.vx, z: state.vz };
+            slideVelocity(vel, hit.nx, hit.nz, hit.depth);
+            state.vx = vel.x;
+            state.vz = vel.z;
+          }
+          collision.resolveInside(player.position, inside.polygon, 0.6);
+          resolveInteriorFurniture(player.position.x, player.position.z);
+        } else {
+          const body = {
+            feetY: state.y, height: AVATAR_HEIGHT,
+            stepMax: AVATAR_STEP_MAX,
+          };
+          const hit = collision.resolveSwept(
+            player.position, prevPlayerX, prevPlayerZ, 0.45,
+            undefined, body);
+          if (hit.hit) {
+            const vel = { x: state.vx, z: state.vz };
+            slideVelocity(vel, hit.nx, hit.nz, hit.depth);
+            state.vx = vel.x;
+            state.vz = vel.z;
+          }
+          resolvePlayerVsCar();
+          const npcHit = life.collideCircleDetailed(
+            player.position, 0.45,
+            Math.hypot(state.vx, state.vz), false);
+          if (npcHit.hit && npcHit.kind === "npc-carro") {
+            // Carro NPC em movimento empurra o avatar para fora
+            // (sem gore): impulso lateral contido.
+            state.vx += npcHit.nx * 1.6;
+            state.vz += npcHit.nz * 1.6;
+          }
+          for (const post of signage.colliders) {
+            const dx = player.position.x - post.x;
+            const dz = player.position.z - post.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = post.radius + 0.45;
+            if (dist >= minDist || dist < 0.001) continue;
+            player.position.x = post.x + (dx / dist) * minDist;
+            player.position.z = post.z + (dz / dist) * minDist;
+          }
+          collision.resolve(player.position, 0.45, undefined, body);
+        }
+        state.x = player.position.x;
+        state.z = player.position.z;
+      });
+      player.position.set(character.x, character.y, character.z);
+      playerVel.x = character.vx;
+      playerVel.z = character.vz;
+      velY = character.vy;
+      grounded = character.grounded;
+      if (!wasGrounded && grounded && character.landImpact > 0.5) {
+        landDip = Math.min(0.16, character.landImpact * 0.016);
       }
       const speedNow = Math.hypot(playerVel.x, playerVel.z);
-      player.position.x += playerVel.x * dt;
-      player.position.z += playerVel.z * dt;
       if (footCam === "primeira") {
-        // Corpo acompanha o olhar (sombra/ao sair da 1ª pessoa).
         player.rotation.y = Math.atan2(fx, fz);
       } else if (speedNow > 0.3) {
         const targetYaw = Math.atan2(playerVel.x, playerVel.z);
@@ -3822,55 +6318,6 @@ async function main(): Promise<void> {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         player.rotation.y += diff * Math.min(1, dt * 10);
-      }
-      player.position.x = THREE.MathUtils.clamp(player.position.x, t.minX + 4, t.maxX - 4);
-      player.position.z = THREE.MathUtils.clamp(player.position.z, t.minZ + 4, t.maxZ - 4);
-      if (inside) {
-        collision.resolveInside(player.position, inside.polygon, 0.85);
-        resolveInteriorFurniture();
-        collision.resolveInside(player.position, inside.polygon, 0.85);
-      } else {
-        collision.resolve(player.position, 0.45);
-        resolvePlayerVsCar();
-        life.collideCircle(player.position, 0.45);
-        collision.resolve(player.position, 0.45);
-      }
-      const floorY = inside
-        ? inside.base + 0.16
-        : surfaceY(player.position.x, player.position.z);
-      const nowS = performance.now() / 1000;
-      if (grounded) coyoteUntil = nowS + 0.12;
-      // Pulo com buffer (apertou um pouco antes de pousar) e
-      // coyote time (apertou logo depois de sair da borda).
-      if (nowS <= jumpBufferUntil && (grounded || nowS <= coyoteUntil)) {
-        velY = 5.1;
-        grounded = false;
-        jumpBufferUntil = 0;
-        coyoteUntil = 0;
-      }
-      if (!grounded) {
-        grounded = false;
-        // Gravidade: subida segurada mais leve, soltar corta o
-        // pulo (altura variável), queda mais pesada.
-        const gravity = velY > 0 ? (jumpHeld ? 13.5 : 27) : 20;
-        velY = Math.max(-14, velY - gravity * dt);
-        player.position.y += velY * dt;
-        if (player.position.y <= floorY) {
-          const impact = Math.max(0, -velY);
-          player.position.y = floorY;
-          velY = 0;
-          grounded = true;
-          // Aterrissagem: mergulho curto da câmera/corpo.
-          landDip = Math.min(0.16, impact * 0.014);
-        }
-      } else {
-        // Pes no piso desenhado, sem lag de lerp: o seguimento
-        // suavizado deixava o avatar flutuando descendo a ladeira
-        // e afundado subindo (screenshot do dono, Quatro Cantos).
-        // Pulo continua fisico (grounded=false); pouso assenta exato.
-        player.position.y = floorY;
-        velY = 0;
-        grounded = true;
       }
       landDip *= Math.exp(-dt * 7);
       player.scale.y = 1 - landDip * 0.55;
@@ -3956,13 +6403,17 @@ async function main(): Promise<void> {
       const shoulder = mode === "andar" && footCam === "ombro";
       const focus = (mode === "carro" ? car.group.position : player.position).clone();
       focus.y += mode === "carro" ? 1.7 : shoulder ? 1.58 : 1.75;
-      if (shoulder) {
-        // Ombro direito: foco deslocado p/ avatar ficar à esquerda
-        // do quadro e a rua abrir à frente.
-        focus.x += Math.cos(camYaw) * 0.85;
-        focus.z += -Math.sin(camYaw) * 0.85;
+      const shoulderFrame = shoulder
+        ? shoulderCameraFrame(3.8) : null;
+      if (shoulder && shoulderFrame) {
+        // Ombro direito contido (Refino 16): offset menor e
+        // escalado com a distância real (abaixo), p/ o avatar
+        // não sair do quadro quando a parede encurta a câmera.
+        focus.x += Math.cos(camYaw) * shoulderFrame.offset;
+        focus.z += -Math.sin(camYaw) * shoulderFrame.offset;
       }
-      let dist = shoulder ? 3.4 : camDist;
+      let dist = shoulder ? 3.8 : camDist;
+      const wantedDist = dist;
       const dir = new THREE.Vector3(
         Math.sin(camYaw) * Math.cos(camPitch),
         Math.sin(camPitch),
@@ -3971,15 +6422,47 @@ async function main(): Promise<void> {
       if (!inside) {
         // Encurta a câmera se houver prédio/telhado/terreno entre
         // ela e o avatar (mesma checagem fina do teleporte).
-        dist = safeCameraDist(focus, dir, dist, shoulder ? 0.4 : 0.9);
+        dist = safeCameraDist(focus, dir, dist, shoulder ? 0.65 : 0.9);
+        if (shoulder) {
+          // Segmento avatar→câmera também livre (não só o foco
+          // deslocado): Ombro não clipa parede da esquina.
+          const avatarFocus = player.position.clone();
+          avatarFocus.y += 1.58;
+          dist = Math.min(dist,
+            safeCameraDist(avatarFocus, dir, dist, 0.5));
+        }
       } else {
         dist = Math.min(dist, 6);
-        // Câmera sempre dentro do footprint: encurta até caber.
-        while (dist > 1.8 &&
-            !pointInPolygon(focus.x + dir.x * dist, focus.z + dir.z * dist, inside.polygon)) {
-          dist *= 0.72;
+        // Câmera sempre dentro do footprint e sem atravessar
+        // divisória/móvel alto (Refino 15): encurta até o segmento
+        // foco→câmera ficar livre no PhysicsWorld do interior.
+        const interiorPhysics = interiorGroup?.userData
+          .interiorPhysics as {
+            segmentBlocked: (
+              x1: number, z1: number, x2: number, z2: number,
+              feetY: number, height: number, stepMax: number,
+              radius?: number,
+            ) => boolean;
+          } | undefined;
+        const floorY = (interiorGroup?.userData.floorY as
+          number | undefined) ?? inside.base + 0.16;
+        while (dist > 0.55) {
+          const camX = focus.x + dir.x * dist;
+          const camZ = focus.z + dir.z * dist;
+          const outside = !pointInPolygon(camX, camZ, inside.polygon);
+          const blocked = interiorPhysics?.segmentBlocked(
+            focus.x, focus.z, camX, camZ,
+            floorY, AVATAR_HEIGHT, AVATAR_STEP_MAX, 0.2,
+          ) ?? false;
+          if (!outside && !blocked) break;
+          dist *= 0.78;
         }
       }
+      // Refino 13: encurta rápido p/ não clipar, alonga lento
+      // p/ não saltar para trás ao liberar a esquina.
+      smoothedCamDist = smoothCameraDistance(
+        Math.min(smoothedCamDist, wantedDist), dist, dt);
+      dist = Math.min(dist, Math.max(inside ? 0.55 : 1.1, smoothedCamDist));
       const desired = focus.clone().addScaledVector(dir, dist);
       if (inside) {
         // Câmera do interior nunca atravessa o teto: teto a
@@ -4015,10 +6498,15 @@ async function main(): Promise<void> {
         }
       }
       if (shoulder) {
-        const ahead = focus.clone();
-        ahead.x += -Math.sin(camYaw) * 7;
-        ahead.z += -Math.cos(camYaw) * 7;
-        ahead.y -= 0.25;
+        // Olhar mistura avatar→frente conforme a distância real:
+        // câmera curta olha p/ o avatar (ele fica no quadro),
+        // câmera cheia abre a rua à frente.
+        const frame = shoulderCameraFrame(dist);
+        const ahead = player.position.clone();
+        ahead.y += 1.58;
+        ahead.x += -Math.sin(camYaw) * 7 * frame.lookBlend;
+        ahead.z += -Math.cos(camYaw) * 7 * frame.lookBlend;
+        ahead.y -= 0.25 * frame.lookBlend;
         camera.lookAt(ahead);
         controls.target.copy(ahead);
       } else {
@@ -4039,10 +6527,32 @@ async function main(): Promise<void> {
       interactButton.textContent = "Sair";
     } else if (mode === "andar") {
       if (inside) {
-        const d = Math.hypot(inside.door.x - player.position.x,
-          inside.door.z - player.position.z);
-        if (d < 4.5) prompt = `E ou botão: sair de ${inside.place.name}`;
-        interactButton.textContent = "Sair";
+        const facadeX = inside.facade ? inside.facade[0]
+          : inside.door.x - inside.outward[0] * 0.7;
+        const facadeZ = inside.facade ? inside.facade[1]
+          : inside.door.z - inside.outward[1] * 0.7;
+        const d = Math.hypot(facadeX - player.position.x,
+          facadeZ - player.position.z);
+        if (d < 3.0) {
+          prompt = `E ou botão: sair de ${inside.place.name}`;
+          interactButton.textContent = "Sair";
+        } else {
+          // Refino 21: perto do balcão o botão diz a ação real.
+          const pp = interiorGroup?.userData.presencePoint as
+            { x: number; z: number; radius: number } | undefined;
+          const atCounter = pp !== undefined &&
+            Math.hypot(pp.x - player.position.x,
+              pp.z - player.position.z) <= pp.radius;
+          if (atCounter) {
+            prompt = "E ou botão: falar no balcão (" +
+              (presence21?.localDemoEnabled
+                ? "demonstração local ligada)"
+                : "demonstração local desligada)");
+            interactButton.textContent = "Balcão";
+          } else {
+            interactButton.textContent = "Sair";
+          }
+        }
       } else {
         const e = nearestEnterable();
         if (e) prompt = `E ou botão: entrar em ${e.place.name}`;
@@ -4059,6 +6569,12 @@ async function main(): Promise<void> {
     }
     const promptVisible = prompt !== "" && (!instructional ||
       (!promptDismissed && performance.now() - promptShownAt < 6000));
+    gait22State = advanceGait22(gait22State, dt,
+      Math.hypot(playerVel.x, playerVel.z), grounded);
+    if (accessibility23.captions) {
+      const caption = prompt || streetEl.textContent || "";
+      if (captions23El.textContent !== caption) captions23El.textContent = caption;
+    }
     promptEl.textContent = prompt;
     promptEl.style.display = promptVisible ? "block" : "none";
     carSign.position.copy(car.group.position).y += 3.1;
@@ -4148,7 +6664,18 @@ async function main(): Promise<void> {
     // aparecer com o assentamento corrigido em surfaceY.
     const shadowFocus = mode === "voar" ? controls.target
       : mode === "carro" ? car.group.position : player.position;
-    const snap = (v: number) => Math.round(v / 16) * 16;
+    // Refino 11: snap fino (4 m, nao 16) — a grade grossa fazia a
+    // sombra do avatar pular/sumir ao cruzar celula, pior a tarde
+    // com sol baixo e sombra longa. Vies acompanha a elevacao:
+    // sol baixo pede normalBias menor (senao a sombra descola do
+    // pe) e a qualidade minima nao apaga mais a sombra.
+    const snap = (v: number) => Math.round(v / 4) * 4;
+    // Refino 13: viés pela altura da luz dominante (lua alta à
+    // noite não pede o viés de sol rasante — acne no escuro).
+    const lowSun = THREE.MathUtils.clamp(
+      1 - daylight.lightDirection.y / 0.65, 0, 1);
+    sun.shadow.normalBias = 0.06 - lowSun * 0.035;
+    sun.shadow.bias = -0.0002 + lowSun * 0.00008;
     sun.target.position.set(
       snap(shadowFocus.x), shadowFocus.y, snap(shadowFocus.z),
     );
@@ -4166,7 +6693,11 @@ async function main(): Promise<void> {
           if (!(obj instanceof THREE.Mesh)) return;
           if (obj.name === "contact-shadow") {
             obj.castShadow = false;
-            obj.renderOrder = Math.max(obj.renderOrder, 4);
+            obj.renderOrder = Math.max(obj.renderOrder, 6);
+            const blobMat = obj.material as THREE.MeshBasicMaterial;
+            blobMat.polygonOffset = true;
+            blobMat.polygonOffsetFactor = -4;
+            blobMat.depthWrite = false;
             return;
           }
           const material = obj.material as THREE.Material;
@@ -4202,7 +6733,13 @@ async function main(): Promise<void> {
       const aerialDist = mode === "voar"
         ? camera.position.distanceTo(controls.target) : 0;
       const narrow = vw < 560;
-      const labelCap = mode !== "voar" ? 999
+      // Refino 17: a pé o teto era 999 — sobreposição resolvida
+      // só deslocando pílula. Teto por largura + oclusão abaixo.
+      const labelCap = mode !== "voar"
+        ? Math.min(
+            narrow ? REFINO17_CAPS.groundLabelCapNarrow
+              : REFINO17_CAPS.groundLabelCapWide,
+            currentBudget.labelCap)
         : aerialDist > 3800 ? (narrow ? 7 : 9)
         : aerialDist > 2400 ? (narrow ? 10 : 14)
         : aerialDist > 1400 ? (narrow ? 15 : 20)
@@ -4226,8 +6763,28 @@ async function main(): Promise<void> {
         // produto escalar com a direção do olhar.
         const inFront = labelWorld.sub(camera.position)
           .dot(forward) > 0;
+        // Refino 17 (rótulo atravessando parede): oclusão do
+        // raio câmera→rótulo por topo de prédio real, com cache
+        // de 220 ms por rótulo. Atrás de parede desbota e perde
+        // prioridade; na aérea não se aplica (vê por cima).
+        let occlusion = 0;
+        if (mode !== "voar" && inFront && dist < 950) {
+          const nowMs = performance.now();
+          if (nowMs - item.occlusionAt > 220) {
+            item.occlusionAt = nowMs;
+            item.occlusion = labelOcclusion(
+              camera.position.x, camera.position.y, camera.position.z,
+              item.place.x, item.labelY, item.place.z,
+              (x, z) => {
+                const hit = collision.buildingAt(x, z);
+                return hit ? hit.base + hit.height : null;
+              });
+          }
+          occlusion = item.occlusion;
+        }
         return {
-          item, dist, opacity, inFront,
+          item, dist, occlusion,
+          opacity: labelOpacity(opacity, occlusion), inFront,
           // Perto do centro do enquadramento ganha do rótulo da
           // borda no mesmo nível (vista aérea); no chão, câmera.
           centerDist: mode === "voar"
@@ -4240,6 +6797,8 @@ async function main(): Promise<void> {
         };
       }).sort((a, b) =>
         a.item.tier - b.item.tier ||
+        // Livre ganha de atrás-de-parede no mesmo nível.
+        (a.occlusion > 0.45 ? 1 : 0) - (b.occlusion > 0.45 ? 1 : 0) ||
         b.item.priority - a.item.priority ||
         b.item.specificity - a.item.specificity ||
         a.centerDist - b.centerDist);
@@ -4262,8 +6821,14 @@ async function main(): Promise<void> {
               el.dataset.vw !== `${vw}x${vh}`) {
             el.style.visibility = "hidden";
             el.style.display = "block";
-            cand.item.w = el.offsetWidth || 90;
-            cand.item.h = el.offsetHeight || 22;
+            // Refino 11: medida real + folga de 14 px. A medida
+            // antiga (offsetWidth em cache, fonte/classe aerea
+            // trocando depois) subestimava nomes longos como
+            // "Igreja de Nossa Senhora dos Milagres" e a pilula
+            // vazava para tras do painel.
+            const measured = el.getBoundingClientRect();
+            cand.item.w = Math.ceil(measured.width || el.offsetWidth || 90) + 14;
+            cand.item.h = Math.ceil(measured.height || el.offsetHeight || 22) + 6;
             el.dataset.vw = `${vw}x${vh}`;
             el.style.visibility = "";
           }
@@ -4349,6 +6914,7 @@ async function main(): Promise<void> {
                 shownClusters.add(cand.item.cluster);
               }
               el.style.opacity = cand.opacity.toFixed(2);
+              el.classList.toggle("occluded", cand.occlusion > 0.45);
               // Âncora do transform: centro x, y = topo + 1,3*h.
               el.style.transform =
                 `translate(${chosen.left + w / 2}px, ` +
@@ -4363,6 +6929,24 @@ async function main(): Promise<void> {
       }
     }
 
+    // Blob de contato sempre assentado na superficie desenhada e
+    // mais presente com sol baixo (tarde): sem isso ele enterrava
+    // em calcada/faixa ou sumia sob o pavimento em alguns angulos.
+    // Refino 17: base 0,62 sobrescrevia todo frame a opacidade
+    // do blob do avatar (0,92) — era a sombra fraca do preview.
+    for (const [root, baseOpacity] of [
+      [player, 0.82], [car.group, 0.78],
+    ] as const) {
+      const blob = root.getObjectByName("contact-shadow") as THREE.Mesh | undefined;
+      if (!blob) continue;
+      const worldY = surfaceY(root.position.x, root.position.z) + 0.045;
+      blob.position.y = worldY - root.position.y;
+      const mat = blob.material as THREE.MeshBasicMaterial;
+      const afternoon = THREE.MathUtils.clamp(
+        1 - Math.abs(daylight.sunElevationDeg - 18) / 30, 0, 1);
+      mat.opacity = Math.min(0.97, baseOpacity + afternoon * 0.18) *
+        (1 - daylight.night * 0.30);
+    }
     if (attendant) attendant.updateIdle(dt);
     // Refino 8: na vista aérea inteira os pinos (escala até 9x,
     // raio de 2,4 km) viravam espinhos coloridos no horizonte;
@@ -4379,16 +6963,20 @@ async function main(): Promise<void> {
     }
 
     updateStreet(performance.now());
+    updateGuide31(performance.now());
     // Névoa acompanha a altitude: no chão é o haze litoral; na
     // vista aérea ela recua para o mapa inteiro não sumir.
+    weather25 = advanceWeather25(weather25, dt);
+    const weatherFx25 = weatherEffects25(weather25, { hour: daylight.hour });
     const fog = scene.fog as THREE.Fog;
     if (mode === "voar") {
       const aerialDist = camera.position.distanceTo(controls.target);
       fog.near = Math.max(520, aerialDist * 1.1);
       fog.far = Math.max(3400, aerialDist * 3.2);
     } else {
-      fog.near = 520;
-      fog.far = 3400;
+      // Refino 13: alcance fecha no crepúsculo/noite (fogScale).
+      fog.near = 520 * daylight.fogScale * weatherFx25.fogScale;
+      fog.far = 3400 * daylight.fogScale * weatherFx25.fogScale;
     }
     // Tiles/LOD: foco é o avatar/carro no chão e o centro do
     // enquadramento na vista aérea.
@@ -4399,29 +6987,62 @@ async function main(): Promise<void> {
       ? camera.position.distanceTo(controls.target)
       : 0;
     tileWorld.update(tileFocus, aerialDistNow);
-    // Streaming de edificações: poucos ms por frame, priorizado
-    // pelo foco — o resto do mapa entra sem travar o jogo.
-    buildingStream.update(tileFocus, aerialDistNow, coarsePointer ? 5 : 8);
+    // Refino 20: orçamento da cena vigente (troca de cena/degrau
+    // recalcula; sombra externa desliga no interior).
+    if (currentBudget.scene !== sceneKind20() ||
+        currentBudget.step !== qualityStep) {
+      currentBudget = sceneBudget(
+        sceneKind20(), qualityStep, deviceClass20);
+    }
+    updateWeather28(dt, elapsed);
+    const wantShadow = !shotMode && !inside;
+    if (sun.castShadow !== wantShadow) sun.castShadow = wantShadow;
+    // Rumo p/ priorizar streaming à frente (carro/avatar).
+    let headingX = 0;
+    let headingZ = 0;
+    if (mode === "carro") {
+      headingX = Math.sin(car.group.rotation.y);
+      headingZ = Math.cos(car.group.rotation.y);
+    } else if (mode === "andar") {
+      const speedNow = Math.hypot(playerVel.x, playerVel.z);
+      if (speedNow > 0.5) {
+        headingX = playerVel.x / speedNow;
+        headingZ = playerVel.z / speedNow;
+      }
+    }
+    // Streaming de edificações: fatia do orçamento da cena
+    // (Refino 20), priorizado por foco+rumo — o resto do mapa
+    // entra sem disputar o quadro com render/física/vida.
+    const boost37 = streamBoostNow();
+    processBackgroundBuild(
+      Math.max(currentBudget.backgroundMs, boost37.backgroundMs),
+      tileFocus.x, tileFocus.z,
+      headingX, headingZ, currentBudget.scene);
+    buildingStream.update(tileFocus, aerialDistNow,
+      Math.max(currentBudget.streamMs, boost37.streamMs),
+      headingX, headingZ, currentBudget.scene);
     if (performance.now() - lastStreamingUiAt > 600) {
       lastStreamingUiAt = performance.now();
+      // Refino 11: banner discreto e FINITO. Antes mostrava
+      // contagem subindo durante toda a carga e nunca sumia (a
+      // fila de tiles sempre tem trabalho de downgrade/upgrade),
+      // inclusive com "100% pronto" persistindo na tela. Agora:
+      // sem numeros, so enquanto derivados/entorno inicial entram,
+      // e some de vez ao concluir ou apos 25 s — o resto do mapa
+      // continua entrando em silencio, priorizado pelo foco.
       const streamStats = buildingStream.stats();
-      // 18.621 = total dos derivados Refino 1 nos arquivos atuais;
-      // só alimenta o % do indicador enquanto eles baixam.
-      const totalBuildings = derivedLoaded
-        ? streamStats.buildings
-        : streamStats.buildings + 18621;
-      const pct = totalBuildings
-        ? Math.floor(100 * streamStats.buildingsBuilt / totalBuildings)
-        : 100;
-      if (!derivedLoaded || streamStats.pendingTiles > 0 ||
-          streamStats.queued > 0) {
-        setStreaming(
-          `Carregando construções… ${pct}% ` +
-          `(${streamStats.buildingsBuilt.toLocaleString("pt-BR")} de ` +
-          `${totalBuildings.toLocaleString("pt-BR")})`,
-        );
-      } else {
-        setStreaming(null);
+      const entornoPronto = derivedLoaded &&
+        streamStats.pendingTiles === 0 &&
+        backgroundBuildQueue.length === 0;
+      if (entornoPronto ||
+          performance.now() - streamingStartedAt > 18000) {
+        if (!streamingDone) {
+          streamingDone = true;
+          setStreaming(null);
+        }
+      } else if (!streamingDone &&
+          performance.now() >= streamingNoticeUntil) {
+        setStreaming("Entorno carregando em segundo plano…");
       }
     }
     // Refino 6: sinalização/tráfego/pedestres seguem o foco em
@@ -4434,17 +7055,46 @@ async function main(): Promise<void> {
     if (lifeVisible) {
       const focus = mode === "voar" ? controls.target : groundFocus;
       signage.update(dt, focus.x, focus.z, elapsed);
+      const carVx = Math.sin(car.group.rotation.y) * carSpeed;
+      const carVz = Math.cos(car.group.rotation.y) * carSpeed;
       const obstacles = mode === "carro"
-        ? [{ x: car.group.position.x, z: car.group.position.z, radius: 1.05 }]
+        ? [{ x: car.group.position.x, z: car.group.position.z,
+             radius: 1.05, vx: carVx, vz: carVz }]
         : [
-            { x: player.position.x, z: player.position.z, radius: 0.45 },
-            { x: car.group.position.x, z: car.group.position.z, radius: 1.05 },
+            { x: player.position.x, z: player.position.z, radius: 0.45,
+              vx: playerVel.x, vz: playerVel.z },
+            { x: car.group.position.x, z: car.group.position.z,
+              radius: 1.05, vx: carVx, vz: carVz },
           ];
+      // Refino 32: densidade simulada por horário/clima dentro
+      // do teto da cena (não é contagem real da rua).
+      const urban32 = urbanLife32({
+        hour: daylight.hour, weather: weather25.kind,
+        budgetCars: currentBudget.lifeCars,
+        budgetPeds: currentBudget.lifePeds, interior: inside !== null,
+      });
       life.update(
         dt, focus.x, focus.z, obstacles, daylight.hour, elapsed,
+        urban32.suggestedCaps,
       );
     }
-    ambience.update(dt, {
+    // Refino 20: snapshot de áudio a 10 Hz e ambience a 15 Hz
+    // (dt acumulado) — rampa de parâmetro WebAudio a cada quadro
+    // era custo sem ganho audível; passos/motor seguem no ritmo.
+    audioSnapTimer -= dt;
+    if (!audioSnapCache || audioSnapTimer <= 0) {
+      audioSnapTimer = 0.1;
+      audioSnapCache = life.audioSnapshot(
+        groundFocus.x, groundFocus.z,
+        Math.atan2(camera.getWorldDirection(forward).x, forward.z),
+      );
+    }
+    const audioSnap = audioSnapCache;
+    ambienceAccum += dt;
+    if (ambienceAccum >= 1 / 15) {
+    const ambienceDt = Math.min(ambienceAccum, 0.2);
+    ambienceAccum = 0;
+    ambience.update(ambienceDt, {
       mode,
       playerSpeed: Math.hypot(playerVel.x, playerVel.z),
       grounded,
@@ -4457,7 +7107,33 @@ async function main(): Promise<void> {
         life.active.movingCars / 34, 0, 1,
       ),
       hour: daylight.hour,
+      // Refino 13: vozes de passagem/pedestres por proximidade.
+      trafficVoices: audioSnap.voices.slice(
+        0, currentBudget.audioVoices),
+      turnSignal: mode === "carro" && Math.abs(carSteer) > 0.18
+        ? (carSteer < 0 ? 1 : -1) : 0,
+      // Refino 15: dentro da repartição a rua recua e o murmúrio
+      // contido de recepção/espera assume (síntese, sem voz).
+      interior: inside !== null,
+      // Refino 16: orla pela superfície física sob o pé/roda e
+      // vento exposto em altura/vista aérea, contidos.
+      shoreProximity: lastSurface === "areia" ||
+          lastSurface === "agua" || lastSurface === "lama" ? 1 : 0,
+      windExposure: mode === "voar" ? 0.7
+        : THREE.MathUtils.clamp(
+            (groundFocus.y - surfaceY(groundFocus.x, groundFocus.z)) /
+              18, 0, 0.8),
+      pedestrianLevel: inside
+        ? Math.max(audioSnap.pedestrianLevel, 0.45)
+        : audioSnap.pedestrianLevel,
+      pedestrianPan: audioSnap.pedestrianPan,
+      nearestPedestrian: audioSnap.nearestPedestrian,
+      rainLevel: weather28Budget.audio.rain01,
+      windLevel: weather28Budget.audio.wind01,
+      roofRainLevel: weather28Budget.audio.roof01,
+      carInterior: mode === "carro" && carCam === "interior",
     });
+    }
     // Ceu acompanha a camera: esfera fixa na origem virava uma
     // bola/domo visivel na vista aerea inteira (camera fora dela).
     skyMesh.position.copy(camera.position);
@@ -4467,12 +7143,30 @@ async function main(): Promise<void> {
       if (oceanUniforms.uFogNear) oceanUniforms.uFogNear.value = fog.near;
       if (oceanUniforms.uFogFar) oceanUniforms.uFogFar.value = fog.far;
     }
-    // Ciclo de luz: automatico acompanha o relogio real a cada
-    // 20 s; manual fica fixo ate o dono trocar no painel.
-    daylightTimer += dt;
-    if (daylightMode === "auto" && daylightTimer > 20) {
-      daylightTimer = 0;
-      refreshDaylight();
+    // Ciclo de luz contínuo (Refino 16): automático refresca a
+    // cada 1 s (degrau de 20 s era o salto no crepúsculo) e a
+    // troca manual anima a hora exibida em ~2,5 s.
+    if (daylightTransition) {
+      const step37 = transitionHour37(
+        daylightTransition, performance.now());
+      const k = step37.k;
+      daylight = daylightState(step37.hour);
+      SUN_DIRECTION.copy(daylight.lightDirection);
+      applyDaylight(daylight, {
+        renderer, scene, sky: skyMesh, sun, hemisphere,
+      });
+      hemisphere.intensity *=
+        nightLegibility38(daylight.night).hemiScale;
+      if (k >= 1) {
+        daylightTransition = null;
+        refreshDaylight();
+      }
+    } else {
+      daylightTimer += dt;
+      if (daylightMode === "auto" && daylightTimer > 1) {
+        daylightTimer = 0;
+        refreshDaylight();
+      }
     }
     // Farol do jogador segue o carro; aceso de verdade so no modo
     // carro e conforme o crepusculo/noite, sem estourar a cena.
@@ -4500,25 +7194,53 @@ async function main(): Promise<void> {
     // Qualidade adaptativa por FPS medido em runtime (EMA): desce
     // rapido se cair, sobe devagar so com folga sustentada e nunca
     // acima do teto do aparelho. Manual nao e sobrescrito.
-    fpsEma = fpsEma * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
-    if (qualityMode === "auto" && !shotMode) {
-      qualityTimer += dt;
-      if (fpsEma < 27 && qualityStep < 3 && qualityTimer > 2.5) {
-        applyQuality(qualityStep + (fpsEma < 15 ? 2 : 1));
-        qualityTimer = 0;
-        qualityGoodTimer = 0;
-      } else if (fpsEma > 52 && qualityStep > (coarsePointer || lowEnd ? 1 : 0)) {
-        qualityGoodTimer += dt;
-        if (qualityGoodTimer > 12) {
-          applyQuality(qualityStep - 1);
-          qualityGoodTimer = 0;
-          qualityTimer = 0;
-        }
-      } else {
-        qualityGoodTimer = 0;
+    if (rawFrameMs !== null) {
+      fpsEma = fpsEma * 0.95 + (1000 / rawFrameMs) * 0.05;
+    }
+    // Refino 20: governador do orçamento por cena sobre o
+    // snapshot do medidor (2x/s), não mais limiar único de EMA.
+    // Sem amostras ele segura ("medindo"); manual não é tocado.
+    if (qualityMode === "auto" && !shotMode &&
+        stampMs - lastGovernorAt >= 500) {
+      const governorDt = lastGovernorAt
+        ? (stampMs - lastGovernorAt) / 1000 : 0.5;
+      lastGovernorAt = stampMs;
+      const snap = perfMeter.snapshot(
+        perfSceneLabel(), stampMs, null);
+      const decision = budgetGovernor.update({
+        scene: sceneKind20(),
+        step: qualityStep,
+        floorStep: coarsePointer || lowEnd ? 1 : 0,
+        device: deviceClass20,
+        fpsAvg: snap.fpsAvg,
+        fpsOnePercentLow: snap.fpsOnePercentLow,
+        fpsWorstWindow: snap.fpsWorstWindow,
+        frames: snap.frames,
+        draws: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        dtSeconds: governorDt,
+      });
+      budgetPressureNow = decision.pressure;
+      currentBudget = decision.budget;
+      if (decision.action !== "hold" &&
+          decision.nextStep !== qualityStep) {
+        applyQuality(decision.nextStep);
       }
+      qualityTimer = 0;
+      qualityGoodTimer = 0;
     }
     renderer.render(scene, camera);
+    if (perfOn && stampMs - lastPerfUiAt >= 250) {
+      lastPerfUiAt = stampMs;
+      const line = formatPerfLine(
+        perfMeter.snapshot(perfSceneLabel(), stampMs, heapMbNow())) +
+        ` · orçamento ${currentBudget.scene} q${qualityStep}` +
+        ` ${currentBudget.streamMs}+${currentBudget.backgroundMs} ms`;
+      if (perfEl.textContent !== line) perfEl.textContent = line;
+      if (perfReadout.textContent !== line) {
+        perfReadout.textContent = line;
+      }
+    }
     if (tilesDebugEl) {
       tilesDebugEl.textContent =
         `tiles ${tileWorld.visibleTiles}/${buildingStream.stats().tiles}` +
@@ -4539,6 +7261,10 @@ async function main(): Promise<void> {
       pois: world.pois.length,
       pinsVisible,
       inside: inside?.place.name ?? null,
+      publicInteriors: {
+        counts: publicInteriorCounts,
+        current: interiorGroup?.userData.publicInterior ?? null,
+      },
       player: [player.position.x, player.position.y, player.position.z],
       car: [car.group.position.x, car.group.position.y, car.group.position.z],
       carSpeedKmh: Math.round(Math.abs(carSpeed * 3.6)),
@@ -4551,6 +7277,30 @@ async function main(): Promise<void> {
         visible: tileWorld.visibleTiles,
         objects: tileWorld.totalObjects,
         visibleObjects: tileWorld.visibleObjects,
+      },
+      // Refino 12: contadores dos marcos P1 para auditoria
+      // (planejado/construído por tipo, tris/draws estimados).
+      landmarks: landmarkPlanner.stats,
+      refino16: {
+        batches: refino16Batches,
+        shore: refino16Shore,
+        commerceInteriors: {
+          counts: commerceInteriorCounts,
+          current: interiorGroup?.userData.commerceInterior ?? null,
+        },
+        presence: interiorGroup?.userData.presence ?? null,
+      },
+      // Refino 21: prévia do modelo local (demo desligada nasce).
+      refino21: presence21 ? presencePreview21(presence21) : null,
+      // Refino 14: física medida em runtime (sem inventar FPS).
+      physics: {
+        colliders: collision.physics.stats.colliders,
+        queries: collision.physics.stats.queries,
+        candidatesChecked: collision.physics.stats.candidatesChecked,
+        maxCandidates: collision.physics.stats.maxCandidates,
+        surface: lastSurface,
+        carDamage: Math.round(carDynamics.damage * 100) / 100,
+        enterablesWithDoorPhysics: enterables.length,
       },
       aerial: mode === "voar"
         ? {
@@ -4582,6 +7332,299 @@ async function main(): Promise<void> {
           : null;
       })(),
       stream: { ...buildingStream.stats(), derivedLoaded },
+      spawnProof,
+      refino22: {
+        gait: gaitParams22(Math.hypot(playerVel.x, playerVel.z)),
+        gaitState: gait22State,
+        hand: handPose22(mode === "carro" ? 0.85 : 0.25, "L",
+          mode === "carro" ? "volante" : "repouso"),
+        shadow: contactShadow22({ kind: "avatar", heightAboveGroundM: grounded ? 0 : 1, sunElevationDeg: daylight.sunElevationDeg, sunAzimuthRad: 0, dayFactor01: 1 - daylight.night, footprintWidthM: 0.5, footprintDepthM: 0.35 }),
+        door: { ...door22, feasibility: doorFeasibility },
+        traffic: trafficParams22(),
+      },
+      refino23: {
+        accessibility: accessibility23,
+        neighborhoods: neighborhoods23.neighborhoods.map((r) => ({
+          name: r.neighborhood.name, status: r.status, spawn: r.spawn,
+          eligibility: r.eligibility,
+        })),
+      },
+      refino24: (() => {
+        if (stampMs - regression24At < 2000 && regression24Cache) return regression24Cache;
+        regression24At = stampMs;
+        const ev = evaluateScene24({
+          scene: sceneKind20(), step: qualityStep, device: deviceClass20,
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          counts: { pois: world.pois.length, landmarks: world.landmarks.length },
+          draws: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          labels: [], hudRects: hudRects.map((r, i) => ({
+            id: `hud-${i}`, x: r.left, y: r.top,
+            width: Math.max(0, r.right - r.left), height: Math.max(0, r.bottom - r.top),
+          })),
+          declaredMs: { streamMs: currentBudget.streamMs, backgroundMs: currentBudget.backgroundMs, frameTargetMs: 16.7 },
+        });
+        regression24Cache = {
+          status: ev.status, pass: ev.pass, signature: ev.snapshot.signatures.total,
+          pressure: ev.budget.pressure, issues: ev.issues,
+          note: "ms declarados de orçamento; FPS real só pelo medidor Refino 18",
+        };
+        return regression24Cache;
+      })(),
+      refino25: { ...weather25, effects: weatherEffects25(weather25, { hour: daylight.hour }) },
+      refino28: {
+        budget: weather28Budget,
+        windshield: windshield28State,
+        wetMaterials: wetMaterialEntries28.length,
+        puddlesPlaced: weather28PuddleCount,
+        drawCallsMax: 3,
+        simulated: true,
+      },
+      refino30: {
+        baselines: evaluateAllBaselines30().map((item) => ({
+          id: item.id,
+          title: item.title,
+          signature: item.signature,
+          signatureMatches: item.signatureMatches,
+          status: item.status,
+          pressure: item.evaluation.budget.pressure,
+        })),
+        checklist: {
+          a56: proofChecklist30("a56").length,
+          desktop: proofChecklist30("desktop").length,
+        },
+        proofTemplate: proofReportTemplate30(
+          coarsePointer || lowEnd ? "a56" : "desktop"),
+        note: "Baseline sintética; FPS/heap só por leitura real do medidor.",
+      },
+      refino31: {
+        active: routeGuide31 !== null,
+        destination: routeGuide31?.destinationName ?? null,
+        totalM: routeGuide31?.totalM ?? null,
+        maneuvers: routeGuide31?.maneuvers ?? [],
+        state: guideState31,
+        layout: guideHudLayout31(window.innerWidth, window.innerHeight),
+        note: routeGuide31?.note ??
+          "Guia sobre a polilinha das vias do dado; sem GPS/trânsito.",
+      },
+      refino32: {
+        urban: urbanLife32({
+          hour: daylight.hour, weather: weather25.kind,
+          budgetCars: currentBudget.lifeCars,
+          budgetPeds: currentBudget.lifePeds, interior: inside !== null,
+        }),
+        interior: interiorDetail32(interior29Kind),
+        queue: queueScene32({
+          kind: interior29Kind, hour: daylight.hour,
+          weather: weather25.kind,
+          demoEnabled: presence21?.localDemoEnabled ?? false,
+          waiting: queue29.waiting, serving: queue29.serving,
+        }),
+      },
+      refino33: {
+        cacheBudgetBytes: cacheBudget33(
+          sceneKind20(), qualityStep, deviceClass20 === "touch"),
+        cachePlanExample: planCache33([
+          { id: "spawn", bytes: 8 * 1048576, lastUsedMs: stampMs, distanceM: 0, pinned: true, kind: "tile" },
+          { id: "rota", bytes: 4 * 1048576, lastUsedMs: stampMs, distanceM: 0, pinned: routeGuide31 !== null, kind: "route" },
+          { id: "longe", bytes: 40 * 1048576, lastUsedMs: 0, distanceM: 6000, kind: "derived" },
+        ], cacheBudget33(sceneKind20(), qualityStep, deviceClass20 === "touch"), stampMs),
+        streamOrderExample: orderStreamTasks33([
+          { id: "spawn", kind: "spawn", distanceM: 0, bytes: 2 * 1048576 },
+          { id: "longe", kind: "far", distanceM: 3000, bytes: 6 * 1048576 },
+        ], currentBudget.streamMs).ordered.map((t) => t.id),
+        criticalScenes: evaluateCriticalScenes33(),
+        note: "Orçamento sintético declarado; heap/FPS só leitura real.",
+      },
+      refino34: {
+        avatar: avatarPose34({
+          speedMps: Math.hypot(playerVel.x, playerVel.z),
+          turnRateRadS: 0, grounded,
+          timeS: stampMs / 1000,
+        }),
+        carInterior: carInterior34({
+          speedKmh: Math.abs(carSpeed * 3.6), steer01: 0,
+          accelMps2: 0, lateralMps2: 0,
+        }),
+        impactExample: impact34({
+          massKg: CAR_MASS_KG, speedKmh: Math.abs(carSpeed * 3.6),
+          targetMassKg: 75, friction01: 0.7,
+        }),
+        npcPushExample: npcPush34({
+          approachSpeedKmh: Math.abs(carSpeed * 3.6),
+          distanceM: 12, side: 1,
+        }),
+        camera: camera34({
+          speedMps: Math.abs(carSpeed), shakeM: 0, dtS: 0.016,
+          clearanceM: 8, desiredDistanceM: 6,
+        }),
+        note: "Parâmetros declarados dentro do limite GLB; " +
+          "sensação só preview + A56/desktop provam.",
+      },
+      refino35: {
+        facadeExample: facadeVariant35({
+          seed: 7537, use: "residencial", floors: 2,
+          distanceM: 60, qualityStep,
+        }),
+        streetExample: streetVariant35(7537, "asfalto"),
+        vegetationExample: vegetationVariant35(7537, false),
+        seaLight: seaLight35({
+          wind01: weather25.kind === "vento" ? 0.8
+            : weather25.kind === "chuva-forte" ? 0.6 : 0.3,
+          sunElevationDeg: daylight.sunElevationDeg,
+          wet01: weather25.wetness,
+        }),
+        repetitionSample: repetition35(
+          Array.from({ length: 200 }, (_, i) =>
+            facadeVariant35({
+              seed: i + 1, use: "residencial", floors: 2,
+              distanceM: 60, qualityStep,
+            }).signature)),
+        note: "Procedural declarado; cor/fachada reais só " +
+          "com ortoimagem/foto/Mapillary conferidos.",
+      },
+      refino36: (() => {
+        const mix = mixSounds36([
+          { id: "trafego", kind: "trafego", distanceM: 25 },
+          { id: "chuva", kind: "chuva", distanceM: 0,
+            baseGain01: weather25.kind.startsWith("chuva") ? 0.9 : 0 },
+          { id: "murmurio", kind: "murmurio", distanceM: 18 },
+          { id: "interior", kind: "interior", distanceM: 4 },
+        ], {
+          inside: inside !== null, inCar: mode === "carro",
+          maxVoices: currentBudget.audioVoices,
+        });
+        return {
+          mix,
+          captions: captionQueue36(
+            mix.voices.map((v) => ({ kind: v.kind, gain01: v.gain01 })),
+            accessibility23.captions),
+          access: soundAccess36({
+            captions: accessibility23.captions, mono: false,
+            reducedMotion: accessibility23.reducedMotion,
+          }),
+        };
+      })(),
+      refino37: {
+        daylightMode, daylightHour: daylight.hour,
+        daylightLabel: daylight.label, night: daylight.night,
+        transition: daylightTransition,
+        streamBoost: streamBoost37(streamBoostKind),
+        streamBoostActive: performance.now() <= streamBoostUntilMs,
+        lastCarBring: lastCarBring37,
+        carDistM: Math.round(Math.hypot(
+          car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z)),
+        aerialNightLift: aerialNightLift37(daylight.night),
+        note: "Horário manual por relógio real; rajada de " +
+          "streaming no teleporte/aérea; carro trazido com " +
+          "fallback provado, nunca parede.",
+      },
+      refino38: {
+        lastLanding: lastLanding38,
+        carDistM: Math.round(Math.hypot(
+          car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z)),
+        night: nightLegibility38(daylight.night),
+        note: "Pouso só em calçada/via de pedestre pavimentada, " +
+          "olhando ao longo da rua; lote recusado.",
+      },
+      refino39: {
+        journey: interiorJourney39(interior29Kind),
+        queue: queuePositions39({
+          demoEnabled: presence21?.localDemoEnabled ?? false,
+          waiting: queue29.waiting,
+        }),
+        sweptAvatar: sweptSteps39({
+          speedMps: Math.hypot(playerVel.x, playerVel.z),
+          dtS: 0.05, radiusM: 0.45,
+        }),
+        sweptCar: sweptSteps39({
+          speedMps: Math.abs(carSpeed), dtS: 0.05, radiusM: 0.9,
+        }),
+        stopping: stoppingDistance39({
+          speedKmh: Math.abs(carSpeed * 3.6), friction01: 0.7,
+        }),
+        door: doorClearance39({ doorWidthM: 0.9, agentRadiusM: 0.32 }),
+        note: "Interior genérico detalhado, presença desativada " +
+          "sem aceite; física declarada anti-túnel/atrito/porta.",
+      },
+      refino40: {
+        coverage: historicCoverage40(historicNodes19.map((n) => ({
+          kind: n.kind, name: n.name, source: n.source,
+          slopePct: n.slope ? n.slope.maxGradePct : null,
+        }))),
+        visits: historicNodes19.map((n) => ({
+          kind: n.kind, name: n.name, ...historicVisit40(n.kind),
+        })),
+        built: refino19Stats,
+        note: "Base completa local: marco só onde o dado nomeia; " +
+          "lacuna declarada, presença desativada sem aceite.",
+      },
+      refino41: {
+        sleeveHem: SLEEVE_HEM41,
+        sleeveHemOk: sleeveHemVerdict41(SLEEVE_HEM41.protrusionM),
+        groundPalette: GROUND_PALETTE41,
+        openGround: openGroundDetail41(60),
+        note: "Sem anel na manga; chão aberto gasto com detalhe, " +
+          "sem inventar lote/uso/cor real.",
+      },
+      refino42: {
+        gait: gait42(Math.hypot(playerVel.x, playerVel.z)),
+        npcYield: npcYield42({ distM: 4, closingMps: 1.4 }),
+        camera: camera42({ desiredDistM: 6, freeDistM: 6,
+          speedMps: Math.abs(carSpeed) }),
+        soundCaption: soundCaption42({
+          captions: accessibility23.captions,
+          interior: mode === "carro", impact: false }),
+        note: "Rig existente; sem dedo/porta inventados.",
+      },
+      refino43: {
+        ...neighborhoodCoverage43(world.landmarks),
+      },
+      refino29: {
+        graph: routeGraph29?.stats ?? null,
+        graphBuildMs: routeGraphBuildMs29,
+        route: lastRoute29 ? {
+          found: lastRoute29.found,
+          mode: lastRoute29.mode,
+          distanceM: lastRoute29.distanceM,
+          durationMin: lastRoute29.durationMin,
+          streets: lastRoute29.streets,
+          note: lastRoute29.note,
+        } : null,
+        interior: interiorService29(interior29Kind),
+        queue: queue29,
+        attendant: attendantDialogue29(
+          interior29Kind, presence21?.localDemoEnabled ?? false,
+          attendantStep29),
+      },
+      refino26: {
+        plans: (["comercio", "servico", "reparticao", "saude", "escola", "cultura"] as const).map(interiorPlan26),
+        queue: initialQueue26(false),
+        attendant: attendantLine26("reparticao", false),
+        routeExample: findRoute26([], [], "origem", "destino", "pe"),
+      },
+      refino27: { privacy: PRIVACY27, checklist: safetyChecklist27() },
+      refino19: {
+        nodes: historicNodes19.map((n) => ({
+          kind: n.kind, name: n.name, source: n.source,
+          slopePct: n.slope
+            ? Math.round(n.slope.maxGradePct * 10) / 10 : null,
+        })),
+        built: refino19Stats,
+        lastSpawn: lastHistoricSpawn,
+        historicInterior: interiorGroup?.userData.historicInterior ?? null,
+      },
+      perf: perfMeter.snapshot(perfSceneLabel(), performance.now(), heapMbNow()),
+      refino20: {
+        scene: currentBudget.scene,
+        step: qualityStep,
+        budget: currentBudget,
+        pressure: budgetPressureNow,
+        governor: budgetGovernor.lastReason,
+        backgroundQueued: backgroundBuildQueue.length,
+      },
       bootLog,
     };
   };
@@ -4609,27 +7652,37 @@ function minimapTransform(
   };
 }
 
-function drawMinimap(
-  world: World, player: THREE.Group, carGroup?: THREE.Group,
-  showPins = true, aerialTarget?: THREE.Vector3,
-): void {
-  const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
-  if (!canvasEl) return;
-  const ctx = canvasEl.getContext("2d")!;
+// Refino 11: camada estatica do minimapa (fundo, mar, vias, pinos,
+// legenda) desenhada UMA vez em canvas fora da tela. Antes cada
+// atualizacao (350 ms) redesenhava grade do mar + todas as vias +
+// todos os pinos — custo fixo que pesava sobretudo na vista aerea.
+// Por frame de atualizacao so blit + marcadores (voce/carro/alvo).
+let minimapStaticCache: {
+  world: World; showPins: boolean; width: number; height: number;
+  canvas: HTMLCanvasElement;
+} | null = null;
+function drawMinimapStatic(
+  world: World, canvasEl: HTMLCanvasElement, showPins: boolean,
+): HTMLCanvasElement {
+  const hit = minimapStaticCache;
+  if (hit && hit.world === world && hit.showPins === showPins &&
+      hit.width === canvasEl.width && hit.height === canvasEl.height) {
+    return hit.canvas;
+  }
+  const off = document.createElement("canvas");
+  off.width = canvasEl.width;
+  off.height = canvasEl.height;
+  const ctx = off.getContext("2d")!;
   const t = world.terrain!;
   const { scale, offsetX, offsetY } = minimapTransform(world, canvasEl);
   const sx = (x: number) => offsetX + (x - t.minX) * scale;
   const sz = (z: number) => offsetY + (z - t.minZ) * scale;
-  // Fundo do letterbox + retângulo do terreno.
   ctx.fillStyle = "#c8d8c2";
-  ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
+  ctx.fillRect(0, 0, off.width, off.height);
   ctx.fillStyle = "#dcead7";
   ctx.fillRect(
     offsetX, offsetY, (t.maxX - t.minX) * scale, (t.maxZ - t.minZ) * scale,
   );
-  // Mar desenhado da própria grade de elevação (altitude <= 0,5 m).
-  // Cada ponto da grade cai em minX+col*dx (dx = largura/(grid-1)):
-  // usar canvas/grid deslocava o mar para oeste conforme a coluna.
   ctx.fillStyle = "#9fd0e8";
   const gridX = t.gridX ?? t.grid;
   const gridY = t.gridY ?? t.grid;
@@ -4659,9 +7712,9 @@ function drawMinimap(
   ctx.lineWidth = 1;
   for (const road of world.roads) {
     ctx.beginPath();
-    road.points.forEach((p, i) => {
-      if (i === 0) ctx.moveTo(sx(p[0]), sz(p[2]));
-      else ctx.lineTo(sx(p[0]), sz(p[2]));
+    road.points.forEach((pt, i) => {
+      if (i === 0) ctx.moveTo(sx(pt[0]), sz(pt[2]));
+      else ctx.lineTo(sx(pt[0]), sz(pt[2]));
     });
     ctx.stroke();
   }
@@ -4673,10 +7726,112 @@ function drawMinimap(
       ctx.fill();
     }
   }
+  // Legenda minima (carro x voce), estatica.
+  const legendY = off.height - 21;
+  ctx.fillStyle = "rgba(255,255,255,.88)";
+  ctx.beginPath();
+  ctx.roundRect(6, legendY - 4, 118, 19, 9);
+  ctx.fill();
+  ctx.font = "700 10px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#d92b20";
+  ctx.beginPath();
+  ctx.roundRect(13, legendY, 11, 11, 2.5);
+  ctx.fill();
+  ctx.strokeStyle = "white";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#33465f";
+  ctx.fillText("carro", 28, legendY + 6);
+  ctx.fillStyle = "#e4572e";
+  ctx.beginPath();
+  ctx.arc(76, legendY + 5.5, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "white";
+  ctx.stroke();
+  ctx.fillStyle = "#33465f";
+  ctx.fillText("você", 85, legendY + 6);
+  // Refino 17 (minimapa inconsistente): norte, escala e os
+  // mesmos marcadores do desenho dinâmico/legenda de pinos.
+  // Antes não havia norte nem escala e o rumo do avatar não
+  // aparecia — chip, minimapa e rua não se confirmavam.
+  ctx.fillStyle = "rgba(255,255,255,.88)";
+  ctx.beginPath();
+  ctx.roundRect(off.width - 34, 6, 28, 34, 9);
+  ctx.fill();
+  ctx.fillStyle = "#d94f26";
+  ctx.beginPath();
+  ctx.moveTo(off.width - 20, 11);
+  ctx.lineTo(off.width - 14, 24);
+  ctx.lineTo(off.width - 26, 24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#33465f";
+  ctx.font = "800 10px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("N", off.width - 20, 34);
+  ctx.textAlign = "left";
+  const scaleMeters = scale * 1000 >= 44 ? 1000 : 2000;
+  const scalePx = scaleMeters * scale;
+  const scaleX = off.width - 10 - scalePx;
+  const scaleY = off.height - 12;
+  ctx.fillStyle = "rgba(255,255,255,.88)";
+  ctx.beginPath();
+  ctx.roundRect(scaleX - 6, scaleY - 13, scalePx + 12, 19, 8);
+  ctx.fill();
+  ctx.strokeStyle = "#33465f";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(scaleX, scaleY);
+  ctx.lineTo(scaleX + scalePx, scaleY);
+  ctx.moveTo(scaleX, scaleY - 4);
+  ctx.lineTo(scaleX, scaleY + 2);
+  ctx.moveTo(scaleX + scalePx, scaleY - 4);
+  ctx.lineTo(scaleX + scalePx, scaleY + 2);
+  ctx.stroke();
+  ctx.fillStyle = "#33465f";
+  ctx.font = "700 9px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(
+    scaleMeters >= 1000 ? `${scaleMeters / 1000} km` : `${scaleMeters} m`,
+    scaleX + scalePx / 2, scaleY - 6);
+  ctx.textAlign = "left";
+  minimapStaticCache = {
+    world, showPins, width: canvasEl.width, height: canvasEl.height,
+    canvas: off,
+  };
+  return off;
+}
+
+function drawMinimap(
+  world: World, player: THREE.Group, carGroup?: THREE.Group,
+  showPins = true, aerialTarget?: THREE.Vector3,
+  guide31?: RouteGuide31 | null,
+): void {
+  const canvasEl = document.querySelector<HTMLCanvasElement>("#minimap");
+  if (!canvasEl) return;
+  const ctx = canvasEl.getContext("2d")!;
+  const t = world.terrain!;
+  const { scale, offsetX, offsetY } = minimapTransform(world, canvasEl);
+  const sx = (x: number) => offsetX + (x - t.minX) * scale;
+  const sz = (z: number) => offsetY + (z - t.minZ) * scale;
+  ctx.drawImage(drawMinimapStatic(world, canvasEl, showPins), 0, 0);
+  // Refino 31: mesma polilinha da rota no minimapa (norte p/ cima,
+  // igual à bússola do cartão-guia), destino marcado.
+  const routePx31 = minimapRoutePoints31(guide31 ?? null,
+    (x, z) => ({ px: sx(x), py: sz(z) }));
+  if (routePx31.length >= 2) {
+    ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round"; ctx.beginPath();
+    routePx31.forEach((pt, i) =>
+      i === 0 ? ctx.moveTo(pt.px, pt.py) : ctx.lineTo(pt.px, pt.py));
+    ctx.stroke();
+    const end31 = routePx31[routePx31.length - 1];
+    ctx.fillStyle = "#d92b2b"; ctx.beginPath();
+    ctx.arc(end31.px, end31.py, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "white"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
   if (carGroup) {
-    // Carro bem visível: quadrado vermelho grande com borda
-    // branca grossa + halo (antes era um quadradinho azul que
-    // sumia entre os pinos, sobretudo no mobile).
     const cx = sx(carGroup.position.x), cz = sz(carGroup.position.z);
     ctx.beginPath();
     ctx.arc(cx, cz, 10, 0, Math.PI * 2);
@@ -4695,7 +7850,6 @@ function drawMinimap(
     ctx.fill();
   }
   if (aerialTarget) {
-    // Alvo da vista aérea: retículo azul no minimapa.
     const ax = sx(aerialTarget.x), az = sz(aerialTarget.z);
     ctx.strokeStyle = "#1c6dd9";
     ctx.lineWidth = 2;
@@ -4707,42 +7861,24 @@ function drawMinimap(
     ctx.moveTo(ax, az - 12); ctx.lineTo(ax, az + 12);
     ctx.stroke();
   }
+  // Você: ponto laranja da legenda + cunha de rumo (frente do
+  // avatar), p/ conferir chip/rua/minimapa sem girar a câmera.
+  const px = sx(player.position.x), pz = sz(player.position.z);
+  const heading = Math.atan2(
+    Math.cos(player.rotation.y), Math.sin(player.rotation.y));
+  ctx.fillStyle = "rgba(228,87,46,.35)";
+  ctx.beginPath();
+  ctx.moveTo(px, pz);
+  ctx.arc(px, pz, 15, heading - 0.42, heading + 0.42);
+  ctx.closePath();
+  ctx.fill();
   ctx.fillStyle = "#e4572e";
   ctx.beginPath();
-  ctx.arc(sx(player.position.x), sz(player.position.z), 5, 0, Math.PI * 2);
+  ctx.arc(px, pz, 5, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = "white";
   ctx.lineWidth = 2;
   ctx.stroke();
-  // Legenda mínima do minimapa (carro x você).
-  const legendY = canvasEl.height - 21;
-  ctx.fillStyle = "rgba(255,255,255,.88)";
-  ctx.beginPath();
-  ctx.roundRect(6, legendY - 4, carGroup ? 118 : 62, 19, 9);
-  ctx.fill();
-  ctx.font = "700 10px system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  let legendX = 13;
-  if (carGroup) {
-    ctx.fillStyle = "#d92b20";
-    ctx.beginPath();
-    ctx.roundRect(legendX, legendY, 11, 11, 2.5);
-    ctx.fill();
-    ctx.strokeStyle = "white";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = "#33465f";
-    ctx.fillText("carro", legendX + 15, legendY + 6);
-    legendX += 58;
-  }
-  ctx.fillStyle = "#e4572e";
-  ctx.beginPath();
-  ctx.arc(legendX + 5, legendY + 5.5, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "white";
-  ctx.stroke();
-  ctx.fillStyle = "#33465f";
-  ctx.fillText("você", legendX + 14, legendY + 6);
 }
 
 window.addEventListener("resize", () => {

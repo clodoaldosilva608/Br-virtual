@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Road } from "./buildings";
+import type { StaticCollider } from "./physics";
 
 /**
  * Refino 6 — sinalização perto do jogador.
@@ -288,6 +289,12 @@ export interface Signage {
     genericSpots: number;
   };
   active: { nameSigns: number; signals: number; genericSigns: number };
+  /**
+   * Refino 14: postes sólidos do pool dinâmico (placa de nome,
+   * semáforo, genérica), reconstruídos a cada seleção — o main
+   * consulta a lista viva, nunca uma posição velha registrada.
+   */
+  colliders: StaticCollider[];
 }
 
 export function buildSignage(
@@ -547,6 +554,7 @@ export function buildSignage(
   };
 
   const active = { nameSigns: 0, signals: 0, genericSigns: 0 };
+  const colliders: StaticCollider[] = [];
   let lastFocusX = Infinity;
   let lastFocusZ = Infinity;
   let selectionTimer = 99;
@@ -554,6 +562,7 @@ export function buildSignage(
   const refreshSelection = (focusX: number, focusZ: number): void => {
     lastFocusX = focusX;
     lastFocusZ = focusZ;
+    colliders.length = 0;
     const near = <T extends { x: number; z: number; priority: number }>(
       items: T[], radius: number, cap: number,
     ): T[] => items
@@ -605,6 +614,12 @@ export function buildSignage(
     for (const { node, corner } of chosenNames) {
       const groundY = heightAt(corner.x, corner.z) + 0.46;
       setInstance(namePosts, postIndex++, corner.x, groundY, corner.z, 0);
+      colliders.push({
+        id: `placa-nome:${corner.x.toFixed(1)},${corner.z.toFixed(1)}`,
+        shape: "circle", kind: "placa", x: corner.x, z: corner.z,
+        radius: 0.06, minY: groundY - 0.2, maxY: groundY + 3.05,
+        restitution: 0.05,
+      });
       node.names.slice(0, 2).forEach((item, level) => {
         const slot = slotByName.get(item.name);
         if (slot === undefined) return;
@@ -658,6 +673,11 @@ export function buildSignage(
         const y = heightAt(x, z) + 0.46;
         const yaw = Math.atan2(arm.dirX, arm.dirZ);
         setInstance(signalPosts, headIndex, x, y, z, yaw);
+        colliders.push({
+          id: `semaforo:${x.toFixed(1)},${z.toFixed(1)}`,
+          shape: "circle", kind: "semaforo", x, z, radius: 0.08,
+          minY: y - 0.2, maxY: y + 3.75, restitution: 0.05,
+        });
         setInstance(signalBoxes, headIndex, x, y, z, yaw);
         [3.54, 3.22, 2.90].forEach((lampY, lamp) => {
           setInstance(
@@ -693,6 +713,12 @@ export function buildSignage(
         if (blocked(spot.x, spot.z)) continue;
         const y = heightAt(spot.x, spot.z) + 0.46;
         setInstance(genericPosts, genericPostIndex++, spot.x, y, spot.z, spot.yaw);
+        colliders.push({
+          id: `placa-generica:${spot.x.toFixed(1)},${spot.z.toFixed(1)}`,
+          shape: "circle", kind: "placa", x: spot.x, z: spot.z,
+          radius: 0.055, minY: y - 0.2, maxY: y + 2.95,
+          restitution: 0.05,
+        });
         // Frente e verso como instâncias opostas: texto nunca espelha.
         for (const face of [0, Math.PI]) {
           const off = face === 0 ? 0.025 : -0.025;
@@ -755,5 +781,6 @@ export function buildSignage(
       genericSpots: generic.length,
     },
     active,
+    colliders,
   };
 }

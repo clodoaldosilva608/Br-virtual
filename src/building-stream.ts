@@ -5,6 +5,8 @@ import {
   type Building, type Road, type RoadGrid,
 } from "./buildings";
 import { TILE_SIZE, type TileWorld } from "./tiles";
+import type { StaticCollider } from "./physics";
+import { streamTaskScore, type SceneKind } from "./scene-budget";
 
 /**
  * Streaming de edificações por tile de 256 m (correção da trava no
@@ -35,6 +37,15 @@ export interface BuildingStreamOptions {
   downgradeRadius: number;
   /** Prédios por lote no build completo (fatia de trabalho). */
   batchSize?: number;
+  /** Refino 14: colisores sólidos (muro/portão) de cada lote. */
+  onColliders?: (colliders: StaticCollider[]) => void;
+  /** Refino 16: contadores P3/P4 de cada lote construído. */
+  /** Refino 28: objetos recém-construídos p/ registrar material molhado. */
+  onBuiltObjects?: (objects: THREE.Object3D[]) => void;
+  onRefino16?: (stats: {
+    casa: number; conjunto: number; torre: number;
+    tris: number; colliders: number;
+  }) => void;
 }
 
 type TileState = "pending" | "impostor" | "full";
@@ -146,6 +157,7 @@ export class BuildingStream {
     tile.objects = objects;
     tile.state = state;
     tile.dirty = false;
+    this.options.onBuiltObjects?.(objects);
     this.tileWorld.addDirect(
       tile.tx, tile.tz,
       objects.map((object) => ({
@@ -174,6 +186,12 @@ export class BuildingStream {
     );
     const group = buildBuildings(slice, this.roads, this.heightAt, {
       roadGrid: this.roadGrid,
+    });
+    this.options.onColliders?.(
+      group.userData.physicsColliders as StaticCollider[]);
+    this.options.onRefino16?.(group.userData.refino16 as {
+      casa: number; conjunto: number; torre: number;
+      tris: number; colliders: number;
     });
     for (const child of [...group.children]) tile.pendingFull.push(child);
     tile.pendingFullOffset += slice.length;
@@ -221,8 +239,17 @@ export class BuildingStream {
     }
   }
 
-  /** Replaneja a fila conforme o foco (chamado no máximo 2x/s). */
-  private plan(focus: THREE.Vector3, aerialDist: number): void {
+  /**
+   * Replaneja a fila conforme o foco (chamado no máximo 2x/s).
+   * Refino 20: prioridade pelo score do orçamento por cena —
+   * distância + rumo (à frente primeiro), full perto antes de
+   * impostor longe, downgrade sempre por último e, na aérea
+   * afastada, impostor antes de full (fachada é sub-pixel).
+   */
+  private plan(
+    focus: THREE.Vector3, aerialDist: number,
+    headingX = 0, headingZ = 0, scene: SceneKind = "pe",
+  ): void {
     const tasks: Task[] = [];
     // Na vista aérea afastada ninguém precisa de fachada detalhada:
     // completo só quando o zoom está perto do chão.
@@ -239,9 +266,17 @@ export class BuildingStream {
         tasks.push({ tile, kind: "impostor", dist });
       }
     }
-    const rank = (task: Task): number =>
-      task.kind === "full" ? 0 : task.kind === "impostor" ? 1 : 2;
-    tasks.sort((a, b) => rank(a) - rank(b) || a.dist - b.dist);
+    const score = (task: Task): number => {
+      const dx = task.tile.centerX - focus.x;
+      const dz = task.tile.centerZ - focus.z;
+      const len = Math.hypot(dx, dz);
+      const aheadDot = len > 1 && (headingX || headingZ)
+        ? (dx * headingX + dz * headingZ) / len : 0;
+      return streamTaskScore({
+        kind: task.kind, dist: task.dist, aheadDot, scene, aerialDist,
+      });
+    };
+    tasks.sort((a, b) => score(a) - score(b) || a.dist - b.dist);
     this.queue = tasks;
   }
 
@@ -249,13 +284,16 @@ export class BuildingStream {
    * Chamado a cada frame: processa a fila dentro do orçamento de
    * tempo (um lote pode passar um pouco; nunca o mapa inteiro).
    */
-  update(focus: THREE.Vector3, aerialDist: number, budgetMs = 6): void {
+  update(
+    focus: THREE.Vector3, aerialDist: number, budgetMs = 6,
+    headingX = 0, headingZ = 0, scene: SceneKind = "pe",
+  ): void {
     const now = performance.now();
     if (now - this.lastPlanAt > 500 ||
         focus.distanceToSquared(this.lastFocus) > 60 * 60) {
       this.lastPlanAt = now;
       this.lastFocus.copy(focus);
-      this.plan(focus, aerialDist);
+      this.plan(focus, aerialDist, headingX, headingZ, scene);
     }
     const deadline = now + budgetMs;
     while (this.queue.length && performance.now() < deadline) {
@@ -278,6 +316,7 @@ export class BuildingStream {
     tiles: number; fullTiles: number; impostorTiles: number;
     pendingTiles: number; queued: number; buildings: number;
     buildingsBuilt: number;
+    queuedKinds: { full: number; impostor: number; downgrade: number };
   } {
     let fullTiles = 0;
     let impostorTiles = 0;
@@ -299,6 +338,11 @@ export class BuildingStream {
       queued: this.queue.length,
       buildings: this.buildingsTotal,
       buildingsBuilt,
+      queuedKinds: {
+        full: this.queue.filter((t) => t.kind === "full").length,
+        impostor: this.queue.filter((t) => t.kind === "impostor").length,
+        downgrade: this.queue.filter((t) => t.kind === "downgrade").length,
+      },
     };
   }
 }
