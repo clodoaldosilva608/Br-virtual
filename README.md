@@ -469,3 +469,30 @@ GitHub** com as notas do que mudou, e entrada no
 
 *Olinda primeiro. Depois Pernambuco. Depois o Brasil inteiro, conectado —
 com a vida real acontecendo dentro do mundo.*
+
+---
+
+## Apoie o projeto
+
+O **Br-virtual** é desenvolvido de forma independente. Se você quer ajudar a
+manter o refinamento contínuo deste mundo virtual de Olinda/Recife, pode contribuir com qualquer valor via Pix:
+
+| | |
+|---|---|
+| **Pix (chave aleatória)** | `bde7ca55-faa9-4589-8a0f-abe387172552` |
+| **Nome** | Clodoaldo Conceição Silva |
+
+Confira o nome **Clodoaldo Conceição Silva** antes de confirmar o pagamento.
+A contribuição é voluntária, de qualquer valor, e **não compra licença
+comercial**: revenda, uso comercial, sublicenciamento ou produto derivado
+comercial continuam exigindo licença comercial escrita e pagamento ao
+criador, conforme a licença deste repositório.
+
+Outras formas de apoiar, igualmente bem-vindas:
+
+- **Código:** abra um Pull Request seguindo o fluxo de contribuição do projeto.
+- **Ideias e defeitos:** abra uma Issue ou participe das
+  [Discussions](https://github.com/clodoaldosilva608/Br-virtual/discussions/8).
+- **Teste:** jogue, teste no seu aparelho e reporte o que encontrar.
+
+Obrigado por apoiar o projeto.
