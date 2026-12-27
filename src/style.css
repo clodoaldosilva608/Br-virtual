@@ -1492,3 +1492,34 @@ body.a11y-contrast #route-guide-meta31{color:#000}
 /* Refino 32: detalhe do interior/fila simulada no painel do ponto. */
 #interior-detail32{margin:0 0 8px;font-size:12.5px;line-height:1.5;color:#33465f;overflow-wrap:anywhere}
 body.a11y-contrast #interior-detail32{color:#000}
+
+/* Refino 44 — pill FPS curta fora dos controles; painel sem
+   corte; guia abaixo do topo sem cobrir cartão expandido;
+   Correndo inteiro dentro da margem. */
+#perf-meter{
+  left:50%;right:auto;transform:translateX(-50%);
+  top:calc(118px + env(safe-area-inset-top));bottom:auto;
+  max-width:min(300px,calc(100vw - 24px));
+  padding:5px 10px;font-size:11px;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-align:center;
+}
+body.panel-open #perf-meter{display:none!important}
+@media(max-width:760px){
+  #perf-meter{top:calc(112px + env(safe-area-inset-top));font-size:10.5px}
+  #panel{max-height:calc(100dvh - 24px);padding-bottom:28px}
+  #panel input{box-sizing:border-box;width:100%;min-width:0}
+  #search::placeholder{font-size:14px}
+  #route-guide31{top:calc(150px + env(safe-area-inset-top))!important;
+    left:8px!important;right:8px;width:auto!important}
+  #touch-actions{right:calc(10px + env(safe-area-inset-right))}
+  #touch-actions button{overflow:hidden;white-space:nowrap;
+    text-overflow:ellipsis;padding:2px}
+  #landmarks{scroll-padding-inline:8px}
+}
+@media(max-height:500px) and (orientation:landscape){
+  #perf-meter{top:calc(62px + env(safe-area-inset-top))}
+  #route-guide31{top:calc(96px + env(safe-area-inset-top))!important}
+}
+body.aerial-mode #perf-meter{top:calc(64px + env(safe-area-inset-top))}
+#hud-card{max-height:calc(100dvh - 140px);overflow:auto}

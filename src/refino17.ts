@@ -179,7 +179,9 @@ export const ARRIVAL_BANDS = {
 
 /** Anéis da saia do terreno (m fora do bbox), densos na borda. */
 export const APRON_RING_DISTANCES = [
-  0, 18, 45, 90, 150, 240, 380, 580, 860, 1250,
+  // Refino 44: anéis mais densos (parede listrada no mapa
+  // inteiro vinha de faixas largas entre anéis).
+  0, 12, 28, 50, 80, 120, 175, 250, 350, 480, 650, 880, 1250,
 ] as const;
 
 /** Descida exponencial da saia: 0 na borda, →1 no fim. */

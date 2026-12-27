@@ -624,7 +624,7 @@ export function buildSignage(
         const slot = slotByName.get(item.name);
         if (slot === undefined) return;
         const length = THREE.MathUtils.clamp(
-          1.45 + item.name.length * 0.06, 1.8, 3.15,
+          1.8 + item.name.length * 0.07, 2.2, 3.6,
         );
         const y = groundY + 2.78 - level * 0.48;
         const col = slot % atlasCols;
@@ -642,7 +642,7 @@ export function buildSignage(
             corner.x + Math.sin(item.angle + Math.PI / 2) * off,
             y,
             corner.z + Math.cos(item.angle + Math.PI / 2) * off,
-            yaw, length, 1, 1,
+            yaw, length, 1.38, 1,
           );
           uvRects.setXYZW(plateIndex, u, v, du, dv);
           plateIndex++;

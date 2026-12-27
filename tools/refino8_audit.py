@@ -33,8 +33,11 @@ print("== Interior: oclusao por geometria ==")
 assert "child.visible = !visible" in main
 assert 'child.name === "contact-shadow"' in main
 assert 'mesh.name = "contact-shadow"' in gameplay and models
-eye = (0.38, 1.31, -0.06)
-assert "(0.38, 1.31, -0.06)" in main or "0.38, 1.31, -0.06" in main
+# Refino 44: olho interior recuado/subido (painel nao domina);
+# a checagem geometrica abaixo roda com o olho novo.
+eye = (0.38, 1.34, -0.24)
+assert "CAR44.interiorEye" in main
+assert "interiorEye: { x: 0.38, y: 1.34, z: -0.24 }" in read("src/refino44.ts")
 
 
 def fov_v(aspect):

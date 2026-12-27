@@ -61,6 +61,8 @@ interface StreamTile {
   /** Lotes do build completo em andamento (troca só quando fecha). */
   pendingFull: THREE.Object3D[] | null;
   pendingFullOffset: number;
+  /** Refino 44: impostor em lotes visíveis progressivos. */
+  pendingImpostorOffset: number;
   /** Recebeu prédios novos depois de construído: reconstruir. */
   dirty: boolean;
 }
@@ -128,6 +130,7 @@ export class BuildingStream {
           objects: [],
           pendingFull: null,
           pendingFullOffset: 0,
+          pendingImpostorOffset: 0,
           dirty: false,
         };
         this.tiles.set(key, tile);
@@ -171,8 +174,36 @@ export class BuildingStream {
   }
 
   private buildImpostor(tile: StreamTile): void {
-    const mesh = buildBuildingVolumes(tile.buildings, this.heightAt);
-    this.swap(tile, [mesh], "impostor");
+    // Refino 44: tile denso inteiro num lote estourava a fatia
+    // (hitch no pouso). Impostor entra em lotes de ~120 prédios,
+    // visível progressivamente; swap final fecha o tile.
+    const BATCH = 120;
+    if (tile.buildings.length <= BATCH) {
+      const mesh = buildBuildingVolumes(tile.buildings, this.heightAt);
+      tile.pendingImpostorOffset = 0;
+      this.swap(tile, [mesh], "impostor");
+      return;
+    }
+    const slice = tile.buildings.slice(
+      tile.pendingImpostorOffset, tile.pendingImpostorOffset + BATCH);
+    const mesh = buildBuildingVolumes(slice, this.heightAt);
+    const done = tile.pendingImpostorOffset + slice.length >=
+      tile.buildings.length;
+    const objects = [...tile.objects, mesh];
+    tile.pendingImpostorOffset = done ? 0 :
+      tile.pendingImpostorOffset + slice.length;
+    // swap remove os objetos antigos do TileWorld e dispõe a
+    // geometria: p/ lotes progressivos, adiciona sem remover.
+    tile.objects = objects;
+    tile.state = "impostor";
+    tile.dirty = !done;
+    this.options.onBuiltObjects?.([mesh]);
+    this.tileWorld.addDirect(tile.tx, tile.tz, [{
+      object: mesh, layer: "base" as const,
+    }]);
+  }
+  private impostorDone(tile: StreamTile): boolean {
+    return tile.pendingImpostorOffset === 0 && !tile.dirty;
   }
 
   /** Um lote do build completo; retorna true quando o tile fechou. */
@@ -257,6 +288,11 @@ export class BuildingStream {
     for (const tile of this.tiles.values()) {
       const dist = this.distTo(tile, focus);
       if (wantFull && dist <= this.options.fullRadius &&
+          tile.state === "pending") {
+        // Refino 44: impostor primeiro (pouso não nasce vazio
+        // esperando o tile completo fechar), full na sequência.
+        tasks.push({ tile, kind: "impostor", dist });
+      } else if (wantFull && dist <= this.options.fullRadius &&
           (tile.state !== "full" || tile.dirty)) {
         tasks.push({ tile, kind: "full", dist });
       } else if (tile.state === "full" &&
@@ -303,7 +339,8 @@ export class BuildingStream {
         if (this.buildFullBatch(tile)) this.queue.shift();
       } else if (task.kind === "impostor") {
         this.buildImpostor(tile);
-        this.queue.shift();
+        if (this.impostorDone(tile)) this.queue.shift();
+        else if (performance.now() >= deadline) break;
       } else {
         // Downgrade: impostor entra, geometria completa é disposta.
         this.buildImpostor(tile);

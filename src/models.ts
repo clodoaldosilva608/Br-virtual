@@ -1772,6 +1772,7 @@ export async function loadCarModel(car: Car): Promise<void> {
   car.cockpit = cockpit.group;
   car.steeringWheel = cockpit.steeringWheel;
   car.cockpitHands = cockpit.hands;
+  car.setSpeedKmh = cockpit.setSpeedKmh;
   car.wheels.length = 0;
   car.wheels.push(...newWheels);
   car.frontPivots.length = 0;

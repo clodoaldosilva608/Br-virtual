@@ -276,12 +276,13 @@ check("labelOcclusion" in src["main.ts"] and
 
 print("== P1 terreno/lotes/mar/mangue ==")
 apron = m["apron"]
-check(len(apron["rings"]) == 10 and apron["rings"][1] <= 20,
+# Refino 44: aneis ainda mais densos contra parede listrada
+check(len(apron["rings"]) == 13 and apron["rings"][1] <= 12,
       f"anéis densos na borda: {apron['rings']}")
 check(all(b > a for a, b in zip(apron["descent"],
                                 apron["descent"][1:])),
       f"descida monotônica: {[round(d, 2) for d in apron['descent']]}")
-check(apron["triangles"] <= 36000,
+check(apron["triangles"] <= 46000,  # custo declarado Refino 44
       f"saia {apron['triangles']} tris (antes {apron['trianglesOld']}, "
       f"perímetro {apron['perimeter']})")
 for token in ["groundDetail17", "hillshade", "tangentShift",

@@ -2350,6 +2350,8 @@ export interface Car {
   steeringWheel: THREE.Group;
   /** Mãos/antebraços presos ao volante (giram junto com ele). */
   cockpitHands?: THREE.Group;
+  /** Refino 44: agulha do cluster = mesma velocidade do HUD. */
+  setSpeedKmh?: (kmh: number) => void;
 }
 
 /** Cilindro entre dois pontos (braços, colunas, alavancas). */
@@ -2488,7 +2490,7 @@ function clusterTexture(): THREE.CanvasTexture {
     ctx.font = "600 32px system-ui, sans-serif";
     ctx.fillText(label, cx, cy + 98);
   };
-  dial(240, 200, 40, 38, "km/h", 170);
+  dial(240, 200, 40, 0, "km/h", 170); // agulha viva por cima (Refino 44)
   dial(784, 8, 2, 2.4, "x1000 rpm", 6);
   // Luzes de aviso e odômetro no centro, sem invadir os aros
   // (aros terminam em x=398/626; odômetro ocupa ~412-612).
@@ -2571,6 +2573,7 @@ function seatTexture(): THREE.CanvasTexture {
 export function buildCockpit(): {
   group: THREE.Group;
   steeringWheel: THREE.Group;
+  setSpeedKmh: (kmh: number) => void;
   /** Mãos/antebraços filhos do volante: acompanham steeringWheel.rotation.z. */
   hands: THREE.Group;
 } {
@@ -2828,6 +2831,23 @@ export function buildCockpit(): {
     pushBox(clusterTrim, 0.018, 0.15, 0.15, side * 0.185, 0, -0.01);
   }
   clusterGroup.add(clusterHousing, clusterFace);
+  // Refino 44: agulha viva sobre o mostrador (antes textura
+  // fixa em 38 km/h divergia do HUD).
+  const speedNeedle = new THREE.Group();
+  speedNeedle.position.set(-0.090, 0, 0.004);
+  const needleMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.046, 0.004, 0.002),
+    new THREE.MeshBasicMaterial({ color: 0xffb03a }),
+  );
+  needleMesh.position.x = 0.018;
+  speedNeedle.add(needleMesh);
+  clusterGroup.add(speedNeedle);
+  const setSpeedKmh = (kmh: number): void => {
+    const v = Math.min(200, Math.max(0, Math.abs(kmh)));
+    speedNeedle.rotation.z =
+      -(Math.PI * 0.75 + (v / 200) * Math.PI * 1.5);
+  };
+  setSpeedKmh(0);
   flush(clusterTrim, dashTop, clusterGroup);
 
   // ---- Volante inteiro no quadro (Refino 9): centro
@@ -3177,7 +3197,7 @@ export function buildCockpit(): {
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) { obj.castShadow = false; obj.receiveShadow = true; }
   });
-  return { group, steeringWheel, hands };
+  return { group, steeringWheel, hands, setSpeedKmh };
 }
 
 /** Placa genérica branca (sem número real) desenhada em canvas. */
@@ -3666,7 +3686,7 @@ export function createCar(): Car {
   return {
     group, wheels, frontPivots,
     cockpit: cockpit.group, steeringWheel: cockpit.steeringWheel,
-    cockpitHands: cockpit.hands,
+    cockpitHands: cockpit.hands, setSpeedKmh: cockpit.setSpeedKmh,
   };
 }
 
@@ -4113,12 +4133,24 @@ export function buildInterior(e: Enterable): THREE.Group {
       box(du - 0.28, dv, 0.52, 0.95, 0.08, 0x2b7f7d); // encosto
     }
   } else {
+    // Refino 44: genérico não é caixa bege vazia — tapete,
+    // balcão com tampo, espera, fila, estantes e planta.
+    box(0, 0, 4.6, 0.03, 6.4, 0x7a8aa0, floorY + 0.01);
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
+    box(3.8, 0, 3.7, 0.08, 1.0, 0xc9a35c, floorY + 1.05);
     for (const [du, dv] of [[-2.6, -2], [-2.6, 2], [0.2, -2.4], [0.2, 2.4]] as const) {
       box(du, dv, 0.55, 0.55, 0.55, 0x39a7a5); // cadeiras
+      box(du - 0.3, dv, 0.55, 0.95, 0.08, 0x2b7f7d);
+    }
+    for (const dv of [-1.1, 1.1]) {
+      box(1.8, dv, 0.09, 0.95, 0.09, 0x8a97a8); // poste de fila
     }
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
+    box(-4.4, -3, 0.5, 0.55, 0.5, 0xa85f3a);
+    box(-4.4, -3, 0.72, 0.8, 0.72, 0x4e8a51, floorY + 0.55);
+    box(-4.4, 3, 0.5, 0.55, 0.5, 0xa85f3a);
+    box(-4.4, 3, 0.72, 0.8, 0.72, 0x5fa86b, floorY + 0.55);
   }
   if (obstacles.length === 0) {
     // Planta tão estreita/irregular que nada do layout coube: pelo
@@ -4388,7 +4420,8 @@ export function buildPins(places: PlaceLike[], options: PinsOptions = {}): Pins 
     let visible = 0;
     const camDist = camera.position.distanceTo(focus);
     // Vista de cima/longe: raio maior; andando: só o entorno.
-    const radius = THREE.MathUtils.clamp(camDist * 2.6, 260, 2400);
+    // Refino 44: raio/escala contidos (cone gigante na via).
+    const radius = THREE.MathUtils.clamp(camDist * 1.4, 170, 720);
     anchors.forEach((anchor, i) => {
       const d = Math.hypot(anchor.x - focus.x, anchor.z - focus.z);
       if (d > radius) {
@@ -4396,8 +4429,11 @@ export function buildPins(places: PlaceLike[], options: PinsOptions = {}): Pins 
         return;
       }
       visible++;
-      const s = THREE.MathUtils.clamp(camDist / 55, 0.38, 9) *
-        THREE.MathUtils.clamp(d / 300, 0.7, 1.6);
+      const camD = Math.hypot(anchor.x - camera.position.x,
+        anchor.z - camera.position.z);
+      if (camD < 7) { mesh.setMatrixAt(i, hidden); return; }
+      const s = THREE.MathUtils.clamp(camDist / 90, 0.26, 1.5) *
+        THREE.MathUtils.clamp(d / 300, 0.7, 1.15);
       // A ponta da geometria fica ~0,11·s abaixo da origem: compensa
       // para a ponta (com o balanço) nunca mergulhar no teto.
       pos.set(

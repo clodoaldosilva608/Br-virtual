@@ -114,6 +114,11 @@ import {
 } from "./refino42";
 import { neighborhoodCoverage43 } from "./refino43";
 import {
+  BATCH44, CAR44, PIN44, REFINO44_NOTE, ROUTE44, dedupeSearch44,
+  interactChoice44, landingScore44, nearCameraFade44, perfPill44,
+  speedKmh44, streamPlan44, unstick44, wholeMapFrame44,
+} from "./refino44";
+import {
   drainage28, weatherBudget28, wetSurfaceProfile28, windGust28,
   windshield28, type WeatherBudget28, type WetSurface28,
   type Windshield28,
@@ -358,6 +363,13 @@ const refreshDaylight = (): void => {
   });
   // Refino 38: piso noturno também na rua (não só aérea).
   hemisphere.intensity *= nightLegibility38(daylight.night).hemiScale;
+  // Refino 44: lift noturno da aérea aplicado de verdade
+  // (antes só existia no stats; aérea 1280x599 lia escura).
+  if (document.body.classList.contains("aerial-mode")) {
+    const lift = aerialNightLift37(daylight.night);
+    hemisphere.intensity *= lift.hemiScale * 1.18;
+    renderer.toneMappingExposure += lift.exposureAdd + daylight.night * 0.10;
+  }
 };
 // Refino 16 (P0): troca manual de horário anima a hora exibida
 // em ~2,5 s pelo caminho curto do relógio — antes o salto
@@ -2174,7 +2186,7 @@ async function main(): Promise<void> {
   const roadsByDistance = [...world.roads]
     .sort((a, b) => roadMinDist(a) - roadMinDist(b));
   const coreRadius = coarsePointer ? 700 : 650;
-  const roadBatch = coarsePointer ? 175 : 350;
+  const roadBatch = coarsePointer ? BATCH44.roadsTouch : BATCH44.roadsDesktop;
   let coreRoads = 0;
   for (let i = 0; i < roadsByDistance.length; i += roadBatch) {
     const slice = roadsByDistance.slice(i, i + roadBatch);
@@ -2213,7 +2225,7 @@ async function main(): Promise<void> {
     {
       fullRadius: coarsePointer ? 340 : 460,
       downgradeRadius: coarsePointer ? 900 : 1100,
-      batchSize: coarsePointer ? 35 : 70,
+      batchSize: coarsePointer ? BATCH44.buildingTouch : BATCH44.buildingDesktop,
       onColliders: (colliders) => collision.addStaticColliders(colliders),
       onBuiltObjects: (objects) => {
         for (const object of objects) registerWetMaterials28(object);
@@ -2242,7 +2254,7 @@ async function main(): Promise<void> {
     const ca = centroid2(a.polygon), cb = centroid2(b.polygon);
     return distToFocus(ca[0], ca[1]) - distToFocus(cb[0], cb[1]);
   });
-  const areaBatch = Math.max(40, Math.ceil(world.areas.length / 10));
+  const areaBatch = Math.max(16, Math.ceil(world.areas.length / 28));
   for (let i = 0; i < areasByDistance.length; i += areaBatch) {
     const slice = areasByDistance.slice(i, i + areaBatch);
     const c = centroid2(slice[0].polygon);
@@ -2265,8 +2277,8 @@ async function main(): Promise<void> {
   }
   // Arvores de calcada, postes e mobiliario por fatia de vias
   // ordenadas por distancia: perto nasce junto, longe entra depois.
-  for (let i = 0; i < roadsByDistance.length; i += 300) {
-    const slice = roadsByDistance.slice(i, i + 300);
+  for (let i = 0; i < roadsByDistance.length; i += 90) {
+    const slice = roadsByDistance.slice(i, i + 90);
     const near = roadMinDist(slice[0]) <= coreRadius;
     const tasks: (() => void)[] = [
       () => addBuilt(
@@ -3714,9 +3726,9 @@ async function main(): Promise<void> {
     blending: THREE.AdditiveBlending, depthWrite: false,
     side: THREE.DoubleSide, fog: false,
   });
-  const playerBeamGeo = new THREE.ConeGeometry(2.6, 15, 14, 1, true);
+  const playerBeamGeo = new THREE.ConeGeometry(CAR44.beamRadiusM, CAR44.beamLengthM, 14, 1, true);
   playerBeamGeo.rotateX(-Math.PI / 2);
-  playerBeamGeo.translate(0, 0, 7.5);
+  playerBeamGeo.translate(0, 0, CAR44.beamLengthM / 2);
   const playerBeam = new THREE.Mesh(playerBeamGeo, playerBeamMaterial);
   playerBeam.name = "player-headlight-beam";
   playerBeam.renderOrder = 3;
@@ -3919,9 +3931,28 @@ async function main(): Promise<void> {
           buildingsNear: buildingsNear(cx, cz),
         });
         if (!verdict.paved) continue;
-        if (!best || verdict.score > best.score) {
+        // Refino 44: fora de copa/área verde e de beco.
+        const inGreen = surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
+          (area.kind === "wood" || area.kind === "forest" ||
+           area.kind === "park" || area.kind === "garden" ||
+           area.kind === "tree_row") &&
+          cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ &&
+          pointInPolygon(cx, cz, area.polygon));
+        const alley = !!collision.buildingAt(cx + nx * 2.6, cz + nz * 2.6) &&
+          !!collision.buildingAt(cx - nx * 2.6, cz - nz * 2.6) &&
+          clear < 1.7;
+        const verdict44 = landingScore44({
+          paved: true, clearanceM: clear,
+          buildingsNear: buildingsNear(cx, cz),
+          inGreenArea: inGreen, alley,
+          distToPlaceM: Math.hypot(cx - x, cz - z),
+          namedRoad: !!seg.name, walkM: seg.walk,
+        });
+        if (!verdict44.accept) continue;
+        const totalScore = verdict.score + verdict44.score;
+        if (!best || totalScore > best.score) {
           best = {
-            x: cx, z: cz, score: verdict.score,
+            x: cx, z: cz, score: totalScore,
             road: seg.name, surface: verdict.surface,
             faceYaw: landingFaceYaw38({
               dirX: ux, dirZ: uz, toPlaceX: x - cx, toPlaceZ: z - cz,
@@ -4023,16 +4054,48 @@ async function main(): Promise<void> {
       kind === "aerea" ? "aerea" : "pe");
   };
   let lastHistoricSpawn: unknown = null;
+  // Refino 44: contexto do pouso (nome do lugar não some nem
+  // vira bairro vizinho) e limpeza do guia ao teleportar.
+  let contextPlace44: { name: string; x: number; z: number } | null = null;
+  let clearGuide44: (() => void) | null = null;
+  let lastLanding44: unknown = null;
   const flyTo = (place: Place, distance = 16, _height = 0, yawDegrees?: number): void => {
+    // Refino 44: teleporte invalida guia antigo (não mostra
+    // "fora da rota 4,82 km" de rota anterior).
+    clearGuide44?.();
+    contextPlace44 = { name: place.name, x: place.x, z: place.z };
     if (inside) exitInterior();
     if (mode === "carro") exitCar();
     mode = "andar";
     controls.enabled = false;
     document.body.classList.remove("aerial-mode");
+    refreshDaylight();
     aerialButton.classList.remove("active");
     aerialButton.setAttribute("aria-pressed", "false");
     const enterable = enterableForPlace(place);
-    if (enterable) {
+    // Refino 44: porta em área verde/sem folga (Mercado) pousa
+    // na calçada provada perto, olhando p/ a porta.
+    const doorX = enterable ? enterable.door.x + enterable.outward[0] * 2.2 : 0;
+    const doorZ = enterable ? enterable.door.z + enterable.outward[1] * 2.2 : 0;
+    const doorBad44 = !!enterable && (
+      collision.buildingAt(doorX, doorZ) !== null ||
+      collision.pointClearance(doorX, doorZ, 4) < 1.1 ||
+      surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
+        (area.kind === "park" || area.kind === "garden" ||
+         area.kind === "wood" || area.kind === "grass") &&
+        doorX >= minX && doorX <= maxX && doorZ >= minZ && doorZ <= maxZ &&
+        pointInPolygon(doorX, doorZ, area.polygon)));
+    if (enterable && doorBad44) {
+      const target = safeSpawnPoint(enterable.door.x, enterable.door.z);
+      player.position.set(target.x, 0, target.z);
+      if (yawDegrees === undefined) {
+        camYaw = Math.atan2(-(enterable.door.x - target.x),
+          -(enterable.door.z - target.z));
+        camPitch = Math.min(camPitch, 0.34);
+      }
+      camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 6, 60);
+      lastLanding44 = { place: place.name, via: "calcada-perto-da-porta" };
+    } else if (enterable) {
       // Na calçada, de frente para a porta; câmera atrás, para fora.
       player.position.set(
         enterable.door.x + enterable.outward[0] * 2.2, 0,
@@ -4146,6 +4209,33 @@ async function main(): Promise<void> {
     }
     // Refino 37: entorno do pouso entra já (ruas/prédios do
     // eixo), sem plano vazio esperando fatias por quadro.
+    // Refino 44: carro perto mas fora de quadro atrás da
+    // câmera gira o enquadramento p/ incluí-lo sem perder o lugar.
+    {
+      const cdx = car.group.position.x - player.position.x;
+      const cdz = car.group.position.z - player.position.z;
+      const cDist = Math.hypot(cdx, cdz);
+      if (cDist > 6 && cDist <= 42 && yawDegrees === undefined) {
+        const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+        const dot = (cdx * fx + cdz * fz) / (cDist || 1);
+        if (dot < 0.25) {
+          const carYaw = Math.atan2(-cdx, -cdz);
+          let diff = carYaw - camYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          camYaw += diff * 0.72;
+          camDist = Math.max(camDist, 15);
+          const focus44 = player.position.clone(); focus44.y += 1.75;
+          const dir44 = new THREE.Vector3(
+            Math.sin(camYaw) * Math.cos(camPitch), Math.sin(camPitch),
+            Math.cos(camYaw) * Math.cos(camPitch));
+          camera.position.copy(focus44).addScaledVector(
+            dir44, safeCameraDist(focus44, dir44, camDist));
+          camera.lookAt(focus44);
+          player.rotation.y = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+        }
+      }
+    }
     burstStreaming37("teleporte", player.position.x, player.position.z);
     // Contexto do atalho: nome do lugar + via real mais perto,
     // p/ pouso não ler como "bairro errado/de costas" (Aflitos
@@ -4370,8 +4460,9 @@ async function main(): Promise<void> {
     if (smallScreen.matches) setPanelOpen(false);
   };
   const renderSuggestions = (): void => {
-    suggestions = rankSearchCandidates(
-      searchEntries, search.value, REFINO17_CAPS.searchSuggestions);
+    suggestions = dedupeSearch44(rankSearchCandidates(
+      searchEntries, search.value, REFINO17_CAPS.searchSuggestions + 6),
+      normalizeSearchText).slice(0, REFINO17_CAPS.searchSuggestions);
     highlighted = suggestions.length ? 0 : -1;
     suggestionBox.replaceChildren();
     suggestions.forEach((entry, index) => {
@@ -4474,6 +4565,10 @@ async function main(): Promise<void> {
     }
     if (message) routeOutput29El.textContent = message;
   };
+  clearGuide44 = () => {
+    if (routeGuide31) clearRoute29(
+      "Guia limpo ao teleportar. Calcule a rota daqui p/ seguir.");
+  };
   const setRouteMode29 = (mode29: RouteMode29): void => {
     routeMode29 = mode29;
     routeWalk29El.setAttribute("aria-pressed", String(mode29 === "pe"));
@@ -4540,7 +4635,7 @@ async function main(): Promise<void> {
     if (recalculated31) guideLastRecalc31 = performance.now();
     const curvePoints = result.points.map((point) =>
       new THREE.Vector3(
-        point.x, surfaceY(point.x, point.z) + 0.48, point.z));
+        point.x, surfaceY(point.x, point.z) + ROUTE44.liftM, point.z));
     if (curvePoints.length >= 2) {
       const path = new THREE.CurvePath<THREE.Vector3>();
       for (let i = 0; i < curvePoints.length - 1; i++) {
@@ -4548,11 +4643,11 @@ async function main(): Promise<void> {
       }
       const tube = new THREE.Mesh(
         new THREE.TubeGeometry(
-          path, Math.min(900, Math.max(24, curvePoints.length * 4)),
-          0.34, 6, false),
+          path, Math.min(ROUTE44.tubeSegmentsMax, Math.max(24, curvePoints.length * 3)),
+          ROUTE44.tubeRadiusM, 5, false),
         new THREE.MeshBasicMaterial({
-          color: 0xff7a1a, transparent: true, opacity: 0.92,
-          depthTest: false,
+          color: 0xff7a1a, transparent: true, opacity: 0.9,
+          depthTest: ROUTE44.depthTest,
         }),
       );
       tube.name = "route-line29";
@@ -4564,14 +4659,18 @@ async function main(): Promise<void> {
         [curvePoints[curvePoints.length - 1], 0xd92b2b,
           "route-destination29"],
       ] as const) {
+        // Refino 44: anel plano no chão, não esfera gigante.
         const marker = new THREE.Mesh(
-          new THREE.SphereGeometry(0.85, 16, 12),
+          new THREE.RingGeometry(ROUTE44.markerRadiusM,
+            ROUTE44.ringRadiusM, 28),
           new THREE.MeshBasicMaterial({
-            color, transparent: true, opacity: 0.95, depthTest: false,
+            color, transparent: true, opacity: 0.95,
+            depthTest: ROUTE44.depthTest, side: THREE.DoubleSide,
           }),
         );
+        marker.rotation.x = -Math.PI / 2;
         marker.name = name;
-        marker.position.copy(point).y += 0.55;
+        marker.position.copy(point).y += 0.04;
         marker.renderOrder = 21;
         marker.frustumCulled = false;
         routeGroup29.add(marker);
@@ -5113,7 +5212,7 @@ async function main(): Promise<void> {
     collision.resolveInside(player.position, e.polygon, 0.55);
     player.rotation.y = Math.atan2(-ox, -oz);
     camYaw = Math.atan2(ox, oz);
-    camDist = 4.6; camPitch = 0.22;
+    camDist = 5.9; camPitch = 0.18; // Refino 44: avatar inteiro no quadro
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
     camera.updateProjectionMatrix();
@@ -5201,8 +5300,12 @@ async function main(): Promise<void> {
   // aproxima até a rua, "Descer aqui" pousa o avatar no centro.
   const aerialButton = document.querySelector<HTMLButtonElement>("#btn-aerial")!;
   const frameWholeMap = (): void => {
-    const cx = (t.minX + t.maxX) / 2;
-    const cz = (t.minZ + t.maxZ) / 2;
+    const frame44 = wholeMapFrame44({
+      minX: t.minX, maxX: t.maxX, minZ: t.minZ, maxZ: t.maxZ,
+      aspect: camera.aspect,
+    });
+    const cx = frame44.centerX;
+    const cz = frame44.centerZ;
     const width = t.maxX - t.minX;
     const depth = t.maxZ - t.minZ;
     // Distância para caber o bbox inteiro no FOV (vertical e
@@ -5212,7 +5315,7 @@ async function main(): Promise<void> {
     const fovH = 2 * Math.atan(Math.tan(fovV / 2) * camera.aspect);
     const distForDepth = (depth / 2) / Math.tan(fovV / 2);
     const distForWidth = (width / 2) / Math.tan(fovH / 2);
-    const dist = Math.max(distForDepth, distForWidth) * 1.08;
+    const dist = Math.max(distForDepth, distForWidth) * 1.02;
     const tilt = 0.92; // rad a partir da vertical (~53°)
     controls.target.set(cx, heightAt(cx, cz), cz);
     camera.position.set(
@@ -5228,6 +5331,7 @@ async function main(): Promise<void> {
     mode = "voar";
     document.body.classList.remove("car-mode");
     document.body.classList.add("aerial-mode");
+    refreshDaylight();
     aerialButton.classList.add("active");
     aerialButton.setAttribute("aria-pressed", "true");
     if (smallScreen.matches) setPanelOpen(false);
@@ -5248,6 +5352,7 @@ async function main(): Promise<void> {
     mode = "andar";
     controls.enabled = false;
     document.body.classList.remove("aerial-mode");
+    refreshDaylight();
     aerialButton.classList.remove("active");
     aerialButton.setAttribute("aria-pressed", "false");
     // Volta para trás do avatar (câmera de 3ª pessoa reassume).
@@ -5357,13 +5462,25 @@ async function main(): Promise<void> {
     const e = nearestEnterable();
     const carD = Math.hypot(car.group.position.x - player.position.x,
       car.group.position.z - player.position.z);
-    if (e && (!nearCar() ||
-        Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z) <
-        carD)) {
-      enterInterior(e);
-      return;
-    }
-    if (nearCar()) { enterCar(); return; }
+    // Refino 44: alvo mais perto/na frente vence (carro não
+    // bloqueia mais a porta do ponto próximo).
+    const fx44 = -Math.sin(camYaw), fz44 = -Math.cos(camYaw);
+    const facing44 = (x: number, z: number): number => {
+      const dx = x - player.position.x, dz = z - player.position.z;
+      const d = Math.hypot(dx, dz) || 1;
+      return (dx * fx44 + dz * fz44) / d;
+    };
+    const choice44 = interactChoice44([
+      ...(e ? [{ kind: "porta" as const,
+        distM: Math.hypot(e.door.x - player.position.x,
+          e.door.z - player.position.z),
+        facing: facing44(e.door.x, e.door.z), reachable: true }] : []),
+      { kind: "carro" as const, distM: carD,
+        facing: facing44(car.group.position.x, car.group.position.z),
+        reachable: nearCar() },
+    ]);
+    if (choice44.kind === "porta" && e) { enterInterior(e); return; }
+    if (choice44.kind === "carro") { enterCar(); return; }
     // Alvo mais perto (porta ou carro) com direcao relativa a camera.
     let nearestDoor: Enterable | null = null;
     let doorD = Infinity;
@@ -5640,9 +5757,13 @@ async function main(): Promise<void> {
       if (d2 < bestDistance2) { bestDistance2 = d2; best = segment.name!; }
     }
     if (!inside) {
-      streetEl.textContent = best && bestDistance2 <= 35 ** 2
-        ? best
-        : "Sítio Histórico";
+      const road = best && bestDistance2 <= 35 ** 2 ? best : "";
+      const ctx = contextPlace44 &&
+        Math.hypot(contextPlace44.x - player.position.x,
+          contextPlace44.z - player.position.z) <= 240
+        ? contextPlace44.name : "";
+      streetEl.textContent = ctx && road && ctx !== road
+        ? `${ctx} · ${road}` : ctx || road || "Sítio Histórico";
     }
     const lat = world.meta.origin.lat - player.position.z / 110574;
     const lon = world.meta.origin.lon +
@@ -6018,6 +6139,7 @@ async function main(): Promise<void> {
   const movement = new THREE.Vector3();
 
   let lastPerfUiAt = 0;
+  let stuck44Seconds = 0;
   const animate = (stampMs = performance.now()): void => {
     requestAnimationFrame(animate);
     // Delta bruto do rAF p/ o medidor e p/ a qualidade adaptativa
@@ -6197,8 +6319,9 @@ async function main(): Promise<void> {
       }
       car.steeringWheel.rotation.z = -carSteer * 2.8;
       player.position.copy(car.group.position);
+      car.setSpeedKmh?.(speedKmh44(carSpeed));
       speedEl.innerHTML =
-        `<b>${Math.abs(Math.round(carSpeed * 3.6))}</b>` +
+        `<b>${speedKmh44(carSpeed)}</b>` +
         `<span>km/h${carSpeed < -0.5 ? " · ré" : handbrake ? " · freio de mão" : ""}</span>`;
       // Câmera externa retoma o alinhamento atrás do carro só
       // depois que o arrasto manual termina (não briga com o dedo).
@@ -6322,6 +6445,25 @@ async function main(): Promise<void> {
       landDip *= Math.exp(-dt * 7);
       player.scale.y = 1 - landDip * 0.55;
       avatar.update(dt, speedNow, grounded);
+      // Refino 44: preso em desnível tentando andar sai p/
+      // calçada provada perto, sem atravessar parede.
+      if (!inside && grounded && inputMag > 0.4 && speedNow < 0.18) {
+        stuck44Seconds += dt;
+      } else stuck44Seconds = 0;
+      if (unstick44({ stuckSeconds: stuck44Seconds,
+          tryingToMove: inputMag > 0.4, heightDeltaM: 0 })
+          .shouldUnstick) {
+        stuck44Seconds = 0;
+        const safe44 = safeSpawnPoint(
+          player.position.x, player.position.z);
+        player.position.set(safe44.x, 0, safe44.z);
+        collision.resolve(player.position, 0.45);
+        player.position.y = surfaceY(player.position.x, player.position.z);
+        playerVel.x = 0; playerVel.z = 0; velY = 0; grounded = true;
+        showInteractGuide(
+          "Você estava preso no desnível: voltei p/ a calçada " +
+          "segura mais perto.");
+      }
     }
 
     // Câmera interior: primeira pessoa no banco do motorista, com
@@ -6354,11 +6496,12 @@ async function main(): Promise<void> {
         camera.updateProjectionMatrix();
       }
       car.group.updateMatrixWorld();
-      const eye = car.group.localToWorld(new THREE.Vector3(0, 1.28, 1.30));
+      const eye = car.group.localToWorld(new THREE.Vector3(
+        CAR44.hoodEye.x, CAR44.hoodEye.y, CAR44.hoodEye.z));
       const target = car.group.localToWorld(new THREE.Vector3(
         Math.sin(lookYaw) * 12,
-        1.28 + Math.tan(lookPitch) * 12 - 0.9,
-        1.30 + Math.cos(lookYaw) * 12,
+        CAR44.hoodEye.y + Math.tan(lookPitch) * 12 - CAR44.hoodTargetDropM,
+        CAR44.hoodEye.z + Math.cos(lookYaw) * 12,
       ));
       camera.position.copy(eye);
       camera.lookAt(target);
@@ -6383,7 +6526,8 @@ async function main(): Promise<void> {
       // (1,12/0,62) a -16°, mãos (1,09/0,29) a -32° e o arco do
       // volante dentro do quadro nos dois formatos, sem clipping
       // (near 0,05; peça mais perto é o antebraço, a ~0,35 m).
-      const eyeLocal = new THREE.Vector3(0.38, 1.31, -0.06);
+      const eyeLocal = new THREE.Vector3(
+        CAR44.interiorEye.x, CAR44.interiorEye.y, CAR44.interiorEye.z);
       const eye = car.group.localToWorld(eyeLocal.clone());
       const basePitch = -0.122 -
         0.035 * smoothstep(0.8, 1.6, camera.aspect);
@@ -6555,8 +6699,17 @@ async function main(): Promise<void> {
         }
       } else {
         const e = nearestEnterable();
-        if (e) prompt = `E ou botão: entrar em ${e.place.name}`;
-        else if (nearCar()) prompt = "E ou botão: entrar no carro 🚗";
+        const carD44 = Math.hypot(car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z);
+        const doorD44 = e ? Math.hypot(e.door.x - player.position.x,
+          e.door.z - player.position.z) : Infinity;
+        if (e && doorD44 <= carD44 + 0.6) {
+          prompt = `E ou botão: entrar em ${e.place.name}`;
+        } else if (nearCar()) {
+          prompt = "E ou botão: entrar no seu carro vermelho 🚗";
+        } else if (e) {
+          prompt = `E ou botão: entrar em ${e.place.name}`;
+        }
         interactButton.textContent = "Entrar";
       }
     }
@@ -6706,7 +6859,7 @@ async function main(): Promise<void> {
       }
     }
 
-    if (showLabels) {
+    if (showLabels && !inside) {
       // Refino 8: rótulo nunca sob o HUD nem cortado. Antes só
       // havia dois retângulos fixos chutados no topo — Peixinhos,
       // Quatro Cantos e Torreão caíam sob busca/Vista aérea/
@@ -6740,7 +6893,7 @@ async function main(): Promise<void> {
             narrow ? REFINO17_CAPS.groundLabelCapNarrow
               : REFINO17_CAPS.groundLabelCapWide,
             currentBudget.labelCap)
-        : aerialDist > 3800 ? (narrow ? 7 : 9)
+        : aerialDist > 3800 ? (narrow ? 10 : 12)
         : aerialDist > 2400 ? (narrow ? 10 : 14)
         : aerialDist > 1400 ? (narrow ? 15 : 20)
         : aerialDist > 800 ? (narrow ? 22 : 28)
@@ -6815,7 +6968,14 @@ async function main(): Promise<void> {
           // Cluster semântico (Milagres×Praia dos Milagres): só o
           // primeiro que de fato coube aparece neste frame.
           !(cand.item.cluster >= 0 &&
-            shownClusters.has(cand.item.cluster));
+            shownClusters.has(cand.item.cluster)) &&
+          // Refino 44: pouso em Aflitos não lê "Espinheiro":
+          // bairro vizinho some perto do contexto do pouso.
+          !(contextPlace44 && cand.item.tier === 1 &&
+            cand.item.place.name !== contextPlace44.name &&
+            Math.hypot(contextPlace44.x - player.position.x,
+              contextPlace44.z - player.position.z) <= 240 &&
+            cand.dist < 700);
         if (visible) {
           if (!cand.item.w ||
               el.dataset.vw !== `${vw}x${vh}`) {
@@ -6945,7 +7105,7 @@ async function main(): Promise<void> {
       const afternoon = THREE.MathUtils.clamp(
         1 - Math.abs(daylight.sunElevationDeg - 18) / 30, 0, 1);
       mat.opacity = Math.min(0.97, baseOpacity + afternoon * 0.18) *
-        (1 - daylight.night * 0.30);
+        (1 - daylight.night * 0.12);
     }
     if (attendant) attendant.updateIdle(dt);
     // Refino 8: na vista aérea inteira os pinos (escala até 9x,
@@ -7063,6 +7223,9 @@ async function main(): Promise<void> {
         : [
             { x: player.position.x, z: player.position.z, radius: 0.45,
               vx: playerVel.x, vz: playerVel.z },
+            // Refino 44: pedestre não atravessa/tampa a câmera.
+            { x: camera.position.x, z: camera.position.z, radius: 0.85,
+              vx: 0, vz: 0 },
             { x: car.group.position.x, z: car.group.position.z,
               radius: 1.05, vx: carVx, vz: carVz },
           ];
@@ -7157,6 +7320,12 @@ async function main(): Promise<void> {
       });
       hemisphere.intensity *=
         nightLegibility38(daylight.night).hemiScale;
+      if (document.body.classList.contains("aerial-mode")) {
+        const lift = aerialNightLift37(daylight.night);
+        hemisphere.intensity *= lift.hemiScale * 1.18;
+        renderer.toneMappingExposure +=
+          lift.exposureAdd + daylight.night * 0.10;
+      }
       if (k >= 1) {
         daylightTransition = null;
         refreshDaylight();
@@ -7185,8 +7354,8 @@ async function main(): Promise<void> {
         car.group.position.y + 0.15,
         car.group.position.z + fz * 24,
       );
-      playerBeam.visible = on > 0.03;
-      playerBeamMaterial.opacity = on * 0.10;
+      playerBeam.visible = on > 0.03 && carCam === "externa";
+      playerBeamMaterial.opacity = on * CAR44.beamOpacityMax;
       playerBeam.position.copy(playerHeadlight.position);
       playerBeam.rotation.set(0, yaw, 0);
       playerBeam.scale.set(1, 0.42, 1);
@@ -7232,11 +7401,17 @@ async function main(): Promise<void> {
     renderer.render(scene, camera);
     if (perfOn && stampMs - lastPerfUiAt >= 250) {
       lastPerfUiAt = stampMs;
-      const line = formatPerfLine(
-        perfMeter.snapshot(perfSceneLabel(), stampMs, heapMbNow())) +
+      const snap44 = perfMeter.snapshot(perfSceneLabel(), stampMs, heapMbNow());
+      const line = formatPerfLine(snap44) +
         ` · orçamento ${currentBudget.scene} q${qualityStep}` +
         ` ${currentBudget.streamMs}+${currentBudget.backgroundMs} ms`;
-      if (perfEl.textContent !== line) perfEl.textContent = line;
+      // Refino 44: pill de uma linha curta; detalhe no painel.
+      const pill44 = snap44.fpsAvg === null
+        ? "FPS medindo…"
+        : `${snap44.fpsAvg.toFixed(0)} FPS` +
+          (snap44.fpsOnePercentLow !== null
+            ? ` · 1% ${snap44.fpsOnePercentLow.toFixed(0)}` : "");
+      if (perfEl.textContent !== pill44) perfEl.textContent = pill44;
       if (perfReadout.textContent !== line) {
         perfReadout.textContent = line;
       }
@@ -7581,6 +7756,16 @@ async function main(): Promise<void> {
       },
       refino43: {
         ...neighborhoodCoverage43(world.landmarks),
+      },
+      refino44: {
+        streamTeleporte: streamPlan44("teleporte"),
+        streamAerea: streamPlan44("aerea"),
+        route: ROUTE44, pin: PIN44, car: CAR44,
+        perfPill: perfPill44(window.innerWidth, window.innerHeight),
+        contextPlace: contextPlace44,
+        lastLanding: lastLanding44 ?? lastLanding38,
+        nearCamera: nearCameraFade44(3),
+        note: REFINO44_NOTE,
       },
       refino29: {
         graph: routeGraph29?.stats ?? null,

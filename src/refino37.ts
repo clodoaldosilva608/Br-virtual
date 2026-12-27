@@ -51,14 +51,17 @@ export interface StreamBoost37 {
 }
 export function streamBoost37(kind: StreamBoostKind37): StreamBoost37 {
   if (kind === "teleporte") return {
-    burstBackgroundMs: 350, burstStreamMs: 350,
-    windowMs: 6000, backgroundMs: 36, streamMs: 36,
+    // Refino 44: rajada antiga (350+350 síncronos, 36+36/quadro)
+    // travava o pouso a 5-9 FPS na análise visual. Fatias
+    // pequenas priorizadas; janela mais longa, quadro livre.
+    burstBackgroundMs: 6, burstStreamMs: 8,
+    windowMs: 12000, backgroundMs: 2.5, streamMs: 3,
     note: "Rajada no pouso: ruas/prédios do entorno novo entram " +
       "antes do primeiro quadro legível; resto em janela curta.",
   };
   if (kind === "aerea") return {
-    burstBackgroundMs: 250, burstStreamMs: 450,
-    windowMs: 8000, backgroundMs: 30, streamMs: 42,
+    burstBackgroundMs: 6, burstStreamMs: 10,
+    windowMs: 14000, backgroundMs: 2, streamMs: 2.5,
     note: "Rajada na aérea: impostores do mapa inteiro entram " +
       "priorizados; oeste não nasce plano vazio.",
   };
