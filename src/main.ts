@@ -40,6 +40,10 @@ import {
   normalizeSearchText, rankSearchCandidates,
 } from "./refino17";
 import { PerfMeter, formatPerfLine, heapMbNow } from "./perf-meter";
+import { CAR_SIGN45, INTERIOR45, PERF_PILL45, REFINO45_NOTE,
+  aerialBudget45 } from "./refino45";
+import { buildLandmarks46, interactLabel46, landingVerdict46,
+  perfBudget46, searchAlias46, NORTH_GAP46 } from "./refino46";
 import {
   SceneBudgetGovernor, hudLayout20, sceneBudget, streamTaskScore,
   type SceneBudget, type SceneKind,
@@ -2366,6 +2370,19 @@ async function main(): Promise<void> {
         (obj) => (obj.name === "historic19-mid" ? "mid" : "detail"));
     },
   });
+  // Refino 46: marcos/orla por tipologia onde POI/planta/área
+  // reais comprovam (São Bento, Ribeira, Alto da Sé, São
+  // Francisco, Encruzilhada, Campo Grande, Varadouro, orla
+  // beach OSM); lacuna declarada onde o dado não comprova.
+  let refino46Stats: unknown = null;
+  backgroundBuildQueue.push({
+    dist: 90,
+    run: () => {
+      const marks46 = buildLandmarks46(world, heightAt);
+      refino46Stats = marks46.userData.refino46;
+      addBuilt(marks46, () => "mid");
+    },
+  });
   backgroundBuildQueue.sort((a, b) => a.dist - b.dist);
   scene.add(tileWorld.group);
   // Refino 3: disco distante sob o mapa — fora do bbox nao e mais
@@ -2717,7 +2734,7 @@ async function main(): Promise<void> {
     });
   };
   const carSign = createSign("🚗 Seu carro");
-  carSign.scale.setScalar(0.72);
+  carSign.scale.setScalar(CAR_SIGN45.baseScale);
   // Placa sempre legível: não é ocluída por casarão/morro (o chip
   // do HUD cobre o caso fora do quadro). renderOrder alto p/
   // desenhar por cima de vidros/pinos transparentes.
@@ -3144,7 +3161,8 @@ async function main(): Promise<void> {
   // dentro do quadro, teto fora do centro. Near curto nas
   // câmeras coladas para painel/parede não sumirem no clipping.
   const interiorFov = (): number => THREE.MathUtils.clamp(
-    62 - 9 * Math.log2(Math.max(camera.aspect, 0.2)), 58, 72,
+    64 - 10 * Math.log2(Math.max(camera.aspect, 0.2)), 58,
+    INTERIOR45.fovPortraitMax,
   );
   const capoFov = (): number => THREE.MathUtils.clamp(
     interiorFov() - 6, 52, 66,
@@ -3280,10 +3298,17 @@ async function main(): Promise<void> {
     qualityStep = THREE.MathUtils.clamp(Math.round(step), 0, 3);
     const profile = qualityProfiles[qualityStep];
     currentBudget = sceneBudget(sceneKind20(), qualityStep, deviceClass20);
-    renderer.setPixelRatio(shotMode ? 0.65 : profile.ratio);
+    // Refino 45: aérea no toque mediu 8–9 FPS no A56 — sombra
+    // fora, resolução contida e full curto só nessa cena.
+    const aerial45 = mode === "voar"
+      ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
+    renderer.setPixelRatio(shotMode ? 0.65
+      : aerial45 ? Math.min(profile.ratio, aerial45.pixelRatioMax)
+      : profile.ratio);
     // Interior: sombra externa desligada (luz própria do
     // interior manda); fora, volta conforme o perfil.
-    sun.castShadow = profile.shadow && !shotMode && !inside;
+    sun.castShadow = profile.shadow && !shotMode && !inside &&
+      !(aerial45 && !aerial45.shadow);
     // Caixa de sombra encolhe no degrau econômico: mesmo mapa,
     // texel menor perto do avatar (sombra legível sem custo).
     const half = shadowHalf * currentBudget.shadowScale;
@@ -3293,9 +3318,12 @@ async function main(): Promise<void> {
     sun.shadow.camera.bottom = -half;
     sun.shadow.camera.updateProjectionMatrix();
     tileWorld.setRadii({
-      base: profile.base, mid: profile.mid, detail: profile.detail,
+      base: profile.base, mid: profile.mid,
+      detail: aerial45 ? Math.min(profile.detail, aerial45.detailRadiusM)
+        : profile.detail,
     });
-    buildingStream.setFullRadius(profile.full);
+    buildingStream.setFullRadius(aerial45
+      ? Math.min(profile.full, aerial45.fullRadiusM) : profile.full);
   };
   applyQuality(qualityStep);
   // Refino 18: medidor FPS real opcional (?fps=1 ou painel).
@@ -3902,62 +3930,111 @@ async function main(): Promise<void> {
       x: number; z: number; faceYaw: number; score: number;
       road: string | null; surface: string;
     } | null = null;
+    // Refino 46: veto duro planta/lote/verde/meio-de-via/copa
+    // p/ TODOS os atalhos. Causas do preview 44: candidato só na
+    // projeção do ponto (caía em lote/parede), verde só de 5
+    // kinds, cruzamento virava meio da via e porta/lote
+    // contornavam o pouso provado. Agora candidatos ao longo da
+    // via, área qualquer (exceto praia/água) veta, eixo de
+    // qualquer via perto veta e só landingVerdict46 aceita.
+    // Praia comprovada por área beach OSM: pouso na areia/
+    // calçadão provado perto do ponto (Praia del Chifre não tem
+    // calçada a 300 m; rua seria pouso errado).
+    const beach46 = surfaceAreas.find(({ area, minX, maxX, minZ, maxZ }) =>
+      area.kind === "beach" && x >= minX - 60 && x <= maxX + 60 &&
+      z >= minZ - 60 && z <= maxZ + 60);
+    if (beach46) {
+      let bb: { x: number; z: number; score: number } | null = null;
+      for (let gx = -120; gx <= 120; gx += 4) {
+        for (let gz = -120; gz <= 120; gz += 4) {
+          const cx = x + gx, cz = z + gz;
+          if (!pointInPolygon(cx, cz, beach46.area.polygon)) continue;
+          if (collision.buildingAt(cx, cz)) continue;
+          const v = landingVerdict46({
+            paved: false, beachProved: true, inBuilding: false,
+            inLotOrGreen: false, roadCenterDistM: 99, roadHalfM: 0,
+            clearanceM: clearance(cx, cz),
+            distToPlaceM: Math.hypot(gx, gz),
+            namedRoad: false, walkM: 2,
+          });
+          if (v.accept && (!bb || v.score > bb.score))
+            bb = { x: cx, z: cz, score: v.score };
+        }
+      }
+      if (bb) {
+        lastLanding38 = { road: null, surface: "praia-provada46",
+          paved: true, distToPlaceM: Math.round(
+            Math.hypot(bb.x - x, bb.z - z)) };
+        return { x: bb.x, z: bb.z, faceYaw: camYaw };
+      }
+    }
+    const inLotOrGreen46 = (cx: number, cz: number): boolean =>
+      surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
+        area.kind !== "beach" && area.kind !== "water" &&
+        cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ &&
+        pointInPolygon(cx, cz, area.polygon));
+    const roadCenter46 = (cx: number, cz: number):
+      { dist: number; half: number } => {
+      let dist = Infinity, half = 0;
+      const key = `${Math.floor(cx / SURFACE_CELL)},${Math.floor(cz / SURFACE_CELL)}`;
+      for (const index of surfaceGrid.get(key) ?? []) {
+        const seg = surfaceSegments[index];
+        if (seg.pedestrian) continue;
+        const d = Math.sqrt(segmentDistance2(cx, cz, seg));
+        if (d < dist) { dist = d; half = seg.half; }
+      }
+      return { dist, half };
+    };
     for (const seg of surfaceSegments) {
       const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
       const len2 = dx * dx + dz * dz;
       if (len2 < 9) continue;
-      const tt = THREE.MathUtils.clamp(
+      const tt0 = THREE.MathUtils.clamp(
         ((x - seg.ax) * dx + (z - seg.az) * dz) / len2, 0, 1);
-      const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
-      const dist = Math.hypot(x - px, z - pz);
-      if (dist > 260) continue;
       const len = Math.sqrt(len2);
       const ux = dx / len, uz = dz / len;
       const nx = -uz, nz = ux;
+      if (Math.hypot(x - (seg.ax + dx * tt0),
+          z - (seg.az + dz * tt0)) > 300) continue;
       const offsets = seg.pedestrian
         ? [0]
         : [1, -1].flatMap((side) => [0.65, 1.05].map((extra) =>
             side * (seg.half + Math.min(extra,
               Math.max(0.55, seg.walk - 0.2)))));
-      for (const off of offsets) {
-        const cx = px + nx * off, cz = pz + nz * off;
-        const clear = clearance(cx, cz);
-        if (clear < 1.2) continue;
-        const verdict = landingVerdict38({
-          lateralM: off, halfM: seg.half, walkM: seg.walk,
-          pedestrian: seg.pedestrian, namedRoad: !!seg.name,
-          clearanceM: clear,
-          distToPlaceM: Math.hypot(cx - x, cz - z),
-          buildingsNear: buildingsNear(cx, cz),
-        });
-        if (!verdict.paved) continue;
-        // Refino 44: fora de copa/área verde e de beco.
-        const inGreen = surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
-          (area.kind === "wood" || area.kind === "forest" ||
-           area.kind === "park" || area.kind === "garden" ||
-           area.kind === "tree_row") &&
-          cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ &&
-          pointInPolygon(cx, cz, area.polygon));
-        const alley = !!collision.buildingAt(cx + nx * 2.6, cz + nz * 2.6) &&
-          !!collision.buildingAt(cx - nx * 2.6, cz - nz * 2.6) &&
-          clear < 1.7;
-        const verdict44 = landingScore44({
-          paved: true, clearanceM: clear,
-          buildingsNear: buildingsNear(cx, cz),
-          inGreenArea: inGreen, alley,
-          distToPlaceM: Math.hypot(cx - x, cz - z),
-          namedRoad: !!seg.name, walkM: seg.walk,
-        });
-        if (!verdict44.accept) continue;
-        const totalScore = verdict.score + verdict44.score;
-        if (!best || totalScore > best.score) {
-          best = {
-            x: cx, z: cz, score: totalScore,
-            road: seg.name, surface: verdict.surface,
-            faceYaw: landingFaceYaw38({
-              dirX: ux, dirZ: uz, toPlaceX: x - cx, toPlaceZ: z - cz,
-            }),
-          };
+      for (const along of [0, -9, 9, -18, 18, -30, 30]) {
+        const tt = THREE.MathUtils.clamp(tt0 + along / len, 0, 1);
+        const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
+        for (const off of offsets) {
+          const cx = px + nx * off, cz = pz + nz * off;
+          const clear = clearance(cx, cz);
+          const verdict = landingVerdict38({
+            lateralM: off, halfM: seg.half, walkM: seg.walk,
+            pedestrian: seg.pedestrian, namedRoad: !!seg.name,
+            clearanceM: clear,
+            distToPlaceM: Math.hypot(cx - x, cz - z),
+            buildingsNear: buildingsNear(cx, cz),
+          });
+          const center = roadCenter46(cx, cz);
+          const verdict46 = landingVerdict46({
+            paved: verdict.paved,
+            inBuilding: !!collision.buildingAt(cx, cz),
+            inLotOrGreen: inLotOrGreen46(cx, cz),
+            roadCenterDistM: center.dist, roadHalfM: center.half,
+            clearanceM: clear,
+            distToPlaceM: Math.hypot(cx - x, cz - z),
+            namedRoad: !!seg.name, walkM: seg.walk,
+          });
+          if (!verdict46.accept) continue;
+          const totalScore = verdict.score + verdict46.score;
+          if (!best || totalScore > best.score) {
+            best = {
+              x: cx, z: cz, score: totalScore,
+              road: seg.name, surface: verdict.surface,
+              faceYaw: landingFaceYaw38({
+                dirX: ux, dirZ: uz, toPlaceX: x - cx, toPlaceZ: z - cz,
+              }),
+            };
+          }
         }
       }
     }
@@ -3970,14 +4047,16 @@ async function main(): Promise<void> {
       };
       return best;
     }
-    const snapped = snapToStreet(x, z, 600);
+    // Refino 46: sem candidato provado perto, NUNCA pousa no
+    // ponto cru (lote/parede/via); snap de calçada é o piso.
+    const snapped = snapToStreet(x, z, 900);
     lastLanding38 = {
-      road: null, surface: snapped ? "calcada-snap" : "sem-via",
+      road: null, surface: snapped ? "calcada-snap46" : "sem-via46",
       paved: !!snapped,
     };
     return snapped
       ? { x: snapped.x, z: snapped.z, faceYaw: camYaw }
-      : { x, z, faceYaw: camYaw };
+      : { x: player.position.x, z: player.position.z, faceYaw: camYaw };
   };
 
   // Refino 18: carro alcançável provado. Uma única tentativa de
@@ -4073,72 +4152,35 @@ async function main(): Promise<void> {
     aerialButton.classList.remove("active");
     aerialButton.setAttribute("aria-pressed", "false");
     const enterable = enterableForPlace(place);
-    // Refino 44: porta em área verde/sem folga (Mercado) pousa
-    // na calçada provada perto, olhando p/ a porta.
-    const doorX = enterable ? enterable.door.x + enterable.outward[0] * 2.2 : 0;
-    const doorZ = enterable ? enterable.door.z + enterable.outward[1] * 2.2 : 0;
-    const doorBad44 = !!enterable && (
-      collision.buildingAt(doorX, doorZ) !== null ||
-      collision.pointClearance(doorX, doorZ, 4) < 1.1 ||
-      surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
-        (area.kind === "park" || area.kind === "garden" ||
-         area.kind === "wood" || area.kind === "grass") &&
-        doorX >= minX && doorX <= maxX && doorZ >= minZ && doorZ <= maxZ &&
-        pointInPolygon(doorX, doorZ, area.polygon)));
-    if (enterable && doorBad44) {
-      const target = safeSpawnPoint(enterable.door.x, enterable.door.z);
+    // Refino 46: porta NUNCA contorna o pouso provado (Mercado/
+    // Prefeitura pousavam em gramado/meio da via e interior
+    // ficava inalcançável). Pouso em calçada provada mirando a
+    // porta; praia pousa em calçada/orla provada perto, não rua.
+    {
+      const tx = enterable ? enterable.door.x : place.x;
+      const tz = enterable ? enterable.door.z : place.z;
+      const target = safeSpawnPoint(tx, tz);
       player.position.set(target.x, 0, target.z);
       if (yawDegrees === undefined) {
-        camYaw = Math.atan2(-(enterable.door.x - target.x),
-          -(enterable.door.z - target.z));
+        camYaw = enterable
+          ? Math.atan2(-(enterable.door.x - target.x),
+              -(enterable.door.z - target.z))
+          : target.faceYaw;
         camPitch = Math.min(camPitch, 0.34);
       }
       camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 6, 60);
-      lastLanding44 = { place: place.name, via: "calcada-perto-da-porta" };
-    } else if (enterable) {
-      // Na calçada, de frente para a porta; câmera atrás, para fora.
-      player.position.set(
-        enterable.door.x + enterable.outward[0] * 2.2, 0,
-        enterable.door.z + enterable.outward[1] * 2.2,
-      );
-      if (yawDegrees === undefined) {
-        camYaw = Math.atan2(enterable.outward[0], enterable.outward[1]);
-      }
-      camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 5, 60);
-    } else {
-      // Landmark de bairro/ponto: pouso seguro pontuado (fora da
-      // pista, calçada com folga, longe de laje/fachada), câmera
-      // nascendo de frente para o ponto sem ficar alta/espremida.
-      const target = safeSpawnPoint(place.x, place.z);
-      player.position.set(target.x, 0, target.z);
-      if (yawDegrees === undefined) {
-        camYaw = target.faceYaw;
-        camPitch = Math.min(camPitch, 0.34);
-      }
-      camDist = THREE.MathUtils.clamp(distance, 5, 60);
+      lastLanding44 = { place: place.name,
+        via: enterable ? "calcada-provada-perto-da-porta46"
+          : "calcada-provada46",
+        doorDistM: enterable ? Math.round(Math.hypot(
+          enterable.door.x - target.x,
+          enterable.door.z - target.z)) : null };
     }
-    // Ponto de landmark/POI pode cair dentro de edificação derivada
-    // do LiDAR (Refino 1: centroide de bairro sobre casa real).
-    // Procura em espiral o ponto livre mais perto antes de pousar.
+    // Refino 46: se ainda cair em planta (derivado), repete o
+    // pouso provado — espiral p/ qualquer ponto livre acabou.
     if (collision.buildingAt(player.position.x, player.position.z)) {
-      const ox = player.position.x, oz = player.position.z;
-      outer: for (let r = 2; r <= 42; r += 2) {
-        for (let i = 0; i < 16; i++) {
-          const a = (i / 16) * Math.PI * 2;
-          const nx = ox + Math.cos(a) * r, nz = oz + Math.sin(a) * r;
-          // livre com folga de 3 m (não pousar no beco entre casas)
-          const clear = !collision.buildingAt(nx, nz) &&
-            [0, 1, 2, 3, 4, 5, 6, 7].every((k) => {
-              const aa = (k / 8) * Math.PI * 2;
-              return !collision.buildingAt(
-                nx + Math.cos(aa) * 3, nz + Math.sin(aa) * 3);
-            });
-          if (clear) {
-            player.position.x = nx; player.position.z = nz;
-            break outer;
-          }
-        }
-      }
+      const again = safeSpawnPoint(place.x, place.z);
+      player.position.set(again.x, 0, again.z);
     }
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
@@ -4415,6 +4457,10 @@ async function main(): Promise<void> {
     addSearchEntry({ ...place, rank: 0 });
   }
   for (const poi of world.pois) {
+    // Refino 46: alias provado pelo dado (Convento São Bento
+    // existe; "São Bento"/"Mosteiro" não encontrava).
+    for (const alias of searchAlias46(poi.name))
+      addSearchEntry({ ...poi, name: alias, rank: 1 });
     // Sem nome no OSM se repete: desambigua pelo endereço.
     let label = poi.name;
     if (seenSearch.has(normalizeSearchText(label))) {
@@ -5233,10 +5279,10 @@ async function main(): Promise<void> {
     // folga real de parede/peça; sem folga, o de maior folga.
     const facadeX = e.facade ? e.facade[0] : e.door.x - e.outward[0] * 0.7;
     const facadeZ = e.facade ? e.facade[1] : e.door.z - e.outward[1] * 0.7;
-    let exitX = facadeX + e.outward[0] * 1.6;
-    let exitZ = facadeZ + e.outward[1] * 1.6;
+    let exitX = facadeX + e.outward[0] * 2.6;
+    let exitZ = facadeZ + e.outward[1] * 2.6;
     let bestClear = -Infinity;
-    for (const dist of [1.6, 2.3, 3.0, 3.8]) {
+    for (const dist of [2.6, 3.4, 4.2, 5.2]) { // Refino 46: fora da moldura
       const cx = facadeX + e.outward[0] * dist;
       const cz = facadeZ + e.outward[1] * dist;
       const clear = collision.pointClearance(cx, cz, 4);
@@ -5277,7 +5323,17 @@ async function main(): Promise<void> {
     // parede), nunca espremido entre parede e lataria.
     const exit = findCarExitPoint(collision,
       car.group.position.x, car.group.position.z, car.group.rotation.y);
-    player.position.set(exit.x, 0, exit.z);
+    // Refino 45: sair preferindo calçada provada perto do carro
+    // (A56: avatar/carros no meio da via); sem calçada perto,
+    // mantém a saída livre segura.
+    const sidewalk45 = safeSpawnPoint(
+      car.group.position.x, car.group.position.z);
+    const useSidewalk45 = Math.hypot(
+      sidewalk45.x - car.group.position.x,
+      sidewalk45.z - car.group.position.z) <= 16;
+    player.position.set(
+      useSidewalk45 ? sidewalk45.x : exit.x, 0,
+      useSidewalk45 ? sidewalk45.z : exit.z);
     if (!exit.safe) {
       collision.resolve(player.position, 0.45);
       resolvePlayerVsCar();
@@ -5343,6 +5399,7 @@ async function main(): Promise<void> {
     if (frameAll) frameWholeMap();
     // Refino 37: impostores/ruas do mapa inteiro em rajada —
     // oeste não nasce plano escuro vazio à noite.
+    applyQuality(qualityStep); // Refino 45: orçamento aéreo
     burstStreaming37("aerea", controls.target.x, controls.target.z);
     updateCameraButtons();
     drawMinimap(world, player, car.group, showPins, controls.target);
@@ -5356,6 +5413,7 @@ async function main(): Promise<void> {
     aerialButton.classList.remove("active");
     aerialButton.setAttribute("aria-pressed", "false");
     // Volta para trás do avatar (câmera de 3ª pessoa reassume).
+    applyQuality(qualityStep); // Refino 45: restaura perfil
     camDist = Math.max(camDist, 11);
     syncPlayerVisibility();
     applyCameraProjection();
@@ -6320,6 +6378,7 @@ async function main(): Promise<void> {
       car.steeringWheel.rotation.z = -carSteer * 2.8;
       player.position.copy(car.group.position);
       car.setSpeedKmh?.(speedKmh44(carSpeed));
+      speedEl.style.display = carCam === "interior" ? "none" : "block";
       speedEl.innerHTML =
         `<b>${speedKmh44(carSpeed)}</b>` +
         `<span>km/h${carSpeed < -0.5 ? " · ré" : handbrake ? " · freio de mão" : ""}</span>`;
@@ -6527,10 +6586,10 @@ async function main(): Promise<void> {
       // volante dentro do quadro nos dois formatos, sem clipping
       // (near 0,05; peça mais perto é o antebraço, a ~0,35 m).
       const eyeLocal = new THREE.Vector3(
-        CAR44.interiorEye.x, CAR44.interiorEye.y, CAR44.interiorEye.z);
+        INTERIOR45.eye.x, INTERIOR45.eye.y, INTERIOR45.eye.z);
       const eye = car.group.localToWorld(eyeLocal.clone());
-      const basePitch = -0.122 -
-        0.035 * smoothstep(0.8, 1.6, camera.aspect);
+      const basePitch = INTERIOR45.basePitchPortrait +
+        0.045 * smoothstep(0.8, 1.6, camera.aspect);
       // Sinal do lookYaw: arrastar para a direita olha para a
       // direita (-x local; motorista fica em +x). Com -sin o olhar
       // ia para o lado contrário do arrasto.
@@ -6710,7 +6769,10 @@ async function main(): Promise<void> {
         } else if (e) {
           prompt = `E ou botão: entrar em ${e.place.name}`;
         }
-        interactButton.textContent = "Entrar";
+        interactButton.textContent = interactLabel46({
+          doorName: e?.place.name ?? null, doorDistM: doorD44,
+          carDistM: carD44, nearCar: nearCar(),
+        }).label;
       }
     }
     const instructional = mode === "voar" || mode === "carro";
@@ -6730,7 +6792,7 @@ async function main(): Promise<void> {
     }
     promptEl.textContent = prompt;
     promptEl.style.display = promptVisible ? "block" : "none";
-    carSign.position.copy(car.group.position).y += 3.1;
+    carSign.position.copy(car.group.position).y += CAR_SIGN45.heightM;
     const carDist = Math.hypot(
       car.group.position.x - player.position.x,
       car.group.position.z - player.position.z,
@@ -6744,11 +6806,11 @@ async function main(): Promise<void> {
     // DOM abaixo (nenhum nome por cima dela).
     const pulse = 1 + Math.sin(performance.now() * 0.0032) * 0.07;
     const distScale = THREE.MathUtils.clamp(carDist / 45, 1, 2.2);
-    const signScale = 0.72 * distScale * pulse;
+    const signScale = CAR_SIGN45.baseScale * distScale * pulse;
     carSign.scale.setScalar(signScale);
     carSignRect = null;
     let signOnScreen = false;
-    if (mode !== "carro" && carDist < 200) {
+    if (mode !== "carro" && carDist >= CAR_SIGN45.minDistM && carDist < 200) {
       labelWorld.copy(carSign.position);
       camera.getWorldDirection(forward);
       const inFront = labelVector.copy(labelWorld)
@@ -7155,7 +7217,7 @@ async function main(): Promise<void> {
         sceneKind20(), qualityStep, deviceClass20);
     }
     updateWeather28(dt, elapsed);
-    const wantShadow = !shotMode && !inside;
+    const wantShadow = !shotMode && !inside && mode !== "voar"; // Refino 45
     if (sun.castShadow !== wantShadow) sun.castShadow = wantShadow;
     // Rumo p/ priorizar streaming à frente (carro/avatar).
     let headingX = 0;
@@ -7762,10 +7824,19 @@ async function main(): Promise<void> {
         streamAerea: streamPlan44("aerea"),
         route: ROUTE44, pin: PIN44, car: CAR44,
         perfPill: perfPill44(window.innerWidth, window.innerHeight),
+        refino45: { pill: PERF_PILL45, interior: INTERIOR45,
+          carSign: CAR_SIGN45, aerial: aerialBudget45(
+            coarsePointer || lowEnd, qualityStep), note: REFINO45_NOTE },
         contextPlace: contextPlace44,
         lastLanding: lastLanding44 ?? lastLanding38,
         nearCamera: nearCameraFade44(3),
         note: REFINO44_NOTE,
+      },
+      refino46: {
+        landmarks: refino46Stats,
+        northGap: NORTH_GAP46,
+        perf: perfBudget46(coarsePointer || lowEnd, mode === "voar"),
+        lastLanding: lastLanding44 ?? lastLanding38,
       },
       refino29: {
         graph: routeGraph29?.stats ?? null,

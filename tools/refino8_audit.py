@@ -36,7 +36,7 @@ assert 'mesh.name = "contact-shadow"' in gameplay and models
 # Refino 44: olho interior recuado/subido (painel nao domina);
 # a checagem geometrica abaixo roda com o olho novo.
 eye = (0.38, 1.34, -0.24)
-assert "CAR44.interiorEye" in main
+assert "INTERIOR45.eye" in main
 assert "interiorEye: { x: 0.38, y: 1.34, z: -0.24 }" in read("src/refino44.ts")
 
 

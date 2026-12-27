@@ -2938,19 +2938,19 @@ export function buildCockpit(): {
   const jointL = elbowL.clone().lerp(handL, 0.55);
   const jointR = elbowR.clone().lerp(handR, 0.55);
   const sleeveGeos = [
-    cylGeo(new THREE.Vector3(0.68, 0.80, -0.30), elbowL, 0.048, 12),
-    cylGeo(new THREE.Vector3(0.08, 0.80, -0.30), elbowR, 0.048, 12),
+    cylGeo(new THREE.Vector3(0.68, 0.80, -0.30), elbowL, 0.034, 12),
+    cylGeo(new THREE.Vector3(0.08, 0.80, -0.30), elbowR, 0.034, 12),
     // Punho da manga no cotovelo (esfera achatada, sem bola solta).
-    place(new THREE.SphereGeometry(0.052, 12, 10),
+    place(new THREE.SphereGeometry(0.038, 12, 10),
       elbowL.x, elbowL.y, elbowL.z, 0, 0, 0, 1, 0.82, 1),
-    place(new THREE.SphereGeometry(0.052, 12, 10),
+    place(new THREE.SphereGeometry(0.038, 12, 10),
       elbowR.x, elbowR.y, elbowR.z, 0, 0, 0, 1, 0.82, 1),
   ];
   flush(sleeveGeos, sleeve);
-  group.add(limb(elbowL, jointL, 0.035, skin));
-  group.add(limb(elbowR, jointR, 0.035, tattooSkin));
+  group.add(limb(elbowL, jointL, 0.026, skin));
+  group.add(limb(elbowR, jointR, 0.026, tattooSkin));
   const jointGeos = [jointL, jointR].map((joint) => place(
-    new THREE.SphereGeometry(0.036, 12, 10), joint.x, joint.y, joint.z,
+    new THREE.SphereGeometry(0.028, 12, 10), joint.x, joint.y, joint.z,
   ));
   flush(jointGeos, skin);
   const hands = new THREE.Group();
@@ -2960,8 +2960,8 @@ export function buildCockpit(): {
   group.updateMatrixWorld(true);
   const toWheel = (p: THREE.Vector3): THREE.Vector3 =>
     steeringWheel.worldToLocal(p.clone());
-  hands.add(limb(toWheel(jointL), toWheel(handL), 0.034, skin));
-  hands.add(limb(toWheel(jointR), toWheel(handR), 0.034, tattooSkin));
+  hands.add(limb(toWheel(jointL), toWheel(handL), 0.025, skin));
+  hands.add(limb(toWheel(jointR), toWheel(handR), 0.025, tattooSkin));
   // Mão agarrando: geometrias fundidas num mesh só (palma +
   // 4 dedos + polegar de cada mão, no espaço local do volante).
   const capsuleBetween = (
