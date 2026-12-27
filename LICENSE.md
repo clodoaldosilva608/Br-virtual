@@ -1,46 +1,64 @@
-# Licença — Olinda Virtual
+# Licença — Br-virtual
 
-Copyright © 2026 Clodoaldo Silva. Todos os direitos reservados.
+Copyright © 2026 Clodoaldo Conceição Silva. Todos os direitos reservados.
 
 Esta é uma licença **source-available** (código visível, não é software livre
 nem de código aberto). O projeto, seu nome, código, arte, documentação e
-demais materiais originais pertencem ao criador, **Clodoaldo Silva**.
+demais materiais originais pertencem ao criador, **Clodoaldo Conceição Silva**.
 
 ## O que é permitido sem pagamento
 
+Somente o seguinte, e nada além disso:
+
 - Ver, baixar e estudar o código para uso pessoal e aprendizado.
 - Executar o projeto localmente para teste pessoal, sem fins comerciais.
+- Fazer alterações locais apenas para estudo pessoal, sem distribuir,
+  publicar, hospedar para terceiros ou apresentar o resultado como próprio.
 - Contribuir com o repositório (issues, discussões e pull requests),
   nos termos da seção "Contribuições" abaixo.
 
-## Revenda e uso comercial: só pagando ao criador
+## Uso, revenda, alteração e autoria: só com licença escrita e pagamento antes
 
-**Quem quiser revender este projeto — no todo ou em parte, original ou
-modificado — deve pagar ao criador.** O mesmo vale para qualquer uso
-comercial, incluindo, sem limitação:
+**Quem quiser usar, revender ou alterar este projeto — ou apresentá-lo como
+seu — deverá pagar antes ao criador.**
 
-- revender, sublicenciar ou redistribuir o projeto ou derivados;
-- cobrar por acesso, hospedagem paga, assinatura ou serviço baseado nele;
-- lançar produto, jogo, aplicativo ou serviço comercial derivado dele;
-- usar o nome, a marca ou os assets originais em oferta comercial.
+Sem **licença escrita prévia**, assinada pelo criador **Clodoaldo Conceição
+Silva**, e sem o **pagamento devido feito antes** do início do uso, é
+proibido, no todo ou em parte, original ou modificado:
 
-Nenhum desses usos é permitido sem **licença comercial escrita prévia**,
-assinada pelo criador, com o **pagamento devido ao criador** (valor fixo
-e/ou royalties) **combinado por escrito antes** do início da revenda ou do
-uso comercial. Sem esse acordo escrito e sem o pagamento, a revenda e o
-uso comercial são proibidos e constituem violação dos direitos do criador.
+- usar o projeto para qualquer finalidade além do estudo pessoal e da
+  contribuição permitidos acima, inclusive uso comercial ou institucional;
+- revender, sublicenciar, redistribuir ou cobrar por acesso, hospedagem,
+  assinatura, produto, jogo, aplicativo ou serviço baseado nele;
+- alterar, modificar, adaptar, traduzir, portar ou criar obra derivada para
+  distribuir, publicar, hospedar, comercializar ou usar fora do estudo
+  pessoal local;
+- apresentar o projeto ou derivado como próprio, atribuir a si a autoria,
+  remover ou ocultar créditos, avisos de copyright ou esta licença, ou usar
+  o nome, a marca ou os assets originais como se fossem seus;
+- lançar produto, jogo, aplicativo ou serviço derivado, comercial ou não,
+  fora das permissões expressas desta licença.
 
-Para pedir a licença comercial, abra uma issue neste repositório ou
-contate o criador pelos canais oficiais do projeto, descrevendo o uso
-pretendido. O silêncio não é autorização.
+A licença escrita deve definir o uso autorizado e o pagamento devido ao
+criador (valor fixo e/ou royalties), combinado por escrito. **O pagamento
+deve ser feito antes** de qualquer uso, revenda, alteração ou apresentação
+como próprio. Sem esse acordo escrito e sem o pagamento prévio, esses atos
+são proibidos e constituem violação dos direitos do criador. Nenhum
+percentual ou valor está autorizado por esta licença: o valor só existe se
+for combinado por escrito na licença concedida pelo criador.
+
+Para pedir a licença, abra uma issue neste repositório ou contate o criador
+pelos canais oficiais do projeto, descrevendo o uso pretendido. O silêncio
+não é autorização.
 
 ## Contribuições
 
 Contribuir não transfere ao contribuidor nenhum direito comercial sobre o
-projeto, nem autoriza revenda ou uso comercial da contribuição fora dele.
-Ao enviar uma contribuição, você concorda que ela passa a fazer parte do
-projeto e pode ser usada, modificada e distribuída pelo criador como parte
-dele, mantido o crédito de autoria no histórico do Git.
+projeto, nem autoriza uso, revenda, alteração fora da contribuição enviada
+ou apresentação do projeto como próprio. Ao enviar uma contribuição, você
+concorda que ela passa a fazer parte do projeto e pode ser usada, modificada
+e distribuída pelo criador como parte dele, mantido o crédito de autoria no
+histórico do Git.
 
 ## Materiais de terceiros
 
@@ -60,13 +78,14 @@ criador não se responsabiliza por danos decorrentes do uso.
 
 ## English summary
 
-Copyright © 2026 Clodoaldo Silva. All rights reserved. This is a
-source-available license, not open source. Personal use, study and
-contributions are allowed. **Reselling this project — in whole or in part,
-original or modified — requires paying the creator.** Any commercial use,
-resale, sublicensing, paid hosting or commercial derivative requires a
-prior written commercial license from the creator, with the payment (fee
-and/or royalties) agreed in writing before the resale or commercial use
-begins. Without that written agreement and payment, resale and commercial
-use are prohibited. Third-party materials remain under their own licenses.
-No warranty.
+Copyright © 2026 Clodoaldo Conceição Silva. All rights reserved. This is a
+source-available license, not open source. Only personal study, local
+personal testing, local study-only changes that are not distributed, and
+contributions to this repository are allowed without payment. **Any other
+use, resale, modification for distribution or use beyond personal study, or
+presenting this project or a derivative as your own / claiming authorship
+requires a prior written license signed by the creator and payment made
+beforehand.** The fee and/or royalties must be agreed in writing in that
+license; no percentage or amount is authorized by this license itself.
+Without that written agreement and prior payment, such use is prohibited.
+Third-party materials remain under their own licenses. No warranty.

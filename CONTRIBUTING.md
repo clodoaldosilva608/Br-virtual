@@ -1,4 +1,4 @@
-# Como contribuir — Olinda Virtual
+# Como contribuir — Br-virtual
 
 Este é um repositório privado em desenvolvimento ativo. Para contribuir:
 
@@ -20,6 +20,7 @@ Este é um repositório privado em desenvolvimento ativo. Para contribuir:
 ## Licença e direitos comerciais
 
 O projeto é source-available ([`LICENSE.md`](LICENSE.md)): contribuir não
-transfere direitos comerciais nem autoriza revenda. Revenda e uso
-comercial só com licença comercial escrita prévia e pagamento ao criador,
-Clodoaldo Silva.
+transfere direitos comerciais nem autoriza uso fora do estudo pessoal e da
+contribuição. Usar, revender, alterar para distribuir/usar fora do estudo
+pessoal ou apresentar o projeto como próprio só com licença escrita prévia
+do criador, Clodoaldo Conceição Silva, e pagamento feito antes.
