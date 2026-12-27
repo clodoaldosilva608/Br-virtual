@@ -1810,7 +1810,7 @@ export function buildStreets(
         const hi = Math.min(a.halfPlus, b.halfPlus);
         if (hi - lo < 3.4) continue;
         const worn = patchTint(a.x, a.z, a.travelled, road.id, 0.7);
-        const white: Tint = scaleTint(worn, 0.88);
+        const white: Tint = scaleTint(worn, 0.74); // Refino 47: gasta
         const yellow: Tint = [
           0.86 * (0.72 + worn[0] * 0.3), 0.63 * (0.72 + worn[1] * 0.3),
           0.17 * (0.72 + worn[2] * 0.3),
@@ -2072,7 +2072,7 @@ function buildCrosswalks(
         return [x, gradeY + ROAD_Y + lift -
           ROAD_CROSSFALL * Math.abs(across), z];
       };
-      const worn = scaleTint(patchTint(cx, cz, zebraAlong, arm.road.id, 0.7), 0.92);
+      const worn = scaleTint(patchTint(cx, cz, zebraAlong, arm.road.id, 0.7), 0.76); // 47
       const stripe = 0.55;
       const gap = 0.55;
       for (let s = lo; s + stripe <= hi; s += stripe + gap) {
@@ -2506,7 +2506,7 @@ export function buildVegetation(
     group.add(trunks, canopies);
     // Bougainvillea barata: cachos magenta/rosa instanciados na
     // borda da copa de ~18% das árvores (1 draw call extra).
-    const flowering = broadleaf.filter((_, i) => seeded(i, 51) < 0.18);
+    const flowering = broadleaf.filter((_, i) => seeded(i, 51) < 0.07);
     if (flowering.length) {
       const clusterGeo = new THREE.IcosahedronGeometry(0.85, 0);
       clusterGeo.scale(1.25, 0.62, 1.25);
@@ -2530,11 +2530,11 @@ export function buildVegetation(
           );
           euler.set(0, angle, 0);
           quaternion.setFromEuler(euler);
-          const cs = 0.8 + seeded(i * 3 + k, 55) * 0.9;
+          const cs = 0.45 + seeded(i * 3 + k, 55) * 0.45;
           scale.set(cs, cs, cs);
           matrix.compose(position, quaternion, scale);
           clusters.setMatrixAt(ci, matrix);
-          color.setHex(k % 2 ? 0xd96a96 : 0xc94f7c)
+          color.setHex(k % 2 ? 0xb98a94 : 0xa87a84)
             .offsetHSL(0, 0, (seeded(i * 3 + k, 56) - 0.5) * 0.07);
           clusters.setColorAt(ci, color);
           ci++;

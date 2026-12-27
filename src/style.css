@@ -1552,3 +1552,13 @@ body.aerial-mode #perf-meter{top:calc(64px + env(safe-area-inset-top))}
   #touch-actions{right:calc(52px + env(safe-area-inset-right))!important}
   body.car-mode #touch-actions{right:calc(52px + env(safe-area-inset-right))!important}
 }
+
+/* Refino 47: Entrar nomeado legível — pill larga, nunca
+   truncada no botão circular (verificação 45+46). */
+#btn-interact {
+  width: auto !important; min-width: 104px; max-width: 168px;
+  height: 56px !important; border-radius: 999px !important;
+  padding: 6px 14px !important; font-size: 13.5px !important;
+  font-weight: 700; white-space: nowrap; overflow: visible;
+}
+body.car-mode #btn-interact { min-width: 76px; }

@@ -44,6 +44,8 @@ import { CAR_SIGN45, INTERIOR45, PERF_PILL45, REFINO45_NOTE,
   aerialBudget45 } from "./refino45";
 import { buildLandmarks46, interactLabel46, landingVerdict46,
   perfBudget46, searchAlias46, NORTH_GAP46 } from "./refino46";
+import { landingVerdict47, contextLabel47, interactLabel47,
+  perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
 import {
   SceneBudgetGovernor, hudLayout20, sceneBudget, streamTaskScore,
   type SceneBudget, type SceneKind,
@@ -3302,9 +3304,10 @@ async function main(): Promise<void> {
     // fora, resolução contida e full curto só nessa cena.
     const aerial45 = mode === "voar"
       ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
+    const budget47 = perfBudget47(coarsePointer || lowEnd,
+      mode === "voar", qualityStep);
     renderer.setPixelRatio(shotMode ? 0.65
-      : aerial45 ? Math.min(profile.ratio, aerial45.pixelRatioMax)
-      : profile.ratio);
+      : Math.min(profile.ratio, budget47.pixelRatioMax));
     // Interior: sombra externa desligada (luz própria do
     // interior manda); fora, volta conforme o perfil.
     sun.castShadow = profile.shadow && !shotMode && !inside &&
@@ -3319,11 +3322,10 @@ async function main(): Promise<void> {
     sun.shadow.camera.updateProjectionMatrix();
     tileWorld.setRadii({
       base: profile.base, mid: profile.mid,
-      detail: aerial45 ? Math.min(profile.detail, aerial45.detailRadiusM)
-        : profile.detail,
+      detail: Math.min(profile.detail, budget47.detailRadiusM),
     });
-    buildingStream.setFullRadius(aerial45
-      ? Math.min(profile.full, aerial45.fullRadiusM) : profile.full);
+    buildingStream.setFullRadius(
+      Math.min(profile.full, budget47.fullRadiusM));
   };
   applyQuality(qualityStep);
   // Refino 18: medidor FPS real opcional (?fps=1 ou painel).
@@ -3930,6 +3932,39 @@ async function main(): Promise<void> {
       x: number; z: number; faceYaw: number; score: number;
       road: string | null; surface: string;
     } | null = null;
+    // Refino 47: câmera e vista entram no veredito. Avatar fora
+    // da planta com câmera dentro da parede/copa lia como
+    // "dentro de parede" na verificação 45+46.
+    const inWater47 = (cx: number, cz: number): boolean =>
+      surfaceAreas.some(({ area, minX, maxX, minZ, maxZ }) =>
+        area.kind === "water" && cx >= minX && cx <= maxX &&
+        cz >= minZ && cz <= maxZ &&
+        pointInPolygon(cx, cz, area.polygon));
+    const viewBlocked47 = (cx: number, cz: number): boolean => {
+      const d = Math.hypot(x - cx, z - cz);
+      if (d < 10 || d > 160) return false;
+      const steps = Math.min(24, Math.floor(d / 4));
+      for (let i = 2; i < steps; i++) {
+        const t = i / steps;
+        if (collision.buildingAt(cx + (x - cx) * t,
+            cz + (z - cz) * t)) return true;
+      }
+      return false;
+    };
+    const cameraCheck47 = (cx: number, cz: number):
+      { inBuilding: boolean; clearM: number } => {
+      // Câmera atrás do avatar olhando p/ o lugar (16 m).
+      const d = Math.hypot(x - cx, z - cz) || 1;
+      const bx = cx - ((x - cx) / d) * 16;
+      const bz = cz - ((z - cz) / d) * 16;
+      let clearM = 16;
+      for (let t = 2; t <= 16; t += 1.4) {
+        const px = cx - ((x - cx) / d) * t;
+        const pz = cz - ((z - cz) / d) * t;
+        if (collision.buildingAt(px, pz)) { clearM = t; break; }
+      }
+      return { inBuilding: !!collision.buildingAt(bx, bz), clearM };
+    };
     // Refino 46: veto duro planta/lote/verde/meio-de-via/copa
     // p/ TODOS os atalhos. Causas do preview 44: candidato só na
     // projeção do ponto (caía em lote/parede), verde só de 5
@@ -3950,10 +3985,16 @@ async function main(): Promise<void> {
           const cx = x + gx, cz = z + gz;
           if (!pointInPolygon(cx, cz, beach46.area.polygon)) continue;
           if (collision.buildingAt(cx, cz)) continue;
-          const v = landingVerdict46({
+          const cam47 = cameraCheck47(cx, cz);
+          const v = landingVerdict47({
             paved: false, beachProved: true, inBuilding: false,
-            inLotOrGreen: false, roadCenterDistM: 99, roadHalfM: 0,
+            inLotOrGreen: false, inWater: inWater47(cx, cz),
+            terrainY: heightAt(cx, cz),
+            roadCenterDistM: 99, roadHalfM: 0,
             clearanceM: clearance(cx, cz),
+            cameraInBuilding: cam47.inBuilding,
+            cameraClearM: cam47.clearM,
+            viewBlocked: false,
             distToPlaceM: Math.hypot(gx, gz),
             namedRoad: false, walkM: 2,
           });
@@ -3962,7 +4003,7 @@ async function main(): Promise<void> {
         }
       }
       if (bb) {
-        lastLanding38 = { road: null, surface: "praia-provada46",
+        lastLanding38 = { road: null, surface: "praia-seca-provada47",
           paved: true, distToPlaceM: Math.round(
             Math.hypot(bb.x - x, bb.z - z)) };
         return { x: bb.x, z: bb.z, faceYaw: camYaw };
@@ -4001,7 +4042,7 @@ async function main(): Promise<void> {
         : [1, -1].flatMap((side) => [0.65, 1.05].map((extra) =>
             side * (seg.half + Math.min(extra,
               Math.max(0.55, seg.walk - 0.2)))));
-      for (const along of [0, -9, 9, -18, 18, -30, 30]) {
+      for (const along of [0, -9, 9, -18, 18, -30, 30, -45, 45, -60, 60]) {
         const tt = THREE.MathUtils.clamp(tt0 + along / len, 0, 1);
         const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
         for (const off of offsets) {
@@ -4015,24 +4056,30 @@ async function main(): Promise<void> {
             buildingsNear: buildingsNear(cx, cz),
           });
           const center = roadCenter46(cx, cz);
-          const verdict46 = landingVerdict46({
+          const cam47 = cameraCheck47(cx, cz);
+          const verdict47 = landingVerdict47({
             paved: verdict.paved,
             inBuilding: !!collision.buildingAt(cx, cz),
             inLotOrGreen: inLotOrGreen46(cx, cz),
+            inWater: inWater47(cx, cz),
+            terrainY: heightAt(cx, cz),
             roadCenterDistM: center.dist, roadHalfM: center.half,
             clearanceM: clear,
+            cameraInBuilding: cam47.inBuilding,
+            cameraClearM: cam47.clearM,
+            viewBlocked: viewBlocked47(cx, cz),
             distToPlaceM: Math.hypot(cx - x, cz - z),
             namedRoad: !!seg.name, walkM: seg.walk,
           });
-          if (!verdict46.accept) continue;
-          const totalScore = verdict.score + verdict46.score;
+          if (!verdict47.accept) continue;
+          const totalScore = verdict.score + verdict47.score;
           if (!best || totalScore > best.score) {
             best = {
               x: cx, z: cz, score: totalScore,
               road: seg.name, surface: verdict.surface,
-              faceYaw: landingFaceYaw38({
-                dirX: ux, dirZ: uz, toPlaceX: x - cx, toPlaceZ: z - cz,
-              }),
+              // Refino 47: nasce olhando p/ o marco (enquadrar),
+              // não ao longo da rua de costas p/ ele.
+              faceYaw: Math.atan2(-(x - cx), -(z - cz)),
             };
           }
         }
@@ -4079,7 +4126,7 @@ async function main(): Promise<void> {
     // critério estrito falhava na Encruzilhada e o carro ficava
     // a 4.882 m (prova local 06); fallback exige footprint/
     // corredor/saída medidos e perto — nunca parede.
-    for (const ring of [14, 22, 32, 44, 60, 78]) {
+    for (const ring of [14, 22, 32, 44, 60, 78, 104, 138, 180]) {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
         const pose = findSafeCarSpawn(collision, surfaceSegments,
@@ -4103,7 +4150,10 @@ async function main(): Promise<void> {
           distM: Math.round(Math.hypot(pose.x - px, pose.z - pz)),
           verdict: verdict.via, note: verdict.note,
         };
-        if (!verdict.accept) continue;
+        if (!verdict.accept && !acceptCarPose47({
+          safe: pose.safe,
+          distM: Math.hypot(pose.x - px, pose.z - pz),
+        })) continue;
         car.group.position.set(pose.x, 0, pose.z);
         car.group.rotation.y = pose.yaw;
         carSpeed = 0;
@@ -4111,6 +4161,30 @@ async function main(): Promise<void> {
         settleCarOnWheels(true);
         resolvePlayerVsCar();
         player.position.y = surfaceY(player.position.x, player.position.z);
+        return true;
+      }
+    }
+    // Refino 47: sem vaga nos anéis (praia del Chifre), procura
+    // pose segura nos segmentos de via real mais perto do pouso.
+    const nearSegs = surfaceSegments
+      .filter((seg) => !seg.pedestrian)
+      .map((seg) => ({ seg, d: Math.sqrt(
+        segmentDistance2(px, pz, seg)) }))
+      .filter(({ d }) => d <= 650)
+      .sort((a, b) => a.d - b.d).slice(0, 60);
+    for (const { seg } of nearSegs) {
+      for (const t of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+        const pose = findSafeCarSpawn(collision, surfaceSegments,
+          seg.ax + (seg.bx - seg.ax) * t,
+          seg.az + (seg.bz - seg.az) * t, px, pz);
+        if (!pose || !acceptCarPose47({ safe: pose.safe,
+          distM: Math.hypot(pose.x - px, pose.z - pz) })) continue;
+        car.group.position.set(pose.x, 0, pose.z);
+        car.group.rotation.y = pose.yaw;
+        carSpeed = 0; carVel.x = 0; carVel.z = 0;
+        settleCarOnWheels(true);
+        lastCarBring37 = { via: "via-real-mais-perto47",
+          distM: Math.round(Math.hypot(pose.x - px, pose.z - pz)) };
         return true;
       }
     }
@@ -5816,12 +5890,13 @@ async function main(): Promise<void> {
     }
     if (!inside) {
       const road = best && bestDistance2 <= 35 ** 2 ? best : "";
-      const ctx = contextPlace44 &&
-        Math.hypot(contextPlace44.x - player.position.x,
-          contextPlace44.z - player.position.z) <= 240
-        ? contextPlace44.name : "";
-      streetEl.textContent = ctx && road && ctx !== road
-        ? `${ctx} · ${road}` : ctx || road || "Sítio Histórico";
+      streetEl.textContent = contextLabel47({
+        shortcutName: contextPlace44?.name ?? null,
+        shortcutDistM: contextPlace44 ? Math.hypot(
+          contextPlace44.x - player.position.x,
+          contextPlace44.z - player.position.z) : Infinity,
+        roadName: road || null,
+      });
     }
     const lat = world.meta.origin.lat - player.position.z / 110574;
     const lon = world.meta.origin.lon +
@@ -6762,17 +6837,14 @@ async function main(): Promise<void> {
           car.group.position.z - player.position.z);
         const doorD44 = e ? Math.hypot(e.door.x - player.position.x,
           e.door.z - player.position.z) : Infinity;
-        if (e && doorD44 <= carD44 + 0.6) {
-          prompt = `E ou botão: entrar em ${e.place.name}`;
-        } else if (nearCar()) {
-          prompt = "E ou botão: entrar no seu carro vermelho 🚗";
-        } else if (e) {
-          prompt = `E ou botão: entrar em ${e.place.name}`;
-        }
-        interactButton.textContent = interactLabel46({
+        const label47 = interactLabel47({
           doorName: e?.place.name ?? null, doorDistM: doorD44,
           carDistM: carD44, nearCar: nearCar(),
-        }).label;
+        });
+        prompt = label47.prompt;
+        interactButton.textContent = label47.button;
+        interactButton.setAttribute("aria-label",
+          label47.prompt || "Entrar");
       }
     }
     const instructional = mode === "voar" || mode === "carro";
@@ -7837,6 +7909,20 @@ async function main(): Promise<void> {
         northGap: NORTH_GAP46,
         perf: perfBudget46(coarsePointer || lowEnd, mode === "voar"),
         lastLanding: lastLanding44 ?? lastLanding38,
+      },
+      refino47: {
+        perf: perfBudget47(coarsePointer || lowEnd,
+          mode === "voar", qualityStep),
+        shore: SHORE47, p2: P2_47, northGap: NORTH_GAP47,
+        contextPlace: contextPlace44,
+        lastLanding: lastLanding44 ?? lastLanding38,
+        player: { x: Math.round(player.position.x),
+          z: Math.round(player.position.z),
+          inBuilding: !!collision.buildingAt(
+            player.position.x, player.position.z) },
+        carDistM: Math.round(Math.hypot(
+          car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z)),
       },
       refino29: {
         graph: routeGraph29?.stats ?? null,
