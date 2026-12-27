@@ -286,7 +286,7 @@ Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 | Ruas, plantas dos prédios, áreas e pontos | © OpenStreetMap contributors | ODbL 1.0 (atribuição exibida no produto) |
 | Terreno e altura dos prédios | PE3D — Pernambuco Tridimensional/APAC (LiDAR MDE+MDT 1 m) | Atribuição exibida; rasters não redistribuídos |
 | Elevação fora da cobertura PE3D | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
-| Código e arte originais deste repositório | Autor do projeto | Todos os direitos reservados ([`LICENSE.md`](LICENSE.md)) |
+| Código e arte originais deste repositório | Clodoaldo Silva | Source-available: estudo/contribuição livres; **revenda e uso comercial só com licença comercial escrita e pagamento ao criador** ([`LICENSE.md`](LICENSE.md)) |
 
 Regras que o projeto segue desde o início:
 

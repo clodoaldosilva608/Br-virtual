@@ -16,3 +16,10 @@ Este é um repositório privado em desenvolvimento ativo. Para contribuir:
    View sem licença.
 5. Versões seguem versionamento semântico, com tag, release no GitHub e
    entrada no `CHANGELOG.md`.
+
+## Licença e direitos comerciais
+
+O projeto é source-available ([`LICENSE.md`](LICENSE.md)): contribuir não
+transfere direitos comerciais nem autoriza revenda. Revenda e uso
+comercial só com licença comercial escrita prévia e pagamento ao criador,
+Clodoaldo Silva.
