@@ -54,7 +54,7 @@ out.dropLine = formatPerfLine(out.drop);
 const pause = new PerfMeter();
 stamp = 1000; pause.sample(stamp);
 for (let i = 0; i < 60; i++) { stamp += 1000 / 60; pause.sample(stamp); }
-stamp += 5000; pause.sample(stamp);
+stamp += 5000; pause.sample(stamp, false); // Refino 48: pausa filtrada só quando chamador declara oculta
 for (let i = 0; i < 60; i++) { stamp += 1000 / 60; pause.sample(stamp); }
 out.pause = pause.snapshot("vista aérea", stamp, null);
 

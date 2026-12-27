@@ -43,7 +43,7 @@ const AVG_WINDOW_MS = 2000;
 const LOW_WINDOW_MS = 10000;
 const WORST_WINDOW_MS = 500;
 /** Acima disso é aba em segundo plano/troca de janela, não quadro. */
-export const PERF_MAX_FRAME_MS = 1000;
+export const PERF_MAX_FRAME_MS = 60000; // Refino 48: quadro lento legítimo conta (headless/streaming >10 s); aba oculta é filtrada no chamador
 
 export class PerfMeter {
   private readonly times = new Float64Array(RING);
@@ -58,8 +58,9 @@ export class PerfMeter {
    * Devolve o delta bruto em ms, ou null no primeiro quadro e
    * em pausas de aba (>1 s), que não contam como quadro lento.
    */
-  sample(stampMs: number): number | null {
+  sample(stampMs: number, visible = true): number | null {
     if (!Number.isFinite(stampMs)) return null;
+    if (!visible) { this.lastStamp = stampMs; return null; }
     const last = this.lastStamp;
     this.lastStamp = stampMs;
     if (last === null) return null;
@@ -96,10 +97,14 @@ export class PerfMeter {
     const low = this.recent(nowMs, LOW_WINDOW_MS);
     const sum = (rows: number[]): number =>
       rows.reduce((acc, value) => acc + value, 0);
-    const fpsAvg = avg.length >= 10 && sum(avg) > 0
-      ? (avg.length / sum(avg)) * 1000
+    // Refino 48: cena lenta (<5 FPS) nunca juntava 10 quadros em
+    // 2 s e a pill ficava "medindo…" p/ sempre. Com >=3 quadros
+    // reais na janela de 10 s já há número honesto.
+    const base = avg.length >= 3 ? avg : low;
+    const fpsAvg = base.length >= 3 && sum(base) > 0
+      ? (base.length / sum(base)) * 1000
       : null;
-    const frameMsAvg = avg.length >= 10 ? sum(avg) / avg.length : null;
+    const frameMsAvg = base.length >= 3 ? sum(base) / base.length : null;
 
     // Pior janela de 500 ms: varre as amostras dos últimos 10 s
     // em ordem cronológica acumulando janelas completas.

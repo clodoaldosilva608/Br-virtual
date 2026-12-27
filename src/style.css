@@ -1562,3 +1562,8 @@ body.aerial-mode #perf-meter{top:calc(64px + env(safe-area-inset-top))}
   font-weight: 700; white-space: nowrap; overflow: visible;
 }
 body.car-mode #btn-interact { min-width: 76px; }
+
+/* Refino 48: pill FPS numérica curta, sem truncar/sobrepor título */
+#perf-meter{max-width:150px!important;font-size:11px!important}
+@media(max-width:760px){#perf-meter{top:calc(104px + env(safe-area-inset-top))!important}}
+#car-chip{cursor:pointer}

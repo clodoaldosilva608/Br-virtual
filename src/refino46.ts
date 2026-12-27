@@ -238,9 +238,11 @@ export function buildLandmarks46(world: World46,
     const pts = area.polygon;
     for (let i = 0; i < pts.length && shorePieces < 220; i += 2) {
       const [x, z] = pts[i]; const y = heightAt(x, z);
-      box(g, x, y, z, 4.6, 0.4, 4.6, 0xd8c49a); // calçadão largo 47
-      cyl(g, x + 3.1, y, z, 1.25, 1.05, 0x5f6468, 7); // enrocamento 47
-      cyl(g, x + 4.6, y, z + 1.2, 1.05, 0.85, 0x6b7074, 7);
+      if (y <= 0.4) continue; // Refino 48: nada flutuando no mar
+      box(g, x, y, z, 5.2, 0.35, 5.2, 0xb9a888); // calçadão 48
+      cyl(g, x + 3.2, y, z, 1.3, 1.1, 0x6e675c, 7); // enrocamento 48
+      cyl(g, x + 4.8, y, z + 1.2, 1.1, 0.9, 0x7a7264, 7);
+      cyl(g, x + 6.2, y, z - 1.1, 0.95, 0.75, 0x8d8578, 7);
       if (i % 10 === 0) {
         cyl(g, x - 2, y, z, 0.22, 6.5, 0x8a7355, 7);
         cone(g, x - 2, y + 6.2, z, 2.4, 1.6, 0x3e7a3a); // coqueiro

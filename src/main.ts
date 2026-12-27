@@ -46,6 +46,8 @@ import { buildLandmarks46, interactLabel46, landingVerdict46,
   perfBudget46, searchAlias46, NORTH_GAP46 } from "./refino46";
 import { landingVerdict47, contextLabel47, interactLabel47,
   perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
+import { doorLanding48, dedupeSearch48, routeEtaMin48,
+  perfBudget48, carPose48, SHORE48, INTERIOR48 } from "./refino48";
 import {
   SceneBudgetGovernor, hudLayout20, sceneBudget, streamTaskScore,
   type SceneBudget, type SceneKind,
@@ -2757,6 +2759,18 @@ async function main(): Promise<void> {
   const carChipText = document.createElement("span");
   carChip.append(carChipArrow, carChipText);
   document.body.appendChild(carChip);
+  carChip.style.cursor = "pointer";
+  carChip.title = "Ir até o seu carro";
+  carChip.addEventListener("click", () => {
+    // Refino 48: pill do carro não é clique morto — pousa em
+    // calçada provada junto ao carro (ou guia se já estiver perto).
+    if (mode === "carro" || inside) return;
+    const d = Math.hypot(car.group.position.x - player.position.x,
+      car.group.position.z - player.position.z);
+    if (d <= 6) { showInteractGuide("Seu carro está aqui: E ou botão Entrar ▸ carro."); return; }
+    flyTo({ name: "Seu carro", x: car.group.position.x,
+      y: car.group.position.y, z: car.group.position.z, lat: 0, lon: 0 }, 14);
+  });
   let lastCarChipUpdate = 0;
 
   // Refino 18: o total de construções subia durante a carga
@@ -3304,7 +3318,7 @@ async function main(): Promise<void> {
     // fora, resolução contida e full curto só nessa cena.
     const aerial45 = mode === "voar"
       ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
-    const budget47 = perfBudget47(coarsePointer || lowEnd,
+    const budget47 = perfBudget48(coarsePointer || lowEnd,
       mode === "voar", qualityStep);
     renderer.setPixelRatio(shotMode ? 0.65
       : Math.min(profile.ratio, budget47.pixelRatioMax));
@@ -3836,18 +3850,33 @@ async function main(): Promise<void> {
   const enterableForPlace = (place: Place): Enterable | null => {
     const normalize = (name: string): string =>
       name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    // Refino 48: landmark "Prefeitura de Olinda" × POI
+    // "Prefeitura Municipal de Olinda" não casava (1,5 m/nome
+    // exato) e o pouso nunca era na porta. Casa por radical do
+    // nome a até 120 m, o mais perto vence.
+    const stem48 = (name: string): string => normalize(name)
+      .replace(/\b(municipal|marco|ponto|igreja|capela|convento|mosteiro|de|da|do|das|dos)\b/g, " ")
+      .replace(/\s+/g, " ").trim();
     const candidate = (place.id
       ? enterables.find((e) => e.place.id === place.id)
-      : undefined) ?? enterables.find((e) =>
-      Math.hypot(e.place.x - place.x, e.place.z - place.z) < 1.5 &&
-      (e.place.name === place.name || place.name.startsWith(e.place.name)),
-    );
+      : undefined) ?? [...enterables]
+      .map((e) => ({ e, d: Math.hypot(
+        e.place.x - place.x, e.place.z - place.z) }))
+      .filter(({ e, d }) => d <= 120 && stem48(e.place.name) &&
+        (stem48(e.place.name) === stem48(place.name) ||
+         stem48(e.place.name).includes(stem48(place.name)) ||
+         stem48(place.name).includes(stem48(e.place.name))))
+      .sort((a, b) => a.d - b.d)[0]?.e;
     if (!candidate) return null;
     // POI com categoria é um ponto atendido: pousa na porta.
     // Landmark sem categoria só pousa na porta se o prédio associado
     // for ele mesmo (Igreja do Carmo, mercados...); praça/mirante
     // (Quatro Cantos, Alto da Sé) pousa no próprio ponto.
     if (place.category) return candidate;
+    if (stem48(candidate.place.name) === stem48(place.name) ||
+        stem48(candidate.place.name).includes(stem48(place.name)) ||
+        stem48(place.name).includes(stem48(candidate.place.name)))
+      return candidate;
     const buildingName = candidate.building?.name;
     if (!buildingName) return null;
     const a = normalize(place.name);
@@ -3904,7 +3933,7 @@ async function main(): Promise<void> {
   // vence. Sem candidato pavimentado, snap p/ calçada mais perto.
   let lastLanding38: unknown = null;
   const safeSpawnPoint = (
-    x: number, z: number,
+    x: number, z: number, doorMode48 = false,
   ): { x: number; z: number; faceYaw: number } => {
     const clearance = (px: number, pz: number): number => {
       if (collision.buildingAt(px, pz)) return 0;
@@ -4071,8 +4100,21 @@ async function main(): Promise<void> {
             distToPlaceM: Math.hypot(cx - x, cz - z),
             namedRoad: !!seg.name, walkM: seg.walk,
           });
-          if (!verdict47.accept) continue;
-          const totalScore = verdict.score + verdict47.score;
+          // Refino 48: enterable pousa NA PORTA (<=6,5 m, Entrar
+          // acionável), não no enquadramento de marco ~30 m que
+          // deixava Prefeitura a 78 m e Mercado a 20 m.
+          const door48 = doorMode48 ? doorLanding48({
+            doorDistM: Math.hypot(cx - x, cz - z),
+            inBuilding: !!collision.buildingAt(cx, cz),
+            inLotOrGreen: inLotOrGreen46(cx, cz),
+            inWater: inWater47(cx, cz), clearanceM: clear,
+            cameraInBuilding: cam47.inBuilding,
+            cameraClearM: cam47.clearM, paved: verdict.paved,
+          }) : null;
+          if (doorMode48 ? !door48!.accept : !verdict47.accept) continue;
+          const totalScore = doorMode48
+            ? door48!.score + verdict.score * 0.1
+            : verdict.score + verdict47.score;
           if (!best || totalScore > best.score) {
             best = {
               x: cx, z: cz, score: totalScore,
@@ -4150,6 +4192,15 @@ async function main(): Promise<void> {
           distM: Math.round(Math.hypot(pose.x - px, pose.z - pz)),
           verdict: verdict.via, note: verdict.note,
         };
+        const slope48 = Math.abs(
+          heightAt(pose.x + Math.sin(pose.yaw) * 2,
+            pose.z + Math.cos(pose.yaw) * 2) -
+          heightAt(pose.x - Math.sin(pose.yaw) * 2,
+            pose.z - Math.cos(pose.yaw) * 2));
+        if (!carPose48({ safe: pose.safe, slopeM: slope48,
+          nearCrossing: false, onSidewalk: false,
+          distM: Math.hypot(pose.x - px, pose.z - pz) }).accept &&
+          !verdict.accept) continue;
         if (!verdict.accept && !acceptCarPose47({
           safe: pose.safe,
           distM: Math.hypot(pose.x - px, pose.z - pz),
@@ -4233,7 +4284,21 @@ async function main(): Promise<void> {
     {
       const tx = enterable ? enterable.door.x : place.x;
       const tz = enterable ? enterable.door.z : place.z;
-      const target = safeSpawnPoint(tx, tz);
+      let target = safeSpawnPoint(tx, tz, !!enterable);
+      if (enterable && Math.hypot(enterable.door.x - target.x,
+          enterable.door.z - target.z) > 6.5) {
+        // Sem calçada provada junto à porta: ponto direto fora da
+        // fachada se livre (nunca dentro de planta/lote/água).
+        const [ox48, oz48] = enterable.outward;
+        for (const d48 of [3.2, 4.2, 5.2, 6.2]) {
+          const cx48 = enterable.door.x + ox48 * d48;
+          const cz48 = enterable.door.z + oz48 * d48;
+          if (!collision.buildingAt(cx48, cz48)) {
+            target = { x: cx48, z: cz48, faceYaw: camYaw };
+            break;
+          }
+        }
+      }
       player.position.set(target.x, 0, target.z);
       if (yawDegrees === undefined) {
         camYaw = enterable
@@ -4244,7 +4309,7 @@ async function main(): Promise<void> {
       }
       camDist = THREE.MathUtils.clamp(Math.min(distance, 20), 6, 60);
       lastLanding44 = { place: place.name,
-        via: enterable ? "calcada-provada-perto-da-porta46"
+        via: enterable ? "porta-entrar-acionavel48"
           : "calcada-provada46",
         doorDistM: enterable ? Math.round(Math.hypot(
           enterable.door.x - target.x,
@@ -4580,7 +4645,7 @@ async function main(): Promise<void> {
     if (smallScreen.matches) setPanelOpen(false);
   };
   const renderSuggestions = (): void => {
-    suggestions = dedupeSearch44(rankSearchCandidates(
+    suggestions = dedupeSearch48(rankSearchCandidates(
       searchEntries, search.value, REFINO17_CAPS.searchSuggestions + 6),
       normalizeSearchText).slice(0, REFINO17_CAPS.searchSuggestions);
     highlighted = suggestions.length ? 0 : -1;
@@ -4861,8 +4926,9 @@ async function main(): Promise<void> {
       headingDeg: worldHeading31, previousProgressM: guideProgress31,
       offRouteSinceMs: guideOffSince31, nowMs: now,
       lastRecalculateMs: guideLastRecalc31,
-      speedKmh: routeGuide31.mode === "carro"
-        ? Math.max(8, Math.abs(carSpeed * 3.6)) : 4.6,
+      // Refino 48: ETA do guia = mesma velocidade declarada do
+      // painel (antes velocidade instantânea divergia ≈1×≈2 min).
+      speedKmh: routeGuide31.mode === "carro" ? 18 : 4.6,
     });
     guideState31 = state;
     guideProgress31 = state.progressM;
@@ -5164,7 +5230,7 @@ async function main(): Promise<void> {
   };
   const nearestEnterable = (): Enterable | null => {
     let best: Enterable | null = null;
-    let bestD = 4.2;
+    let bestD = 6.5; // Refino 48: Entrar acionável do pouso na porta
     for (const e of enterables) {
       const d = Math.hypot(e.door.x - player.position.x, e.door.z - player.position.z);
       if (d >= bestD) continue;
@@ -5332,7 +5398,30 @@ async function main(): Promise<void> {
     collision.resolveInside(player.position, e.polygon, 0.55);
     player.rotation.y = Math.atan2(-ox, -oz);
     camYaw = Math.atan2(ox, oz);
-    camDist = 5.9; camPitch = 0.18; // Refino 44: avatar inteiro no quadro
+    camDist = INTERIOR48.camDistM; camPitch = INTERIOR48.camPitch;
+    // Refino 48: câmera NASCE dentro, atrás do avatar olhando p/
+    // o balcão — lerp de fora atravessava a fachada e a tela
+    // ficava marrom vazia (Igreja da Misericórdia, verificação 47).
+    smoothedCamDist = camDist;
+    {
+      let d48 = camDist;
+      while (d48 > 1.2 && !pointInPolygon(
+        player.position.x + ox * d48,
+        player.position.z + oz * d48, e.polygon)) d48 *= 0.75;
+      // Diagonal interna: avatar não tampa o balcão/saguão.
+      const px48 = -oz, pz48 = ox;
+      let side48 = 2.4;
+      while (side48 > 0.4 && !pointInPolygon(
+        player.position.x + ox * d48 + px48 * side48,
+        player.position.z + oz * d48 + pz48 * side48,
+        e.polygon)) side48 *= 0.7;
+      camera.position.set(
+        player.position.x + ox * d48 + px48 * side48,
+        player.position.y + 2.7,
+        player.position.z + oz * d48 + pz48 * side48);
+      camera.lookAt(player.position.x - ox * 3,
+        player.position.y + 1.3, player.position.z - oz * 3);
+    }
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
     camera.updateProjectionMatrix();
@@ -5371,6 +5460,12 @@ async function main(): Promise<void> {
     // vez de nascer dentro da parede atrás do avatar.
     camYaw = Math.atan2(e.outward[0], e.outward[1]);
     camDist = Math.max(camDist, 7);
+    // Refino 48: sair já com câmera fora, sem nascer em parede.
+    smoothedCamDist = camDist;
+    camera.position.set(
+      exitX + e.outward[0] * 6, player.position.y + 3.2,
+      exitZ + e.outward[1] * 6);
+    camera.lookAt(exitX, player.position.y + 1.6, exitZ);
     player.rotation.y = Math.atan2(e.outward[0], e.outward[1]);
     playerVel.x = 0; playerVel.z = 0;
     applyCameraProjection();
@@ -6278,7 +6373,7 @@ async function main(): Promise<void> {
     // Delta bruto do rAF p/ o medidor e p/ a qualidade adaptativa
     // (o clamp de 50 ms da física escondia queda abaixo de 20 FPS
     // e o fpsEma antigo nunca via o quadro real).
-    const rawFrameMs = perfMeter.sample(stampMs);
+    const rawFrameMs = perfMeter.sample(stampMs); // Refino 48: quadro lento conta; pausa vira FPS baixo honesto, não 'medindo' eterno
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
 
@@ -7542,7 +7637,7 @@ async function main(): Promise<void> {
       // Refino 44: pill de uma linha curta; detalhe no painel.
       const pill44 = snap44.fpsAvg === null
         ? "FPS medindo…"
-        : `${snap44.fpsAvg.toFixed(0)} FPS` +
+        : `${snap44.fpsAvg < 10 ? snap44.fpsAvg.toFixed(1).replace(".", ",") : snap44.fpsAvg.toFixed(0)} FPS` +
           (snap44.fpsOnePercentLow !== null
             ? ` · 1% ${snap44.fpsOnePercentLow.toFixed(0)}` : "");
       if (perfEl.textContent !== pill44) perfEl.textContent = pill44;
@@ -7911,7 +8006,7 @@ async function main(): Promise<void> {
         lastLanding: lastLanding44 ?? lastLanding38,
       },
       refino47: {
-        perf: perfBudget47(coarsePointer || lowEnd,
+        perf: perfBudget48(coarsePointer || lowEnd,
           mode === "voar", qualityStep),
         shore: SHORE47, p2: P2_47, northGap: NORTH_GAP47,
         contextPlace: contextPlace44,
@@ -7920,6 +8015,17 @@ async function main(): Promise<void> {
           z: Math.round(player.position.z),
           inBuilding: !!collision.buildingAt(
             player.position.x, player.position.z) },
+        carDistM: Math.round(Math.hypot(
+          car.group.position.x - player.position.x,
+          car.group.position.z - player.position.z)),
+      },
+      refino48: {
+        perf: perfBudget48(coarsePointer || lowEnd,
+          mode === "voar", qualityStep),
+        shore: SHORE48, interior: INTERIOR48,
+        etaExampleMin: routeEtaMin48(212, "carro"),
+        lastLanding: lastLanding44 ?? lastLanding38,
+        inside: inside?.place.name ?? null,
         carDistM: Math.round(Math.hypot(
           car.group.position.x - player.position.x,
           car.group.position.z - player.position.z)),

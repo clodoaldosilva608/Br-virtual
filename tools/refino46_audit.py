@@ -140,7 +140,7 @@ for (const f of ["olinda-sitio-historico.json","olinda-orla-salgadinho.json","re
   const d = JSON.parse(fs.readFileSync(process.argv[2]+"/public/data/"+f,"utf8"));
   for (const k of Object.keys(world)) world[k].push(...d[k]);
 }
-const marks = r.buildLandmarks46(world, () => 0);
+const marks = r.buildLandmarks46(world, () => 2) // Refino 48: orla só acima da água;
 console.log(JSON.stringify({
   veto: r.landingVerdict46({paved:true,inBuilding:true,inLotOrGreen:false,roadCenterDistM:9,roadHalfM:3,clearanceM:3,distToPlaceM:5,namedRoad:true,walkM:2}),
   ok: r.landingVerdict46({paved:true,inBuilding:false,inLotOrGreen:false,roadCenterDistM:4,roadHalfM:3,clearanceM:3,distToPlaceM:5,namedRoad:true,walkM:2}),
@@ -148,7 +148,7 @@ console.log(JSON.stringify({
   label: r.interactLabel46({doorName:"Mercado da Ribeira",doorDistM:3,carDistM:7,nearCar:true}),
   marks: marks.userData.refino46, north: r.NORTH_GAP46,
   src: { landing: main.includes("landingVerdict47({"),
-    door: main.includes("calcada-provada-perto-da-porta46"),
+    door: main.includes("porta-entrar-acionavel48"),
     alias: main.includes("searchAlias46(poi.name)"),
     label: main.includes("interactLabel47({"),
     marks: main.includes("buildLandmarks46(world, heightAt)"),

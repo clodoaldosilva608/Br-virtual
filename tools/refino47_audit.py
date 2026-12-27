@@ -41,7 +41,7 @@ console.log(JSON.stringify({
     face: main.includes("nasce olhando p/ o marco"),
     ctx: main.includes("contextLabel47({"),
     label: main.includes("interactLabel47({"),
-    perf: main.includes("perfBudget47(coarsePointer"),
+    perf: main.includes("perfBudget48(coarsePointer"),
     carRings: main.includes("104, 138, 180"),
     pill: css.includes("#btn-interact") &&
       css.includes("white-space: nowrap"),
