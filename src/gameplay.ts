@@ -1672,10 +1672,17 @@ export function createSign(name: string): THREE.Mesh {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  // Refino 50: DoubleSide espelhava o letreiro visto de trás
+  // (Mercado de dentro). Duas faces FrontSide costas com costas:
+  // legível dos dois lados, nunca espelhado.
+  const signMat = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, side: THREE.FrontSide });
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, twoLines ? 0.93 : 0.64),
-    new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide }),
-  );
+    new THREE.PlaneGeometry(3.4, twoLines ? 0.93 : 0.64), signMat);
+  const back = new THREE.Mesh(mesh.geometry, signMat);
+  back.rotation.y = Math.PI;
+  back.position.z = -0.02;
+  mesh.add(back);
   return mesh;
 }
 
@@ -4256,6 +4263,27 @@ export function buildInterior(e: Enterable): THREE.Group {
     group.userData.historicInterior = e.historic;
   }
 
+  // Refino 50: foco do enquadramento (balcão/atendente) e spawn
+  // junto à porta mirando o foco — câmera nasce vendo mobiliário,
+  // não parede bege. Painéis coloridos genéricos na parede do
+  // fundo (sem marca/texto) p/ nenhum interior ler vazio.
+  {
+    const att = (group.userData.attendant as Avatar | undefined)?.group;
+    const [fx, fz] = att ? [att.position.x, att.position.z] : at(3.6, 0);
+    group.userData.focalPoint = { x: fx, z: fz };
+    for (const [du, dv] of [[-4.6, 0], [-3.8, 0], [-3, 0], [-2.2, 0]] as const) {
+      if (!inside(du, dv, 0.3, 0.3, 0.2)) continue;
+      const [sx2, sz2] = at(du, dv);
+      group.userData.spawn = { x: sx2, z: sz2 };
+      break;
+    }
+    const panelColors = [0x2e7d6b, 0xc96a2e, 0x24507e];
+    panelColors.forEach((color, i) => {
+      box(5.55, (i - 1) * 2.1, 1.5, 1.15, 0.08, color,
+        floorY + 1.35, 0.05);
+    });
+    box(0, 0, 4.8, 0.03, 6.6, 0x51657e, floorY + 0.012, 0.05);
+  }
   // Placa clampada dentro da planta: encolhe com a largura e recua
   // do fundo até os cantos caberem com margem; nunca fora da parede.
   const sign = createSign(e.place.name);

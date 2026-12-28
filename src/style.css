@@ -1575,3 +1575,24 @@ body.car-mode #btn-interact { min-width: 76px; }
  #route-guide31{top:calc(188px + env(safe-area-inset-top))!important;z-index:10!important}
  body.panel-open #route-guide31{display:none!important}
 }
+
+/* Refino 50: chip do carro clicável (era pointer-events:none —
+   clique morto), faixa própria acima do guia; prompt/chip/guia
+   nunca se cobrem nem cobrem o título do painel. */
+#car-chip{pointer-events:auto!important;cursor:pointer;z-index:14!important;
+  min-height:44px;box-sizing:border-box}
+#car-chip:focus-visible{outline:3px solid #f2c230;outline-offset:2px}
+#route-guide31{pointer-events:none!important}
+@media(max-width:760px){
+ #perf-meter{top:calc(104px + env(safe-area-inset-top))!important;z-index:13!important}
+ #prompt{top:calc(140px + env(safe-area-inset-top))!important;z-index:12!important}
+ #car-chip{top:calc(214px + env(safe-area-inset-top))!important;bottom:auto!important}
+ #route-guide31{top:calc(262px + env(safe-area-inset-top))!important;z-index:10!important}
+ body.panel-open #car-chip,body.panel-open #route-guide31{display:none!important}
+ body:has(#point-panel:not([hidden])) #car-chip{top:auto!important;
+   bottom:calc(176px + env(safe-area-inset-bottom))!important}
+}
+@media(min-width:761px){
+ #car-chip{bottom:214px}
+ #prompt{bottom:118px}
+}

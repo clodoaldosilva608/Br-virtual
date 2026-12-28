@@ -44,8 +44,8 @@ console.log(JSON.stringify({
     dedupe: main.includes("dedupeSearch48("),
     eta: main.includes("mesma velocidade declarada"),
     interiorCam: main.includes("câmera interior PROVADA"),
-    carChip: main.includes("pill do carro não é clique morto"),
-    perf48: main.includes("perfBudget49(coarsePointer"),
+    carChip: main.includes("clique morto era pointer-events:none"),
+    perf48: main.includes("perfBudget50(coarsePointer"),
     pill: css.includes("Refino 48: pill FPS"),
   },
 }));

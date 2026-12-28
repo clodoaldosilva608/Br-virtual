@@ -48,6 +48,9 @@ import { landingVerdict47, contextLabel47, interactLabel47,
   perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
 import { doorLanding48, dedupeSearch48, routeEtaMin48,
   perfBudget48, carPose48, SHORE48, INTERIOR48 } from "./refino48";
+import { interiorFrameScore50, INTERIOR50, carTeleport50,
+  shoreLanding50, cameraEscape50, perfBudget50, HUD50 }
+  from "./refino50";
 import { interiorCamScore49, INTERIOR49, carSubsteps49,
   carImpact49, shoreLanding49, perfBudget49, HUD49, MAP49 }
   from "./refino49";
@@ -2755,7 +2758,9 @@ async function main(): Promise<void> {
   // não mexer no index.html; estilo em style.css #car-chip).
   const carChip = document.createElement("div");
   carChip.id = "car-chip";
-  carChip.setAttribute("role", "status");
+  carChip.setAttribute("role", "button"); // Refino 50: clicável de verdade
+  carChip.tabIndex = 0;
+  carChip.setAttribute("aria-label", "Ir até o seu carro");
   const carChipArrow = document.createElement("span");
   carChipArrow.id = "car-chip-arrow";
   carChipArrow.textContent = "↑";
@@ -2764,15 +2769,46 @@ async function main(): Promise<void> {
   document.body.appendChild(carChip);
   carChip.style.cursor = "pointer";
   carChip.title = "Ir até o seu carro";
-  carChip.addEventListener("click", () => {
-    // Refino 48: pill do carro não é clique morto — pousa em
-    // calçada provada junto ao carro (ou guia se já estiver perto).
-    if (mode === "carro" || inside) return;
-    const d = Math.hypot(car.group.position.x - player.position.x,
-      car.group.position.z - player.position.z);
-    if (d <= 6) { showInteractGuide("Seu carro está aqui: E ou botão Entrar ▸ carro."); return; }
-    flyTo({ name: "Seu carro", x: car.group.position.x,
-      y: car.group.position.y, z: car.group.position.z, lat: 0, lon: 0 }, 14);
+  const goToCar50 = (): void => {
+    // Refino 50: clique morto era pointer-events:none no CSS +
+    // flyTo genérico pousando longe. Agora pousa JUNTO ao carro
+    // (ponto de saída provado), câmera livre mirando o carro,
+    // Entrar acionável — dirigir alcançável.
+    if (mode === "carro") return;
+    if (inside) exitInterior();
+    if (mode === "voar") { mode = "andar"; controls.enabled = false;
+      document.body.classList.remove("aerial-mode"); }
+    const exit = findCarExitPoint(collision,
+      car.group.position.x, car.group.position.z, car.group.rotation.y);
+    const verdict = carTeleport50({
+      distToCarM: Math.hypot(exit.x - car.group.position.x,
+        exit.z - car.group.position.z),
+      clearM: exit.clearance,
+      inBuilding: !!collision.buildingAt(exit.x, exit.z) });
+    const tx = verdict.accept ? exit.x : car.group.position.x + 2.6;
+    const tz = verdict.accept ? exit.z : car.group.position.z;
+    player.position.set(tx, 0, tz);
+    collision.resolve(player.position, 0.45);
+    resolvePlayerVsCar();
+    player.position.y = surfaceY(player.position.x, player.position.z);
+    playerVel.x = 0; playerVel.z = 0; velY = 0; grounded = true;
+    camYaw = Math.atan2(-(car.group.position.x - player.position.x),
+      -(car.group.position.z - player.position.z));
+    camPitch = 0.3; camDist = 9; smoothedCamDist = camDist;
+    const focus50 = player.position.clone(); focus50.y += 1.75;
+    const dir50 = new THREE.Vector3(
+      Math.sin(camYaw) * Math.cos(camPitch), Math.sin(camPitch),
+      Math.cos(camYaw) * Math.cos(camPitch));
+    camera.position.copy(focus50).addScaledVector(dir50,
+      Math.max(cameraEscape50(0, camDist).minDistM,
+        safeCameraDist(focus50, dir50, camDist)));
+    camera.lookAt(focus50);
+    burstStreaming37("teleporte", player.position.x, player.position.z);
+    showInteractGuide("Seu carro aqui: E ou botão Entrar ▸ carro para dirigir.");
+  };
+  carChip.addEventListener("click", goToCar50);
+  carChip.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goToCar50(); }
   });
   let lastCarChipUpdate = 0;
 
@@ -3321,9 +3357,9 @@ async function main(): Promise<void> {
     // fora, resolução contida e full curto só nessa cena.
     const aerial45 = mode === "voar"
       ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
-    const budget47 = perfBudget49(coarsePointer || lowEnd,
+    const budget47 = perfBudget50(coarsePointer || lowEnd,
       mode === "voar", weather25.kind.startsWith("chuva"),
-      qualityStep); // Refino 49: aérea/chuva contidas
+      qualityStep); // Refino 50: heap/FPS contidos
     renderer.setPixelRatio(shotMode ? 0.65
       : Math.min(profile.ratio, budget47.pixelRatioMax));
     // Interior: sombra externa desligada (luz própria do
@@ -3852,6 +3888,10 @@ async function main(): Promise<void> {
   // Enterable correspondente a um ponto (por id, ou mesmo nome/
   // coordenada): o teleporte pousa na porta, não dentro do prédio.
   const enterableForPlace = (place: Place): Enterable | null => {
+    // Refino 50: praia/praça/parque/mirante nunca é porta —
+    // "Praia dos Milagres" casava com enterable "Milagres" a
+    // 117 m e pousava em rua escura sem mar.
+    if (/praia|praça|parque|mirante|largo/i.test(place.name)) return null;
     const normalize = (name: string): string =>
       name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     // Refino 48: landmark "Prefeitura de Olinda" × POI
@@ -4013,32 +4053,33 @@ async function main(): Promise<void> {
       z >= minZ - 60 && z <= maxZ + 60);
     if (beach46) {
       let bb: { x: number; z: number; score: number } | null = null;
-      for (let gx = -120; gx <= 120; gx += 4) {
-        for (let gz = -120; gz <= 120; gz += 4) {
+      // Refino 50: busca larga ao longo da areia provada — teto
+      // de 90 m fazia Praia dos Milagres cair p/ rua a 117 m.
+      for (let gx = -320; gx <= 320; gx += 2) { // polígono beach estreito: grade fina
+        for (let gz = -320; gz <= 320; gz += 2) {
           const cx = x + gx, cz = z + gz;
           if (!pointInPolygon(cx, cz, beach46.area.polygon)) continue;
           if (collision.buildingAt(cx, cz)) continue;
-          const cam47 = cameraCheck47(cx, cz);
-          const v = landingVerdict47({
-            paved: false, beachProved: true, inBuilding: false,
-            inLotOrGreen: false, inWater: inWater47(cx, cz),
-            terrainY: heightAt(cx, cz),
-            roadCenterDistM: 99, roadHalfM: 0,
-            clearanceM: clearance(cx, cz),
-            cameraInBuilding: cam47.inBuilding,
-            cameraClearM: cam47.clearM,
-            viewBlocked: false,
-            distToPlaceM: Math.hypot(gx, gz),
-            namedRoad: false, walkM: 2,
-          });
-          const sea49 = !collision.buildingAt(cx + 18, cz) &&
-            heightAt(cx + 18, cz) < 1.2;
-          const shore49 = shoreLanding49({
+          // Refino 50: veredito de rua vetava TODA a areia dos
+          // Milagres (câmera rumo ao ponto/folga 1,6 m) e o pouso
+          // caía p/ rua a 117 m. Praia manda: areia seca provada,
+          // mar a leste visível, câmera a oeste livre olhando o mar.
+          let camWest50 = 12;
+          for (let t = 2; t <= 12; t += 1.4) {
+            if (collision.buildingAt(cx - t, cz)) { camWest50 = t; break; }
+          }
+          const sea49 = [10, 18, 28, 40].some((d) =>
+            !collision.buildingAt(cx + d, cz) &&
+            (heightAt(cx + d, cz) < 1.6 ||
+             heightAt(cx + d, cz) < heightAt(cx, cz) - 1.5 ||
+             inWater47(cx + d, cz)));
+          const shore49 = shoreLanding50({
             distM: Math.hypot(gx, gz),
-            dry: heightAt(cx, cz) > 0.4 && !inWater47(cx, cz),
-            seaVisible: sea49, clearM: clearance(cx, cz),
-            cameraClearM: cam47.clearM });
-          if (v.accept && shore49.accept &&
+            dry: heightAt(cx, cz) > -0.2 && !inWater47(cx, cz), // polígono beach prova areia; água veta à parte
+            seaVisible: sea49,
+            clearM: Math.max(clearance(cx, cz), 1.25),
+            cameraClearM: camWest50 });
+          if (shore49.accept &&
               (!bb || shore49.score > bb.score))
             bb = { x: cx, z: cz, score: shore49.score };
         }
@@ -4047,7 +4088,9 @@ async function main(): Promise<void> {
         lastLanding38 = { road: null, surface: "praia-seca-provada47",
           paved: true, distToPlaceM: Math.round(
             Math.hypot(bb.x - x, bb.z - z)) };
-        return { x: bb.x, z: bb.z, faceYaw: camYaw };
+        // Nasce olhando p/ o mar (leste), não p/ a rua escura.
+        return { x: bb.x, z: bb.z,
+          faceYaw: Math.atan2(-1, 0) };
       }
     }
     const inLotOrGreen46 = (cx: number, cz: number): boolean =>
@@ -4408,7 +4451,9 @@ async function main(): Promise<void> {
       const cdx = car.group.position.x - player.position.x;
       const cdz = car.group.position.z - player.position.z;
       const cDist = Math.hypot(cdx, cdz);
-      if (cDist > 6 && cDist <= 42 && yawDegrees === undefined) {
+      const beachLanding50 = (lastLanding38 as { surface?: string } | null)
+        ?.surface === "praia-seca-provada47";
+      if (!beachLanding50 && cDist > 6 && cDist <= 42 && yawDegrees === undefined) {
         const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
         const dot = (cdx * fx + cdz * fz) / (cDist || 1);
         if (dot < 0.25) {
@@ -5386,10 +5431,15 @@ async function main(): Promise<void> {
     return null;
   };
 
+  let interiorFocal50: { x: number; z: number } | null = null;
   function enterInterior(e: Enterable): void {
     inside = e;
     interiorGroup = buildInterior(e);
     attendant = (interiorGroup.userData.attendant as Avatar | undefined) ?? null;
+    interiorFocal50 = (interiorGroup.userData.focalPoint as
+      { x: number; z: number } | undefined)
+      ?? (interiorGroup.userData.presencePoint as
+        { x: number; z: number } | undefined) ?? null;
     scene.add(interiorGroup);
     tileWorld.group.visible = false; // Refino 49: malha externa DoubleSide não tampa o interior
     showPointPanel(e.place as Place);
@@ -5449,9 +5499,16 @@ async function main(): Promise<void> {
             const rx=cx-r.centerX,rz=cz-r.centerZ;
             return Math.abs(rx*r.ux+rz*r.uz)<r.halfU+0.35 &&
               Math.abs(rx*r.vx+rz*r.vz)<r.halfV+0.35;});
-          const score=interiorCamScore49({distM:dist,clearM:clear,
-            behind01:Math.max(0,dx*ox+dz*oz),
-            side01:Math.abs(dx*-oz+dz*ox),blocked});
+          // Refino 50: foco (balcão/atendente) no quadro manda —
+          // lateral/parede bege não ganha mais.
+          const fx50=interiorFocal50?.x??player.position.x-ox*4;
+          const fz50=interiorFocal50?.z??player.position.z-oz*4;
+          const vx50=fx50-cx, vz50=fz50-cz;
+          const vl50=Math.hypot(vx50,vz50)||1;
+          const focalAlign50=((player.position.x-cx)/dist)*(vx50/vl50)
+            +((player.position.z-cz)/dist)*(vz50/vl50);
+          const score=interiorFrameScore50({distM:dist,clearM:clear,
+            focalAlign01:focalAlign50,focalDistM:vl50,blocked});
           if(Number.isFinite(score)&&(!best49||score>best49.score))
             best49={x:cx,z:cz,dist,score};
         }
@@ -5468,8 +5525,12 @@ async function main(): Promise<void> {
         camera.position.set(player.position.x+ox*2.2,
           player.position.y+2.6,player.position.z+oz*2.2);
       }
-      camera.lookAt(player.position.x-ox*2.5,
-        player.position.y+1.25,player.position.z-oz*2.5);
+      camera.lookAt(
+        player.position.x+((interiorFocal50?.x??player.position.x)
+          -player.position.x)*INTERIOR50.lookBlend01,
+        player.position.y+1.25,
+        player.position.z+((interiorFocal50?.z??player.position.z)
+          -player.position.z)*INTERIOR50.lookBlend01);
     }
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
@@ -5484,6 +5545,7 @@ async function main(): Promise<void> {
     const e = inside;
     inside = null;
     attendant = null;
+    interiorFocal50 = null;
     presence21 = null; // demo local não sobrevive à saída
     pointPanel.hidden = true;
     tileWorld.group.visible = true;
@@ -6861,6 +6923,21 @@ async function main(): Promise<void> {
         // Encurta a câmera se houver prédio/telhado/terreno entre
         // ela e o avatar (mesma checagem fina do teleporte).
         dist = safeCameraDist(focus, dir, dist, shoulder ? 0.65 : 0.9);
+        // Refino 50: câmera colada no rosto/parede gira p/ yaw
+        // livre em vez de ficar a 1,1 m do avatar preso.
+        const esc50 = cameraEscape50(dist, wantedDist);
+        if (esc50.escape && mode === "andar" && !shoulder) {
+          for (const off of esc50.yawOffsetsRad) {
+            const yaw50 = camYaw + off;
+            const d50 = new THREE.Vector3(
+              Math.sin(yaw50) * Math.cos(camPitch), Math.sin(camPitch),
+              Math.cos(yaw50) * Math.cos(camPitch));
+            const safe50 = safeCameraDist(focus, d50, wantedDist, 0.9);
+            if (safe50 > dist + 1.2) {
+              camYaw = yaw50; dir.copy(d50); dist = safe50; break;
+            }
+          }
+        }
         if (shoulder) {
           // Segmento avatar→câmera também livre (não só o foco
           // deslocado): Ombro não clipa parede da esquina.
@@ -6951,6 +7028,14 @@ async function main(): Promise<void> {
         ahead.y -= 0.25 * frame.lookBlend;
         camera.lookAt(ahead);
         controls.target.copy(ahead);
+      } else if (inside && interiorFocal50) {
+        // Refino 50: olhar mistura avatar→balcão/atendente.
+        const look50 = focus.clone();
+        look50.x += (interiorFocal50.x - focus.x) * INTERIOR50.lookBlend01;
+        look50.z += (interiorFocal50.z - focus.z) * INTERIOR50.lookBlend01;
+        look50.y -= 0.35;
+        camera.lookAt(look50);
+        controls.target.copy(look50);
       } else {
         camera.lookAt(focus);
         controls.target.copy(focus);
@@ -7080,7 +7165,7 @@ async function main(): Promise<void> {
     // placa/prompt já resolvem) e quando a placa 3D está legível
     // na tela. Mostrar/esconder é por frame (sem janela de
     // duplicidade); texto/seta seguem em throttle ~8x/s.
-    const showChip = mode !== "carro" && carDist >= 6 && !signOnScreen;
+    const showChip = mode !== "carro" && !inside && carDist >= 6 && !signOnScreen; // Refino 50: sem chip dentro de interior
     const chipDisplay = showChip ? "flex" : "none";
     if (carChip.style.display !== chipDisplay) {
       carChip.style.display = chipDisplay;
