@@ -24,7 +24,7 @@
 | **Vias reais** | 854 trechos · 340 ruas nomeadas |
 | **Pontos reais** | 239 comerciais e públicos (restaurantes, lojas, igrejas, Prefeitura, polícia, Correios…) — registro em [`data/partners.json`](data/partners.json) |
 | **Relevo** | Terreno real do LiDAR PE3D/MDT (as ladeiras de Olinda de verdade) |
-| **Status** | Protótipo navegável em desenvolvimento ativo |
+| **Status** | Protótipo navegável em produção no Cloudflare Pages (PWA instalável), em desenvolvimento ativo |
 
 ---
 
@@ -152,7 +152,7 @@ refinar a fidelidade local de cada lugar.
 
 ## Estado atual — o que já existe
 
-### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (na `develop`, em teste)
+### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (em produção desde 29/12/2026)
 - **Todos os pontos comerciais e públicos do recorte: 239** (antes
   189), extraídos do OSM como nó, via ou relação — alimentação 66,
   comércio 40, cultura/turismo 32, público 32, lazer 21, religião 21,
@@ -183,7 +183,7 @@ refinar a fidelidade local de cada lugar.
   maçanetas, retrovisores, rodas com pneu e aro de liga, placa
   genérica. Sem asset externo pago.
 
-### Refinamento visual e de alinhamento (na `develop`, em teste)
+### Refinamento visual e de alinhamento (refinos 2–51, em produção desde 29/12/2026)
 - **Rua alinhada com a fachada real**: a largura genérica por classe
   do OSM punha calçada dentro dos casarões nas ruas estreitas
   (medido: 5,3% dos pontos de calçada dentro de uma planta). Agora
