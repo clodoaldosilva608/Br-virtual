@@ -1,6 +1,6 @@
 # Br-virtual — Cidades Reais do Brasil em Escala 1:1
 
-**▶ Jogar agora: https://brvirtual.vercel.app**
+**▶ Jogar agora: https://br-virtual.pages.dev**
 
 > Antes chamado Olinda Virtual — o mundo começou por Olinda (PE) e cresce para o Brasil inteiro.
 
@@ -403,7 +403,7 @@ ser apresentado a parceiros e investidores a qualquer momento:
 
 | Branch | Papel |
 |---|---|
-| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada na **Vercel** (produção): https://brvirtual.vercel.app (domínio antigo https://olinda-virtual.vercel.app mantido) |
+| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada no **Cloudflare Pages** (produção): https://br-virtual.pages.dev (migrada da Vercel em 29/12/2026; projeto na Vercel pausado) |
 | `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. Publicada na **Netlify** (teste): https://olinda-virtual-preview.netlify.app |
 
 Regras do fluxo:
