@@ -3,8 +3,8 @@
 > Refinamento visual e de dados: ver
 > [`PLANO-REFINAMENTO.md`](PLANO-REFINAMENTO.md) — diagnóstico,
 > referência (Verdadeiro RJ), fontes (PE3D/Mapillary) e fases com
-> critérios de aceite. Fase 1 dele (ruas, calçadas, árvores, postes,
-> luz) executada na `develop` em 21/12/2026.
+> critérios de aceite. Fases e refinos 2–51 promovidos a produção em 29/12/2026
+> (https://br-virtual.pages.dev, PWA instalável).
 
 ## Fase 0 — Mapa real de Olinda ✅ (v0.1)
 
@@ -19,8 +19,8 @@
 
 ## Fase 1 — MVP jogável e comercial (Sítio Histórico)
 
-- [ ] Colisão com prédios e limites do recorte
-- [ ] Entrar em estabelecimentos (interior por categoria)
+- [x] Colisão com prédios e limites do recorte (refinos 11–51, em produção desde 29/12/2026)
+- [x] Entrar em estabelecimentos (interior por categoria, 189 pontos com atendente virtual; tipologia genérica, sem planta interna real)
 - [ ] 10–20 parceiros reais com catálogo e preços reais
 - [ ] Compra com Pix + retirada/entrega real
 - [ ] Ingressos para eventos/shows/teatro
@@ -30,7 +30,7 @@
 ## Fase 2 — Cidade viva
 
 - [ ] Multijogador: presença, chat, encontros
-- [ ] Carros dirigíveis e transporte (ônibus/BRT)
+- [x] Carro dirigível (cockpit, câmera interna); transporte público (ônibus/BRT) segue pendente
 - [ ] Eventos ao vivo: Carnaval de Olinda, frevo, bonecos gigantes
 - [ ] Casa do usuário, empregos e missões locais
 - [ ] Restante de Olinda → Recife → Região Metropolitana
