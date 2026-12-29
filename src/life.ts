@@ -5,6 +5,10 @@ import { registerNightMaterial } from "./daylight";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { ARRIVAL_BANDS, REFINO17_CAPS } from "./refino17";
 import { REFINO20_CAPS } from "./scene-budget";
+import {
+  CHAT_RADIUS52, chatDuration52, faceYaw52, presenceBand52,
+  respawnBand52,
+} from "./refino52";
 
 /**
  * Rua viva — Refino 6, comportamento Refino 13.
@@ -203,6 +207,8 @@ interface PedAgent extends AgentBase {
   crossing: CrossingState | null;
   pauseTimer: number;
   pauseCooldown: number;
+  /** Refino 52: yaw do interlocutor durante conversa (null fora). */
+  chatYaw: number | null;
   lateralOffset: number;
   lookOffset: number;
 }
@@ -548,7 +554,11 @@ export function buildLife(
       Math.hypot(car.x - x, car.z - z) > 4);
 
   for (let i = 0; i < LIFE_CAPS.movingCars; i++) {
+    const band52 = presenceBand52("car", i);
     const spawn = chooseRoute(
+      carRoutes, initialFocus.x, initialFocus.z,
+      band52.min, band52.max, carLateral, carClear,
+    ) ?? chooseRoute(
       carRoutes, initialFocus.x, initialFocus.z, 28, 255, carLateral, carClear,
     ) ?? chooseRoute(carRoutes, CENTER.x, CENTER.z, 20, 320, carLateral, carClear);
     if (!spawn) break;
@@ -603,7 +613,11 @@ export function buildLife(
   let bagCount = 0;
   for (let i = 0; i < LIFE_CAPS.pedestrians; i++) {
     const side = seeded(i, 311) > 0.5 ? 1 : -1;
+    const band52 = presenceBand52("ped", i);
     const spawn = chooseRoute(
+      pedRoutes, initialFocus.x, initialFocus.z, band52.min, band52.max,
+      (route) => pedLateral(route, side), pedClear,
+    ) ?? chooseRoute(
       pedRoutes, initialFocus.x, initialFocus.z, 18, 240,
       (route) => pedLateral(route, side), pedClear,
     ) ?? chooseRoute(
@@ -634,6 +648,7 @@ export function buildLife(
       crossing: null,
       pauseTimer: 0,
       pauseCooldown: 14 + seeded(i, 332) * 55,
+      chatYaw: null,
       lateralOffset: 0,
       lookOffset: 0,
       tickAccum: 0,
@@ -1155,7 +1170,7 @@ export function buildLife(
 
   const respawnCar = (
     car: CarAgent, focusX: number, focusZ: number,
-    band: { min: number; max: number } = { min: 70, max: 215 },
+    band: { min: number; max: number } = respawnBand52("car", random()),
   ): boolean => {
     const spawn = chooseRoute(
       carRoutes, focusX, focusZ, band.min, band.max, carLateral, carClear,
@@ -1183,7 +1198,7 @@ export function buildLife(
   };
   const respawnPed = (
     ped: PedAgent, focusX: number, focusZ: number,
-    band: { min: number; max: number } = { min: 50, max: 195 },
+    band: { min: number; max: number } = respawnBand52("ped", random()),
   ): boolean => {
     const spawn = chooseRoute(
       pedRoutes, focusX, focusZ, band.min, band.max,
@@ -1197,6 +1212,7 @@ export function buildLife(
       hidden: false,
       crossing: null,
       pauseTimer: 0,
+      chatYaw: null,
       lateralOffset: 0,
       tickAccum: 0,
       dormant: false,
@@ -1987,7 +2003,31 @@ export function buildLife(
           ped.lookOffset = Math.sin(elapsed * 0.5 + ped.seed * 2) * 0.4;
         } else if (ped.pauseCooldown <= 0) {
           ped.pauseCooldown = 26 + random() * 52;
-          if (random() < 0.42) ped.pauseTimer = 2 + random() * 3.6;
+          if (random() < 0.42) {
+            ped.pauseTimer = 2 + random() * 3.6;
+            // Refino 52: pausa com vizinho perto vira conversa —
+            // os dois param e se encaram; sem vizinho, pausa solo.
+            let partner: PedAgent | null = null;
+            let partnerDist = CHAT_RADIUS52;
+            for (const other of peds) {
+              if (other === ped || !other.active || other.hidden ||
+                  other.crossing || other.chatYaw !== null) continue;
+              const d = Math.hypot(other.x - ped.x, other.z - ped.z);
+              if (d < partnerDist) { partner = other; partnerDist = d; }
+            }
+            if (partner) {
+              const duration = chatDuration52(random());
+              ped.pauseTimer = duration;
+              ped.chatYaw = faceYaw52(ped.x, ped.z, partner.x, partner.z);
+              partner.pauseTimer = Math.max(partner.pauseTimer, duration);
+              partner.chatYaw = faceYaw52(
+                partner.x, partner.z, ped.x, ped.z);
+              partner.pauseCooldown = Math.max(partner.pauseCooldown, 20);
+            }
+          }
+        }
+        if (ped.pauseTimer <= 0 && ped.chatYaw !== null) {
+          ped.chatYaw = null;
         }
         // Fila de calçada + desvio de quem vem de frente/jogador.
         let offsetTarget = 0;
@@ -2107,6 +2147,7 @@ export function buildLife(
           ped.x = ptA.x;
           ped.z = ptA.z;
           if (ped.pauseTimer <= 0) targetYaw = ptA.yaw;
+          else if (ped.chatYaw !== null) targetYaw = ped.chatYaw;
         }
       }
       ped.x += ped.pushX;
