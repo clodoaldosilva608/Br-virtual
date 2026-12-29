@@ -1,6 +1,67 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Building, Road, Vec2 } from "./buildings";
+import {
+  PhysicsWorld, doorPhysics, AVATAR_HEIGHT, AVATAR_STEP_MAX,
+  type Contact, type DoorPhysics, type StaticCollider,
+} from "./physics";
+import {
+  assessPublicInterior, buildPublicInterior, publicInteriorType,
+  type PublicInteriorAssessment, type PublicInteriorType,
+} from "./public-interior";
+
+export type { PublicInteriorAssessment, PublicInteriorType };
+import {
+  assessCommerceInterior, initialPresence,
+  type CommerceAssessment, type PresenceKind,
+} from "./urban-core";
+import {
+  assessHistoricInterior, classifyHistoricPlace,
+  type HistoricInteriorAssessment, type HistoricNodeKind,
+} from "./historic-core";
+export type { HistoricInteriorAssessment, HistoricNodeKind };
+import { buildCommerceInterior } from "./commerce-interior";
+import { attendantStyle51, COCKPIT51 } from "./refino51";
+export type { CommerceAssessment };
+
+export type { Contact, DoorPhysics, StaticCollider };
+
+/**
+ * Sombra de contato (blob radial) do avatar/carro procedural.
+ * Refino 3: antes so o GLB tinha blob — no fallback e nos
+ * primeiros segundos o avatar flutuava sem sombra legivel no
+ * celular (mapa de sombra de 768 px). O GLB substitui o grupo
+ * inteiro com o blob dele (models.ts), sem duplicar.
+ */
+let contactShadowTexture: THREE.CanvasTexture | null = null;
+export function contactShadow(
+  width: number, depth: number, opacity: number,
+): THREE.Mesh {
+  if (!contactShadowTexture) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    grad.addColorStop(0, "rgba(10,12,14,0.88)");
+    grad.addColorStop(0.55, "rgba(10,12,14,0.48)");
+    grad.addColorStop(1, "rgba(10,12,14,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    contactShadowTexture = new THREE.CanvasTexture(canvas);
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, depth),
+    new THREE.MeshBasicMaterial({
+      map: contactShadowTexture, transparent: true, opacity,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    }),
+  );
+  mesh.name = "contact-shadow";
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.03;
+  mesh.renderOrder = 2;
+  return mesh;
+}
 
 /**
  * Fase 3 — entrar na cidade.
@@ -51,6 +112,33 @@ export interface Enterable {
   facade?: Vec2;
   outward: Vec2;
   kind: InteriorKind;
+  /**
+   * Refino 14: gancho físico da soleira p/ o Refino 15. Só
+   * existe porque este Enterable já associa POI real a planta
+   * real — fachada sem marco/interior não ganha porta inventada.
+   */
+  physics: DoorPhysics;
+  /**
+   * Refino 15: avaliação do interior público detalhado (null se a
+   * categoria não é escola/saúde/repartição/cultura). Só
+   * `eligible` ganha o interior por tipologia; o resto mantém o
+   * interior genérico, sem inventar planta interna.
+   */
+  publicInterior: PublicInteriorAssessment | null;
+  /**
+   * Refino 16: interior comercial genérico detalhado + presença
+   * desativada (null se categoria não é loja/mercado/restaurante/
+   * serviço). Só eligible ganha tipologia; presença só ativa com
+   * aceite externo — sem catálogo/preço/pedido inventados.
+   */
+  commerceInterior: CommerceAssessment | null;
+  /**
+   * Refino 19: nó do Centro Histórico associado pelo nome real
+   * do POI/landmark (null fora do slice). Interior histórico
+   * genérico só quando a avaliação é elegível; presença nasce
+   * desativada, sem vínculo/catálogo/preço inventados.
+   */
+  historic: HistoricInteriorAssessment | null;
 }
 
 /** Retângulo orientado de um móvel (eixos u = entra, v = lateral). */
@@ -74,7 +162,7 @@ export interface InteriorObstacleRect {
 const ENTERABLE_CATEGORIES = new Set([
   "restaurant", "cafe", "pub", "bar", "fast_food", "bakery", "ice_cream",
   "food_court", "seafood", "nightclub", "bbq", "outdoor_seating",
-  "supermarket", "clothes", "furniture", "hardware", "department_store",
+  "supermarket", "marketplace", "clothes", "furniture", "hardware", "department_store",
   "gift", "books", "hairdresser", "lottery", "post_office", "bank",
   "kiosk", "watches", "pet", "handicraft", "fishing", "dry_cleaning",
   "bicycle_rental", "yes", "craft", "lawyer", "fuel",
@@ -82,22 +170,22 @@ const ENTERABLE_CATEGORIES = new Set([
   "cinema", "dance", "attraction", "castle", "coworking_space",
   "hotel", "hostel", "guest_house",
   "townhall", "police", "fire_station", "clinic", "hospital", "pharmacy",
-  "school", "library", "courthouse", "government", "diplomatic",
-  "district", "information", "community_centre", "social_facility",
+  "school", "college", "university", "kindergarten", "doctors",
+  "library", "courthouse", "government", "diplomatic",
+  "district", "community_centre", "social_facility",
   "bus_station", "building",
 ]);
 
 export function interiorKind(place: PlaceLike): InteriorKind {
   const name = place.name.toLowerCase();
   const cat = place.category ?? "";
-  if (cat === "place_of_worship" || /igreja|catedral|convento|mosteiro|capela|santuário/.test(name)) return "igreja";
+  if (cat === "place_of_worship" || /igreja|catedral|convento|mosteiro|capela|santuário|alto da sé/.test(name)) return "igreja";
   if (/mercado|supermercado/.test(name) || cat === "supermarket") return "mercado";
   if (["restaurant", "cafe", "pub", "bar", "fast_food", "bakery", "ice_cream"].includes(cat)) return "restaurante";
   if (["clothes", "furniture", "hardware", "department_store", "gift", "books", "hairdresser", "kiosk", "watches", "pet", "handicraft", "fishing", "dry_cleaning", "yes"].includes(cat)) return "loja";
+  if (publicInteriorType(place) !== null) return "publico";
   if (place.group === "publico" || place.group === "saude" ||
-      ["townhall", "police", "fire_station", "post_office", "library",
-       "courthouse", "government", "school", "clinic", "information",
-       "community_centre", "social_facility", "lottery"].includes(cat)) return "publico";
+      ["lottery"].includes(cat)) return "publico";
   return "generico";
 }
 
@@ -191,13 +279,110 @@ function segmentSegmentClosest(
   return candidates.reduce((best, c) => (c.d2 < best.d2 ? c : best));
 }
 
+/**
+ * Refino 2 — corredores publicos de passagem.
+ *
+ * "Locais que nao da para entrar": derivado nDSM (planta inferida do
+ * LiDAR) caindo sobre rua/beco/praca virava parede invisivel no meio
+ * da passagem publica, e footprint OSM cruzando beco de pedestre
+ * (footway/path/steps/pedestrian/cycleway) fechava o beco real.
+ * Regra: dentro do corredor da via (eixo +- meia-pista, +calcada
+ * para derivado), a colisao do derivado e ignorada em qualquer via
+ * e a do OSM so em via de pedestre. Fora do corredor a parede
+ * continua valendo — casa real cruzada por via comum do OSM nao
+ * vira passagem de carro.
+ */
+const PEDESTRIAN_KINDS = new Set([
+  "footway", "path", "steps", "pedestrian", "cycleway",
+]);
+interface Corridor {
+  ax: number; az: number; bx: number; bz: number;
+  reach: number; pedestrian: boolean;
+}
+
+/** Faixa vertical do agente p/ colisão com altura (Refino 14). */
+export interface AgentBody {
+  feetY: number;
+  height: number;
+  stepMax: number;
+}
+
+export const AVATAR_BODY = (feetY: number): AgentBody => ({
+  feetY, height: AVATAR_HEIGHT, stepMax: AVATAR_STEP_MAX,
+});
+
 /** Colisão 2D círculo × footprints reais, com grade espacial. */
 export class CollisionWorld {
   private grid = new Map<string, number[]>();
   private cell = 26;
+  // Refino 13: caixa envolvente por prédio (minX, minZ, maxX, maxZ),
+  // preenchida na indexação. resolve/pointClearance/buildingAt
+  // testavam todos os vértices de todos os candidatos da célula a
+  // cada frame (o carro faz 2 círculos × até 3 passadas); com a
+  // caixa, candidato longe da parede sai em 4 comparações, sem
+  // mudar nenhum resultado (a caixa contém o footprint inteiro).
+  private boxes: number[] = [];
+  private corridors: Corridor[] = [];
+  private corridorGrid = new Map<string, number[]>();
+  /**
+   * Refino 14: colisores estáticos sólidos das peças desenhadas
+   * (árvore/poste/placa/abrigo/mobiliário/muro/grade), registrados
+   * pelos builders conforme os lotes nascem. Prédio continua aqui;
+   * o resto do mundo sólido mora no PhysicsWorld (grade 8 m).
+   */
+  readonly physics = new PhysicsWorld();
 
-  constructor(private buildings: Building[]) {
+  addStaticColliders(list: StaticCollider[] | undefined | null): number {
+    return this.physics.addColliders(list);
+  }
+
+  constructor(private buildings: Building[], roads: Road[] = []) {
     buildings.forEach((building, index) => this.indexBuilding(building, index));
+    for (const road of roads) {
+      const pedestrian = PEDESTRIAN_KINDS.has(road.kind);
+      // Derivado libera pista+calcada; OSM em beco libera o beco.
+      const reach = road.width / 2 + (pedestrian ? 0.3 : 1.5);
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const a = road.points[i];
+        const b = road.points[i + 1];
+        const index = this.corridors.length;
+        this.corridors.push({
+          ax: a[0], az: a[2], bx: b[0], bz: b[2], reach, pedestrian,
+        });
+        const c = this.cell;
+        for (let cx = Math.floor((Math.min(a[0], b[0]) - reach) / c);
+             cx <= Math.floor((Math.max(a[0], b[0]) + reach) / c); cx++) {
+          for (let cz = Math.floor((Math.min(a[2], b[2]) - reach) / c);
+               cz <= Math.floor((Math.max(a[2], b[2]) + reach) / c); cz++) {
+            const key = `${cx},${cz}`;
+            const list = this.corridorGrid.get(key) ?? [];
+            list.push(index);
+            this.corridorGrid.set(key, list);
+          }
+        }
+      }
+    }
+  }
+
+  /** true se o ponto esta num corredor publico que libera este predio. */
+  private inPublicCorridor(x: number, z: number, building: Building): boolean {
+    if (!this.corridors.length) return false;
+    const derived = building.id < 0 ||
+      (building.hSrc ?? "").includes("derivado") ||
+      building.src === "pe3d-ndsm";
+    const key = `${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`;
+    for (const index of this.corridorGrid.get(key) ?? []) {
+      const c = this.corridors[index];
+      if (!derived && !c.pedestrian) continue;
+      const dx = c.bx - c.ax;
+      const dz = c.bz - c.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const tt = Math.max(0, Math.min(1,
+        ((x - c.ax) * dx + (z - c.az) * dz) / len2));
+      const d2 = (x - c.ax - dx * tt) ** 2 + (z - c.az - dz * tt) ** 2;
+      if (d2 <= c.reach * c.reach) return true;
+    }
+    return false;
   }
 
   /**
@@ -217,6 +402,10 @@ export class CollisionWorld {
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
       }
+      this.boxes[index * 4] = minX;
+      this.boxes[index * 4 + 1] = minZ;
+      this.boxes[index * 4 + 2] = maxX;
+      this.boxes[index * 4 + 3] = maxZ;
       const pad = 3;
       for (let cx = Math.floor((minX - pad) / this.cell); cx <= Math.floor((maxX + pad) / this.cell); cx++) {
         for (let cz = Math.floor((minZ - pad) / this.cell); cz <= Math.floor((maxZ + pad) / this.cell); cz++) {
@@ -233,8 +422,17 @@ export class CollisionWorld {
     return this.grid.get(`${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`) ?? [];
   }
 
+  /** Distância do ponto à caixa do prédio (0 se dentro dela). */
+  private boxDist(index: number, x: number, z: number): number {
+    const o = index * 4;
+    const dx = Math.max(this.boxes[o] - x, 0, x - this.boxes[o + 2]);
+    const dz = Math.max(this.boxes[o + 1] - z, 0, z - this.boxes[o + 3]);
+    return Math.hypot(dx, dz);
+  }
+
   buildingAt(x: number, z: number): Building | null {
     for (const index of this.candidates(x, z)) {
+      if (this.boxDist(index, x, z) > 0) continue;
       const building = this.buildings[index];
       if (pointInPolygon(x, z, building.polygon)) return building;
     }
@@ -269,44 +467,146 @@ export class CollisionWorld {
 
   /**
    * Empurra o círculo para fora dos prédios (deslizando ao longo da
-   * parede). Retorna true se houve contato.
+   * parede). Retorna true só em impacto de verdade (penetração
+   * acima da pele de contato): raspar a parede de lado empurra de
+   * volta sem reportar batida — antes todo frame de raspão
+   * retornava true e o main cortava a velocidade do carro a 30%
+   * por frame, colando o carro na parede em vez de deslizar.
    */
-  resolve(pos: THREE.Vector3, radius: number, ignoreId?: number): boolean {
-    let hit = false;
-    for (let pass = 0; pass < 3; pass++) {
+  resolve(
+    pos: THREE.Vector3, radius: number, ignoreId?: number,
+    body?: AgentBody,
+  ): boolean {
+    return this.resolveDetailed(pos, radius, ignoreId, body).hit;
+  }
+
+  /**
+   * Como resolve(), mas devolve a normal e a profundidade do
+   * impacto mais fundo, para a resposta de velocidade deslizar
+   * (remover só a componente normal) em vez de zerar tudo.
+   * `hit` = penetração > 5 cm num passo (batida); contato raso
+   * (raspão/manobra encostada) corrige a posição com hit=false.
+   */
+  resolveDetailed(
+    pos: THREE.Vector3, radius: number, ignoreId?: number,
+    body?: AgentBody,
+  ): Contact {
+    let depth = 0;
+    let nx = 0, nz = 0;
+    let kind: Contact["kind"] = null;
+    let topY = NaN;
+    let steppable = false;
+    const agent = body ?? AVATAR_BODY(pos.y);
+    // Refino 14: prédio e peça sólida alternam na mesma solução
+    // iterativa — canto parede×poste/banco resolve sem prender
+    // nem empurrar de volta para dentro do outro obstáculo.
+    for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const index of this.candidates(pos.x, pos.z)) {
         const building = this.buildings[index];
         if (building.id === ignoreId) continue;
+        // Caixa longe: nem dentro nem encostando (resultado igual,
+        // sem varrer os vértices do footprint).
+        if (this.boxDist(index, pos.x, pos.z) > radius + 0.02) continue;
+        // Passagem publica liberada (Refino 2): derivado sobre via e
+        // footprint sobre beco nao empurram quem esta no corredor.
+        if (this.inPublicCorridor(pos.x, pos.z, building)) continue;
         const poly = building.polygon;
         let closest = { x: 0, z: 0, d2: Infinity };
+        let edge = 0;
         for (let i = 0; i < poly.length; i++) {
           const a = poly[i], b = poly[(i + 1) % poly.length];
           const c = closestOnSegment(pos.x, pos.z, a[0], a[1], b[0], b[1]);
-          if (c.d2 < closest.d2) closest = c;
+          if (c.d2 < closest.d2) { closest = c; edge = i; }
         }
         const inside = pointInPolygon(pos.x, pos.z, poly);
         const dist = Math.sqrt(closest.d2);
-        if (inside) {
-          // Sai pela parede mais próxima, para fora dela.
-          let dx = closest.x - pos.x, dz = closest.z - pos.z;
-          const len = Math.hypot(dx, dz) || 1;
-          dx /= len; dz /= len;
-          pos.x = closest.x + dx * (radius + 0.02);
-          pos.z = closest.z + dz * (radius + 0.02);
-          hit = moved = true;
-        } else if (dist < radius) {
-          let dx = pos.x - closest.x, dz = pos.z - closest.z;
-          const len = Math.hypot(dx, dz) || 1;
-          dx /= len; dz /= len;
-          pos.x = closest.x + dx * (radius + 0.02);
-          pos.z = closest.z + dz * (radius + 0.02);
-          hit = moved = true;
+        if (!inside && dist >= radius) continue;
+        // Normal para fora da parede. Centro exatamente sobre a
+        // aresta (dist ~0) usava direção zero e ficava preso nela;
+        // agora sai pela normal externa da aresta mais próxima.
+        let dx: number, dz: number;
+        if (dist < 1e-4) {
+          [dx, dz] = edgeOutward(poly, edge);
+        } else if (inside) {
+          dx = (closest.x - pos.x) / dist;
+          dz = (closest.z - pos.z) / dist;
+        } else {
+          dx = (pos.x - closest.x) / dist;
+          dz = (pos.z - closest.z) / dist;
+        }
+        const pen = inside ? dist + radius : radius - dist;
+        pos.x = closest.x + dx * (radius + 0.02);
+        pos.z = closest.z + dz * (radius + 0.02);
+        if (pen > depth) {
+          depth = pen; nx = dx; nz = dz; kind = "predio";
+          topY = building.base + building.height;
+        }
+        moved = true;
+      }
+      const statik = this.physics.resolveCircle(
+        pos, radius, agent.feetY, agent.height, agent.stepMax);
+      if (statik.steppable) steppable = true;
+      if (statik.depth > 0) {
+        moved = true;
+        if (statik.depth > depth) {
+          depth = statik.depth; nx = statik.nx; nz = statik.nz;
+          kind = statik.kind; topY = statik.topY;
         }
       }
       if (!moved) break;
     }
-    return hit;
+    return {
+      hit: depth > 0.05, nx, nz, depth, kind, topY, steppable,
+    };
+  }
+
+  /**
+   * resolve() varrido ao longo do passo (prev -> pos) em
+   * subpassos de no máximo 0,35 m: a 21,5 m/s com dt de 50 ms o
+   * carro anda 1,08 m por frame e um prédio fino (< ~2 m) era
+   * atravessado sem contato (túnel) ou o empurrão saía pelo lado
+   * errado. Devolve o impacto mais fundo do caminho; a posição
+   * final fica fora da parede, do lado de onde veio.
+   */
+  resolveSwept(
+    pos: THREE.Vector3, prevX: number, prevZ: number,
+    radius: number, ignoreId?: number, body?: AgentBody,
+  ): Contact {
+    const totalX = pos.x - prevX, totalZ = pos.z - prevZ;
+    const travel = Math.hypot(totalX, totalZ);
+    // Refino 14: subpasso <= 0,22 m (poste/placa finos também
+    // não viram túnel a 21,5 m/s com dt de 50 ms = 1,08 m/frame).
+    const steps = Math.min(16, Math.max(1, Math.ceil(travel / 0.22)));
+    if (steps === 1) {
+      return this.resolveDetailed(pos, radius, ignoreId, body);
+    }
+    let worst: Contact = {
+      hit: false, nx: 0, nz: 0, depth: 0, kind: null,
+      topY: NaN, steppable: false,
+    };
+    const endX = pos.x, endZ = pos.z;
+    for (let i = 1; i <= steps; i++) {
+      pos.x = prevX + (totalX * i) / steps;
+      pos.z = prevZ + (totalZ * i) / steps;
+      const r = this.resolveDetailed(pos, radius, ignoreId, body);
+      if (r.depth > worst.depth) worst = r;
+      // Encostou fundo: não continua atravessando o resto do
+      // passo por dentro da parede; desliza a partir daqui.
+      if (r.depth > 0.05 && i < steps) {
+        const restX = endX - pos.x, restZ = endZ - pos.z;
+        const along = restX * r.nx + restZ * r.nz;
+        if (along < 0) {
+          pos.x += restX - along * r.nx;
+          pos.z += restZ - along * r.nz;
+          const again = this.resolveDetailed(pos, radius, ignoreId, body);
+          if (again.depth > worst.depth) worst = again;
+        }
+        break;
+      }
+    }
+    worst.hit = worst.depth > 0.05;
+    return worst;
   }
 
   // Ponto interior mais folgado de cada planta (cache por referência):
@@ -343,9 +643,8 @@ export class CollisionWorld {
     // sem empurrar o avatar para fora da parede oposta.
     const eff = Math.min(margin, Math.max(0.05, room.r * 0.92));
     const inside = pointInPolygon(pos.x, pos.z, polygon);
-    if (inside && distToPolygon(pos.x, pos.z, polygon) >= eff) return;
-    // Empurra ao longo da normal interna da aresta mais próxima
-    // (paralela à parede), não em direção ao centroide.
+    const dist = distToPolygon(pos.x, pos.z, polygon);
+    if (inside && dist >= eff) return;
     let closest = { x: 0, z: 0, d2: Infinity };
     let edge = 0;
     for (let i = 0; i < polygon.length; i++) {
@@ -354,19 +653,667 @@ export class CollisionWorld {
       if (c.d2 < closest.d2) { closest = c; edge = i; }
     }
     const [ox, oz] = edgeOutward(polygon, edge);
+    const valid = (x: number, z: number, minClear: number): boolean =>
+      pointInPolygon(x, z, polygon) &&
+      distToPolygon(x, z, polygon) >= minClear;
+    if (inside) {
+      // Refino 13: empurra só o que falta ao longo da normal
+      // interna, a partir da posição atual. Antes a posição era
+      // reescrita para o ponto mais próximo da aresta + margem:
+      // num canto côncavo o ponto mais próximo saltava de parede
+      // e o avatar teleportava de lado ao raspar o canto.
+      let dx = pos.x - closest.x, dz = pos.z - closest.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-4) { dx = -ox; dz = -oz; }
+      else { dx /= len; dz /= len; }
+      const push = eff - dist;
+      const nx = pos.x + dx * push, nz = pos.z + dz * push;
+      if (valid(nx, nz, eff * 0.75)) { pos.x = nx; pos.z = nz; return; }
+      // Canto apertado: tenta margens menores antes de desistir.
+      for (const frac of [0.7, 0.45, 0.25]) {
+        const tx = pos.x + dx * push * frac;
+        const tz = pos.z + dz * push * frac;
+        if (valid(tx, tz, eff * frac * 0.7)) { pos.x = tx; pos.z = tz; return; }
+      }
+      // Último recurso sem salto: anda em direção ao ponto mais
+      // folgado só até caber (não pula direto para o centro).
+      for (const frac of [0.25, 0.5, 0.75, 1]) {
+        const tx = pos.x + (room.x - pos.x) * frac;
+        const tz = pos.z + (room.z - pos.z) * frac;
+        if (valid(tx, tz, eff * 0.6)) { pos.x = tx; pos.z = tz; return; }
+      }
+      pos.x = room.x;
+      pos.z = room.z;
+      return;
+    }
+    // Fora da planta (passo atravessou a parede): volta para
+    // dentro pela aresta mais próxima, com a margem efetiva.
     const nx = closest.x - ox * eff;
     const nz = closest.z - oz * eff;
-    if (pointInPolygon(nx, nz, polygon) &&
-        distToPolygon(nx, nz, polygon) >= eff * 0.75) {
+    if (valid(nx, nz, eff * 0.75)) {
       pos.x = nx;
       pos.z = nz;
     } else {
-      // Planta côncava/estreita onde o empurrão cai fora: pousa no
-      // ponto interior mais folgado em vez de atravessar a parede.
       pos.x = room.x;
       pos.z = room.z;
     }
   }
+
+  /**
+   * Refino 9 — folga assinada até a parede mais próxima (m):
+   * positiva fora, negativa dentro de footprint, limitada a
+   * `maxDist`. Corredor público liberado não conta como parede
+   * (mesma regra do resolve). É a medida que faltava para não
+   * nascer/sair espremido entre parede e carro: resolve() só
+   * empurra para fora de um prédio por vez e o empurrão seguinte
+   * (carro) devolvia o avatar para dentro da parede.
+   */
+  pointClearance(x: number, z: number, maxDist = 4): number {
+    let best = maxDist;
+    const seen = new Set<number>();
+    const cx = Math.floor(x / this.cell);
+    const cz = Math.floor(z / this.cell);
+    // Células vizinhas: footprint a até ~3 m pode não estar
+    // indexado na célula do ponto (pad de indexação é 3 m).
+    for (let gx = cx - 1; gx <= cx + 1; gx++) {
+      for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        for (const index of this.grid.get(`${gx},${gz}`) ?? []) {
+          if (seen.has(index)) continue;
+          seen.add(index);
+          // Caixa já mais longe que a melhor folga: o footprint
+          // inteiro está ainda mais longe (ou o ponto está dentro
+          // da caixa, distância 0, e aí mede de verdade).
+          if (best > 0 && this.boxDist(index, x, z) >= best) continue;
+          const building = this.buildings[index];
+          if (this.inPublicCorridor(x, z, building)) continue;
+          const poly = building.polygon;
+          let d2 = Infinity;
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length];
+            const c = closestOnSegment(x, z, a[0], a[1], b[0], b[1]);
+            if (c.d2 < d2) d2 = c.d2;
+          }
+          const dist = Math.sqrt(d2);
+          const signed = pointInPolygon(x, z, poly) ? -dist : dist;
+          if (signed < best) best = signed;
+        }
+      }
+    }
+    // Refino 14: peça sólida (poste/banco/abrigo/muro) também
+    // conta na folga de spawn/saída — nascer dentro do banco
+    // era o mesmo defeito de nascer dentro da parede.
+    if (best > 0) {
+      const statik = this.physics.clearance(
+        x, z, NaN, 0, 0, Math.min(best, maxDist));
+      // feetY NaN: toda peça conta (spawn é no chão).
+      if (statik < best) best = statik;
+    }
+    return best;
+  }
+
+  /**
+   * Linha de vista física: prédio ou peça sólida alta no caminho
+   * bloqueia (prompt de porta não aparece através de muro/abrigo).
+   */
+  hasLineOfSight(
+    x1: number, z1: number, x2: number, z2: number,
+  ): boolean {
+    const dist = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.ceil(dist / 0.6));
+    for (let i = 1; i < steps; i++) {
+      const tt = i / steps;
+      if (dist * tt < 0.5 || dist * (1 - tt) < 0.8) continue;
+      if (this.buildingAt(x1 + (x2 - x1) * tt, z1 + (z2 - z1) * tt)) {
+        return false;
+      }
+    }
+    return !this.physics.segmentBlocked(
+      x1, z1, x2, z2, NaN, 0, 0, 0.25);
+  }
+
+  /**
+   * Folga do footprint inteiro do carro (OBB amostrado no
+   * perímetro, passo ~0,35 m) até a parede mais próxima.
+   * Os dois círculos de colisão do main (r=0,85 em z=±0,95)
+   * alcançam só z=±1,80: o canto traseiro (z=-1,99, x=±0,88)
+   * penetrava a parede com os círculos livres — o carro
+   * nascia diagonal com a traseira na parede.
+   */
+  carFootprintClearance(
+    x: number, z: number, yaw: number,
+    halfWidth = CAR_HALF_WIDTH, halfLength = CAR_HALF_LENGTH,
+  ): number {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw); // eixo local +x
+    let best = Infinity;
+    const sample = (lx: number, lz: number): void => {
+      const c = this.pointClearance(
+        x + rx * lx + fx * lz, z + rz * lx + fz * lz, 3,
+      );
+      if (c < best) best = c;
+    };
+    const stepL = 0.35, stepW = 0.35;
+    for (let lz = -halfLength; lz <= halfLength + 0.001; lz += stepL) {
+      sample(-halfWidth, Math.min(lz, halfLength));
+      sample(halfWidth, Math.min(lz, halfLength));
+    }
+    for (let lx = -halfWidth; lx <= halfWidth + 0.001; lx += stepW) {
+      sample(Math.min(lx, halfWidth), -halfLength);
+      sample(Math.min(lx, halfWidth), halfLength);
+    }
+    sample(0, 0);
+    return best;
+  }
+}
+
+/**
+ * Refino 13 — dinâmica do carro e suavização de câmera como
+ * funções puras (sem alocação por frame), para o main adotar
+ * sem reescrever o laço. O modelo atual do main é o mesmo
+ * bicicleta + aderência lateral; o que muda aqui é a credibilidade
+ * do comando:
+ * - pedal com curso: teclado/botão binário vira rampa de
+ *   aceleração (~0,16 s até o fundo, solta em ~0,09 s) em vez de
+ *   salto 0 -> 7 m/s² num frame (tranco na saída e no cluster);
+ * - freio com rampa rápida e ré com engate: S freia até parar,
+ *   segura ~0,22 s parado e só então a ré traciona (antes a ré
+ *   entrava a 0,4 m/s ainda andando para a frente);
+ * - arrasto aerodinâmico + resistência ao rolamento separados do
+ *   freio-motor, teto pela curva de potência (sem parede dura);
+ * - esterço com velocidade de volante limitada e retorno mais
+ *   rápido que a entrada, teto caindo com a velocidade;
+ * - ladeira opcional (grade = subida ao longo da frente, em
+ *   fração): o carro segura no freio, desce solto devagar e
+ *   precisa de mais acelerador subindo — sem inventar dado, quem
+ *   chama passa a inclinação que já mede nas rodas.
+ * Integração pendente no main (arquivo fora do escopo desta
+ * frente): trocar o bloco de aceleração/esterço por
+ * stepCarDynamics e a resposta de colisão por resolveSwept +
+ * slideVelocity; até lá estes helpers são exercitados só pela
+ * auditoria numérica, sem efeito no jogo.
+ */
+export interface CarDynamicsState {
+  /** Velocidade ao longo da frente (m/s; negativa = ré). */
+  fwdSpeed: number;
+  /** Velocidade lateral (m/s), amortecida pela aderência. */
+  latSpeed: number;
+  /** Ângulo das rodas dianteiras (rad). */
+  steer: number;
+  /** Curso atual dos pedais (0..1), já com rampa. */
+  gasPedal: number;
+  brakePedal: number;
+  /** Tempo parado com freio pressionado, p/ engate da ré (s). */
+  reverseDwell: number;
+  /** Aceleração longitudinal do último passo (m/s²), p/ peso. */
+  accel: number;
+  /** Dano visual contido acumulado 0..1 (sem gore). */
+  damage: number;
+}
+
+export interface CarDynamicsInput {
+  /** 0..1 (teclado/botão = 1, joystick analógico = parcial). */
+  gas: number;
+  brake: number;
+  /** -1 esquerda .. 1 direita. */
+  steer: number;
+  handbrake: boolean;
+  /** Subida ao longo da frente (0,1 = 10%); 0 = plano. */
+  grade?: number;
+  /** Atrito da superfície sob as rodas (Refino 14). */
+  surfaceMu?: number;
+  /** Resistência ao rolamento da superfície (fração de g). */
+  rolling?: number;
+}
+
+export function createCarDynamicsState(): CarDynamicsState {
+  return {
+    fwdSpeed: 0, latSpeed: 0, steer: 0,
+    gasPedal: 0, brakePedal: 0, reverseDwell: 0, accel: 0, damage: 0,
+  };
+}
+
+const clampNum = (v: number, lo: number, hi: number): number =>
+  Math.max(lo, Math.min(hi, v));
+
+/** Avança um passo; devolve a taxa de giro do carro (rad/s). */
+export function stepCarDynamics(
+  state: CarDynamicsState, input: CarDynamicsInput, dtRaw: number,
+): number {
+  const dt = clampNum(dtRaw, 0, 0.05);
+  if (dt <= 0) return 0;
+  const gasIn = clampNum(input.gas, 0, 1);
+  const brakeIn = clampNum(input.brake, 0, 1);
+  // Curso do pedal: pisar é mais lento que soltar no acelerador;
+  // no freio os dois são rápidos (emergência não espera rampa).
+  const ramp = (cur: number, target: number, up: number, down: number) =>
+    cur + clampNum(target - cur, -down * dt, up * dt);
+  state.gasPedal = ramp(state.gasPedal, gasIn, 6.2, 11);
+  state.brakePedal = ramp(state.brakePedal, brakeIn, 14, 16);
+  const grade = clampNum(input.grade ?? 0, -0.35, 0.35);
+  // Refino 14: o pneu só entrega o atrito que a superfície tem.
+  // Freio/aceleração/curva saturam em mu*g: na lama/areia o
+  // carro escorrega e a frenagem alonga, no asfalto morde.
+  const mu = clampNum(input.surfaceMu ?? 0.75, 0.12, 0.95);
+  const gripAccel = mu * 9.81;
+  const prevSpeed = state.fwdSpeed;
+  const gravityAlong = -9.81 * grade / Math.sqrt(1 + grade * grade);
+  let v = state.fwdSpeed;
+  if (input.handbrake) {
+    const decel = Math.min(12.5, gripAccel * 1.25) * dt;
+    v = Math.abs(v) <= decel ? 0 : v - Math.sign(v) * decel;
+    state.reverseDwell = 0;
+  } else if (state.brakePedal > 0.03 && v > 0.35) {
+    // Freio de serviço: forte, sem travar de uma vez.
+    v = Math.max(0, v - Math.min(
+      10.5 * state.brakePedal + 0.4, gripAccel) * dt);
+    state.reverseDwell = 0;
+  } else if (state.brakePedal > 0.03) {
+    // Parado (ou quase) com freio: primeiro segura, depois ré.
+    if (v > 0) v = Math.max(0, v - 6 * dt);
+    state.reverseDwell += dt;
+    if (state.reverseDwell > 0.22) {
+      const reverseAccel = 3.6 * state.brakePedal *
+        Math.max(0.25, 1 - Math.abs(v) / 7.5);
+      v = Math.max(-6.5, v - reverseAccel * dt);
+    } else if (Math.abs(v) < 0.05) {
+      v = 0; // segurado pelo freio, nem a ladeira arrasta
+    }
+  } else {
+    state.reverseDwell = 0;
+    if (state.gasPedal > 0.02) {
+      // Curva de potência do hatch: forte na saída, murcha no
+      // topo; teto prático ~21 m/s pelo equilíbrio com o arrasto.
+      const engine = Math.min(
+        7.4 * state.gasPedal *
+          Math.max(0.18, 1 - Math.max(0, v) / 30),
+        gripAccel * 0.92);
+      v += engine * dt;
+    }
+    // Freio-motor + rolamento + arrasto ao soltar tudo; com
+    // acelerador, só rolamento/arrasto (sem freio-motor junto).
+    // Freio-motor some perto de parado (embreagem/creep): sem
+    // isso o carro solto numa ladeira ficava pregado a -0,4 m/s.
+    const engineBrake = state.gasPedal > 0.02 ? 0
+      : 0.85 * Math.min(1, Math.abs(v) / 1.5);
+    const drag = engineBrake +
+      (input.rolling ?? 0.012) * 9.81 + 0.0048 * v * Math.abs(v);
+    const decel = drag * dt;
+    v = Math.abs(v) <= decel && state.gasPedal <= 0.02 && grade === 0
+      ? 0 : v - Math.sign(v) * Math.min(Math.abs(v), decel);
+  }
+  // Ladeira age sempre, menos com o freio segurando parado.
+  const heldByBrake = state.brakePedal > 0.3 && Math.abs(v) < 0.05 &&
+    state.reverseDwell <= 0.22;
+  if (!heldByBrake && !input.handbrake) v += gravityAlong * dt;
+  if (state.gasPedal <= 0.02 && state.brakePedal <= 0.03 &&
+      Math.abs(v) < 0.04 && Math.abs(grade) < 0.01) v = 0;
+  state.fwdSpeed = clampNum(v, -6.5, 21.5);
+  state.accel = (state.fwdSpeed - prevSpeed) / dt;
+  // Esterço: teto cai com a velocidade; volante gira a no máximo
+  // ~2,6 rad/s de roda e autocentra mais rápido que entra.
+  const steerMax = 0.55 / (1 + (Math.abs(state.fwdSpeed) / 9) ** 2);
+  const steerTarget = -clampNum(input.steer, -1, 1) * steerMax;
+  const returning = Math.abs(steerTarget) < Math.abs(state.steer) ||
+    Math.sign(steerTarget) !== Math.sign(state.steer);
+  const rate = returning ? 11 : 6.5;
+  const wanted = state.steer +
+    (steerTarget - state.steer) * (1 - Math.exp(-dt * rate));
+  state.steer += clampNum(wanted - state.steer, -2.6 * dt, 2.6 * dt);
+  // Aderência lateral proporcional ao atrito: superfície solta
+  // segura menos a traseira (desliza), freio de mão solta mais.
+  const latGrip = input.handbrake ? 2.0 : 3.2 + mu * 7.1;
+  state.latSpeed *= Math.exp(-dt * latGrip);
+  if (Math.abs(state.fwdSpeed) <= 0.05) return 0;
+  let yawRate = (state.fwdSpeed / 2.45) * Math.tan(state.steer) *
+    (input.handbrake ? 1.45 : 1);
+  // Teto de aceleração lateral do pneu (mu*g): curva rápida em
+  // piso solto abre a trajetória em vez de girar como trilho.
+  const latAccelCap = gripAccel * (input.handbrake ? 0.75 : 1);
+  const maxYaw = latAccelCap / Math.max(Math.abs(state.fwdSpeed), 1);
+  yawRate = clampNum(yawRate, -maxYaw, maxYaw);
+  return yawRate;
+}
+
+/**
+ * Resposta de velocidade ao bater: remove só a componente que
+ * entra na parede (desliza ao longo dela) e amortece o resto
+ * conforme a profundidade — em vez de multiplicar tudo por 0,3,
+ * que parava o carro até raspando de leve numa esquina.
+ */
+export function slideVelocity(
+  vel: { x: number; z: number },
+  nx: number, nz: number, depth: number,
+): number {
+  // Refino 14 (correção de sinal): a normal aponta para FORA da
+  // parede, então entrar nela é dot < 0. A versão anterior testava
+  // dot > 0 e nunca removia a componente normal — o carro seguia
+  // empurrando a parede a cada frame. Devolve a velocidade de
+  // impacto normal p/ dano/sacudida contidos.
+  const into = -(vel.x * nx + vel.z * nz);
+  if (into <= 0) return 0;
+  const keep = clampNum(1 - depth * 0.5 - into * 0.012, 0.3, 0.98);
+  const tx = vel.x + into * nx, tz = vel.z + into * nz;
+  const bounce = into > 3.5 ? into * 0.08 : 0;
+  vel.x = tx * keep + nx * bounce;
+  vel.z = tz * keep + nz * bounce;
+  return into;
+}
+
+/**
+ * Transferência de peso contida (Refino 14): pitch de
+ * aceleração/freio e roll de curva, em rad, tetos pequenos —
+ * a carroceria mergulha/rola sem capotar nem virar desenho.
+ */
+export function weightTransfer(
+  accel: number, latAccel: number,
+): { pitch: number; roll: number } {
+  return {
+    pitch: clampNum(accel * 0.0045, -0.035, 0.045),
+    roll: clampNum(latAccel * 0.005, -0.04, 0.04),
+  };
+}
+
+/**
+ * Distância da câmera sem salto nem clipping: encurtar (parede
+ * entrou no caminho) é rápido para nunca atravessar a parede;
+ * alongar de volta é lento para a câmera não "pular para trás"
+ * quando a esquina libera. O lerp simétrico atual (dt*9 nos dois
+ * sentidos) faz os dois mal: demora a sair da parede e salta ao
+ * liberar. Sem overshoot em nenhum dt (fator exponencial).
+ */
+export function smoothCameraDistance(
+  current: number, target: number, dtRaw: number,
+): number {
+  const dt = clampNum(dtRaw, 0, 0.05);
+  const rate = target < current ? 22 : 2.8;
+  return current + (target - current) * (1 - Math.exp(-dt * rate));
+}
+
+/**
+ * Posição da câmera com a mesma assimetria por eixo de distância
+ * ao foco: aproxima do ponto seguro rápido quando o ponto atual
+ * está dentro de geometria (unsafe=true), senão desliza macio.
+ * Devolve a posição nova sem alocar (escreve em `out`).
+ */
+export function smoothCameraPosition(
+  out: THREE.Vector3, current: THREE.Vector3,
+  desired: THREE.Vector3, dtRaw: number, unsafe: boolean,
+): THREE.Vector3 {
+  const dt = clampNum(dtRaw, 0, 0.05);
+  if (unsafe) return out.copy(desired);
+  const k = 1 - Math.exp(-dt * 7.5);
+  out.set(
+    current.x + (desired.x - current.x) * k,
+    current.y + (desired.y - current.y) * k,
+    current.z + (desired.z - current.z) * k,
+  );
+  return out;
+}
+
+/** Meia-largura/comprimento reais do hatch (1,76 x 3,98 m). */
+export const CAR_HALF_WIDTH = 0.88;
+export const CAR_HALF_LENGTH = 1.99;
+/** Folga mínima do centro do avatar até parede/carro ao sair. */
+export const SAFE_EXIT_CLEARANCE = 0.62;
+
+export interface SafePoint {
+  x: number;
+  z: number;
+  /** Folga até a parede mais próxima no ponto escolhido. */
+  clearance: number;
+  /** true se clearance >= SAFE_EXIT_CLEARANCE (sem clipping). */
+  safe: boolean;
+}
+
+/**
+ * Ponto livre mais perto de (x,z) com folga de verdade:
+ * amostra anéis ao redor e só aceita ponto com
+ * clearance >= minClearance e fora dos círculos `avoid`
+ * (raio já incluindo a margem do avatar). Sem ponto seguro no
+ * raio, devolve o de maior folga (safe=false) em vez de um
+ * ponto dentro da parede.
+ */
+export function findSafePointNear(
+  collision: CollisionWorld, x: number, z: number,
+  options: {
+    minClearance?: number;
+    searchRadius?: number;
+    avoid?: { x: number; z: number; radius: number }[];
+  } = {},
+): SafePoint {
+  const minClearance = options.minClearance ?? SAFE_EXIT_CLEARANCE;
+  const searchRadius = options.searchRadius ?? 9;
+  const avoid = options.avoid ?? [];
+  let bestSafe: (SafePoint & { score: number }) | null = null;
+  let bestAny: (SafePoint & { score: number }) | null = null;
+  const consider = (px: number, pz: number): void => {
+    for (const a of avoid) {
+      if (Math.hypot(px - a.x, pz - a.z) < a.radius) return;
+    }
+    const clearance = collision.pointClearance(px, pz);
+    const dist = Math.hypot(px - x, pz - z);
+    const score = dist - Math.min(clearance, 1.4) * 0.3;
+    if (!bestAny || clearance > bestAny.clearance + 0.05 ||
+        (clearance >= bestAny.clearance - 0.05 && score < bestAny.score)) {
+      bestAny = { x: px, z: pz, clearance, safe: clearance >= minClearance, score };
+    }
+    if (clearance >= minClearance &&
+        (!bestSafe || score < bestSafe.score)) {
+      bestSafe = { x: px, z: pz, clearance, safe: true, score };
+    }
+  };
+  consider(x, z);
+  for (let r = 0.5; r <= searchRadius; r += 0.5) {
+    const steps = Math.max(12, Math.round(r * 8));
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      consider(x + Math.cos(a) * r, z + Math.sin(a) * r);
+    }
+    // Achou seguro perto: anéis seguintes só pioram a distância.
+    const found = bestSafe as (SafePoint & { score: number }) | null;
+    if (found && r > Math.hypot(found.x - x, found.z - z) + 1) break;
+  }
+  const chosen = bestSafe ?? bestAny ?? { x, z, clearance: -Infinity, safe: false };
+  return { x: chosen.x, z: chosen.z, clearance: chosen.clearance, safe: chosen.safe };
+}
+
+/**
+ * Ponto de saída do carro: prefere a lateral do motorista
+ * (+x local), depois a outra lateral, frente e traseira —
+ * sempre fora do footprint expandido e com folga >= 0,62 m
+ * até a parede. Substitui o "2,2 m para o lado + resolve"
+ * que espremia o avatar entre parede e lataria.
+ */
+export function findCarExitPoint(
+  collision: CollisionWorld, carX: number, carZ: number, yaw: number,
+): SafePoint {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  let bestSafe: (SafePoint & { score: number }) | null = null;
+  let bestAny: (SafePoint & { score: number }) | null = null;
+  const consider = (lx: number, lz: number, preference: number): void => {
+    const px = carX + rx * lx + fx * lz;
+    const pz = carZ + rz * lx + fz * lz;
+    const clearance = collision.pointClearance(px, pz);
+    const score = preference - Math.min(clearance, 1.4) * 0.35;
+    if (!bestAny || clearance > bestAny.clearance + 0.05 ||
+        (clearance >= bestAny.clearance - 0.05 && score < bestAny.score)) {
+      bestAny = {
+        x: px, z: pz, clearance,
+        safe: clearance >= SAFE_EXIT_CLEARANCE, score,
+      };
+    }
+    if (clearance >= SAFE_EXIT_CLEARANCE &&
+        (!bestSafe || score < bestSafe.score)) {
+      bestSafe = { x: px, z: pz, clearance, safe: true, score };
+    }
+  };
+  for (const side of [1, -1]) {
+    for (const lateral of [1.45, 1.7, 2.0, 2.35, 2.75, 3.2]) {
+      for (const lz of [-1.6, -1.1, -0.55, 0, 0.55, 1.1, 1.6]) {
+        consider(
+          side * lateral, lz,
+          (side > 0 ? 0 : 1.2) + (lateral - 1.45) * 0.8 + Math.abs(lz) * 0.12,
+        );
+      }
+    }
+  }
+  for (const end of [1, -1]) {
+    for (const longitudinal of [2.55, 2.95, 3.4]) {
+      for (const lx of [-0.7, 0, 0.7]) {
+        consider(
+          lx, end * longitudinal,
+          2.4 + (longitudinal - 2.55) * 0.8 + Math.abs(lx) * 0.2,
+        );
+      }
+    }
+  }
+  const chosen = bestSafe ?? bestAny!;
+  return { x: chosen.x, z: chosen.z, clearance: chosen.clearance, safe: chosen.safe };
+}
+
+/** Segmento de via para o spawn do carro (forma do main). */
+export interface CarSpawnSegment {
+  ax: number; az: number; bx: number; bz: number;
+  /** Meia-largura da via. */
+  half: number;
+  pedestrian?: boolean;
+}
+
+export interface CarSpawnPose {
+  x: number;
+  z: number;
+  yaw: number;
+  /** Folga do footprint inteiro até a parede mais próxima. */
+  footprintClearance: number;
+  /** Ponto de saída seguro junto a esta pose. */
+  exit: SafePoint;
+  /**
+   * Refino 16 (P0): folga do corredor de saída — footprint
+   * deslocado ±2,8/±5,2 m ao longo do yaw. Pose "segura" sem
+   * corredor era o carro diagonal preso: ré/frente batiam na
+   * parede/calçada mesmo com o footprint parado livre.
+   */
+  driveClearance: number;
+  /** Folga à frente (interior nasce olhando p/ rua, não parede). */
+  forwardClearance: number;
+  /** true se footprint >= 0,35 m e saída segura existem. */
+  safe: boolean;
+}
+
+/**
+ * Pose de spawn do carro íntegra: testa segmentos de via perto
+ * do alvo (projeção, deslocamentos ao longo da rua, faixas e
+ * os dois sentidos) e só aceita pose com o footprint inteiro
+ * a >= 0,35 m de qualquer parede E ponto de saída seguro.
+ * Sem pose segura, devolve a de maior folga (safe=false) para
+ * o main aplicar o resolve de círculos como último recurso —
+ * nunca a primeira pose diagonal com a traseira na parede.
+ */
+export function findSafeCarSpawn(
+  collision: CollisionWorld,
+  segments: CarSpawnSegment[],
+  targetX: number, targetZ: number,
+  faceX: number, faceZ: number,
+): CarSpawnPose | null {
+  const usable = segments
+    // Refino 37: surfaceSegments são subdivididos a cada ≤6 m
+    // (roadGradePoints); exigir segmento ≥14 m zerava TODAS as
+    // poses e o carro nunca vinha no teleporte (4.882 m na
+    // Encruzilhada). Basta o footprint caber no trecho (≥5 m);
+    // corredor/saída são medidos além do segmento.
+    .filter((s) => !s.pedestrian && s.half >= 2.1 &&
+      Math.hypot(s.bx - s.ax, s.bz - s.az) >= 5)
+    .map((s) => {
+      const dx = s.bx - s.ax, dz = s.bz - s.az;
+      const len2 = dx * dx + dz * dz || 1;
+      const t = THREE.MathUtils.clamp(
+        ((targetX - s.ax) * dx + (targetZ - s.az) * dz) / len2, 0, 1,
+      );
+      const px = s.ax + dx * t, pz = s.az + dz * t;
+      return { s, t, dist: Math.hypot(px - targetX, pz - targetZ) };
+    })
+    // Via larga e longa ganha do beco diagonal do cruzamento:
+    // ordenar só por distância escolhia o segmento curto torto
+    // dos Quatro Cantos (carro diagonal entre parede/calçada).
+    .sort((a, b) => (a.dist - Math.min(a.s.half, 5) * 2.2) -
+      (b.dist - Math.min(b.s.half, 5) * 2.2))
+    .slice(0, 14);
+  let bestSafe: (CarSpawnPose & { score: number }) | null = null;
+  let bestAny: (CarSpawnPose & { score: number }) | null = null;
+  for (const { s, t: t0 } of usable) {
+    const ux = (s.bx - s.ax) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1);
+    const uz = (s.bz - s.az) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1);
+    const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+    const projX = s.ax + ux * len * t0;
+    const projZ = s.az + uz * len * t0;
+    // Sentido preferido: frente voltada para o ponto de referência.
+    const facing = ux * (faceX - projX) + uz * (faceZ - projZ) < 0 ? -1 : 1;
+    const dirX = ux * facing, dirZ = uz * facing;
+    const lanePref = Math.min(s.half * 0.45, 1.7, Math.max(0, s.half - 0.95));
+    // Direita do sentido de marcha (frente +z local, direita = -x).
+    const rightX = -dirZ, rightZ = dirX;
+    for (const flip of [false, true]) {
+      const yaw = Math.atan2(dirX, dirZ) + (flip ? Math.PI : 0);
+      const laneSign = flip ? -1 : 1;
+      for (const offset of [0, 2.5, -2.5, 5, -5, 8.5, -8.5]) {
+        const baseX = projX + dirX * offset;
+        const baseZ = projZ + dirZ * offset;
+        const along = (baseX - s.ax) * ux + (baseZ - s.az) * uz;
+        if (along < 2.3 || along > len - 2.3) continue;
+        for (const lane of [lanePref, lanePref * 0.55, 0, -lanePref * 0.55]) {
+          // Footprint inteiro dentro da pista (nunca sobre a
+          // calçada): |faixa| + meia-largura do carro <= meia-via.
+          if (Math.abs(lane) + 0.95 > s.half + 0.05) continue;
+          const x = baseX + rightX * lane * laneSign;
+          const z = baseZ + rightZ * lane * laneSign;
+          const footprintClearance = collision.carFootprintClearance(x, z, yaw);
+          if (footprintClearance < 0.12) continue;
+          // Corredor de saída frente/ré + frente livre p/ o
+          // interior não nascer de frente p/ parede.
+          const fx = Math.sin(yaw), fz = Math.cos(yaw);
+          let driveClearance = footprintClearance;
+          let forwardClearance = Infinity;
+          for (const shift of [2.8, 5.2, -2.8, -5.2]) {
+            const c = collision.carFootprintClearance(
+              x + fx * shift, z + fz * shift, yaw);
+            driveClearance = Math.min(driveClearance, c);
+            if (shift > 0) forwardClearance = Math.min(forwardClearance, c);
+          }
+          const score = Math.hypot(x - targetX, z - targetZ) +
+            Math.abs(lane - lanePref) * 1.5 + (flip ? 6 : 0) +
+            Math.abs(offset) * 0.15 -
+            Math.min(footprintClearance, 1.2) * 0.4 -
+            Math.min(driveClearance, 1) * 2.5 -
+            Math.min(s.half, 5) * 0.8;
+          if (footprintClearance >= 0.35 && driveClearance >= 0.22 &&
+              forwardClearance >= 0.3) {
+            const exit = findCarExitPoint(collision, x, z, yaw);
+            if (exit.safe && (!bestSafe || score < bestSafe.score)) {
+              bestSafe = {
+                x, z, yaw, footprintClearance, exit, safe: true, score,
+                driveClearance, forwardClearance,
+              };
+            }
+          }
+          const anyScore = score - driveClearance * 6;
+          if (!bestAny || anyScore < bestAny.score) {
+            bestAny = {
+              x, z, yaw, footprintClearance,
+              exit: findCarExitPoint(collision, x, z, yaw),
+              safe: false, score: anyScore,
+              driveClearance, forwardClearance,
+            };
+          }
+        }
+      }
+    }
+  }
+  const chosen = bestSafe ?? bestAny;
+  if (!chosen) return null;
+  const { score: _score, ...pose } = chosen;
+  void _score;
+  return pose;
 }
 
 /**
@@ -394,7 +1341,6 @@ export function buildEnterables(
   roads: Road[],
   heightAt: (x: number, z: number) => number,
 ): Enterable[] {
-  void heightAt;
   // Grade espacial dos segmentos de rua (célula 40 m) para consultar só
   // os trechos perto de cada prédio.
   const CELL = 40;
@@ -524,12 +1470,69 @@ export function buildEnterables(
         roadDist: Infinity, facing: 0, score: Infinity,
       };
     }
+    // Soleira = piso do interior (base+0,16, mesmo do
+    // buildInterior); rua medida 0,7 m fora da fachada.
+    const physics = doorPhysics(
+      base + 0.16,
+      heightAt(best.x + best.ox * 0.7, best.z + best.oz * 0.7) + 0.42,
+      true,
+    );
     result.push({
       place, building, polygon, base, height,
       door: new THREE.Vector3(best.x + best.ox * 0.7, base, best.z + best.oz * 0.7),
       facade: [best.x, best.z],
       outward: [best.ox, best.oz],
       kind: interiorKind(place),
+      physics,
+      // Refino 15: tipologia pública só com POI+planta fortes,
+      // porta voltada à rua comprovada e soleira transponível.
+      publicInterior: assessPublicInterior({
+        place, polygon,
+        facade: [best.x, best.z],
+        outward: [best.ox, best.oz],
+        roadDistance: best.roadDist,
+        roadFacing: best.facing,
+        physics,
+      }),
+      commerceInterior: assessCommerceInterior({
+        place, polygon,
+        facade: [best.x, best.z],
+        outward: [best.ox, best.oz],
+        roadDistance: best.roadDist,
+        roadFacing: best.facing,
+        steppable: physics.steppable,
+      }),
+      historic: ((): HistoricInteriorAssessment | null => {
+        const kind = classifyHistoricPlace(place);
+        if (!kind) return null;
+        let twice = 0;
+        for (let i = 0; i < polygon.length; i++) {
+          const [x, z] = polygon[i];
+          const [x2, z2] = polygon[(i + 1) % polygon.length];
+          twice += x * z2 - x2 * z;
+        }
+        const ux = -best.ox, uz = -best.oz;
+        const vx = -uz, vz = ux;
+        let depth = 0, vMin = Infinity, vMax = -Infinity;
+        for (const [x, z] of polygon) {
+          const du = (x - best.x) * ux + (z - best.z) * uz;
+          const dv = (x - best.x) * vx + (z - best.z) * vz;
+          depth = Math.max(depth, du);
+          vMin = Math.min(vMin, dv);
+          vMax = Math.max(vMax, dv);
+        }
+        return assessHistoricInterior({
+          kind,
+          areaM2: Math.abs(twice) / 2,
+          depthM: depth,
+          widthM: vMax - vMin,
+          poiDistanceM: pointInPolygon(place.x, place.z, polygon)
+            ? 0
+            : Math.hypot(place.x - best.x, place.z - best.z),
+          roadFacing: best.facing,
+          steppable: physics.steppable,
+        });
+      })(),
     });
   }
   return result;
@@ -670,15 +1673,51 @@ export function createSign(name: string): THREE.Mesh {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  // Refino 50: DoubleSide espelhava o letreiro visto de trás
+  // (Mercado de dentro). Duas faces FrontSide costas com costas:
+  // legível dos dois lados, nunca espelhado.
+  const signMat = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, side: THREE.FrontSide });
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, twoLines ? 0.93 : 0.64),
-    new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide }),
-  );
+    new THREE.PlaneGeometry(3.4, twoLines ? 0.93 : 0.64), signMat);
+  const back = new THREE.Mesh(mesh.geometry, signMat);
+  back.rotation.y = Math.PI;
+  back.position.z = -0.02;
+  mesh.add(back);
   return mesh;
 }
 
 const mat = (color: number, roughness = 0.8) =>
   new THREE.MeshStandardMaterial({ color, roughness });
+
+/**
+ * Refino 12 (partes separadas): posiciona uma geometria para
+ * fusão e funde peças estáticas do mesmo material num mesh só
+ * (detalhe novo sem explodir draw calls; rodas/volante/mãos
+ * continuam separados porque giram).
+ */
+function placedGeo(
+  geo: THREE.BufferGeometry, x: number, y: number, z: number,
+  rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1,
+): THREE.BufferGeometry {
+  geo.applyMatrix4(new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(sx, sy, sz),
+  ));
+  return geo;
+}
+
+function fusedMesh(
+  geos: THREE.BufferGeometry[], material: THREE.Material,
+): THREE.Mesh {
+  // Normaliza indexado/não-indexado (mergeGeometries exige
+  // consistência; ExtrudeGeometry é não-indexada).
+  const normalized = geos.some((g) => !g.index)
+    ? geos.map((g) => (g.index ? g.toNonIndexed() : g))
+    : geos;
+  return new THREE.Mesh(mergeGeometries(normalized, false)!, material);
+}
 
 export interface Avatar {
   group: THREE.Group;
@@ -834,6 +1873,7 @@ function pocketTexture(): THREE.CanvasTexture {
 export function createAvatar(style: AvatarStyle = {}): Avatar {
   const hero = style.hero ?? false;
   const group = new THREE.Group();
+  group.add(contactShadow(1.02, 1.10, 0.78)); // Refino 17: núcleo menor e mais presente
   const skinColor = style.skin ?? 0x8a5638;
   const shirtColor = style.shirt ?? 0xefe9dd;
   const pantsColor = style.pants ?? 0x4a6f96;
@@ -881,6 +1921,15 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
   belt.position.y = 1.005;
   belt.scale.set(1.10, 1, 0.74);
   group.add(torso, chest, hem, collar, hips, belt);
+  // Refino 12: costura aparente na barra da camiseta.
+  const hemStitch = new THREE.Mesh(
+    new THREE.TorusGeometry(0.176, 0.0035, 6, 28),
+    mat(0xc9bda6, 0.9),
+  );
+  hemStitch.position.y = 0.992;
+  hemStitch.rotation.x = Math.PI / 2;
+  hemStitch.scale.set(1.16, 0.70, 1);
+  group.add(hemStitch);
 
   if (hero) {
     // Bolsos traseiros do jeans + braguilha/botão na frente.
@@ -1023,18 +2072,44 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
       new THREE.CylinderGeometry(0.062, 0.062, 0.025, 14), shirt,
     );
     sleeveHem.position.y = -0.175;
-    shoulder.add(deltoid, upper, sleeve, sleeveHem);
+    // Refino 12: costura na barra da manga.
+    // Refino 41: costura rente, sem anel saliente no braço.
+    const sleeveStitch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.061, 0.061, 0.004, 14, 1, true),
+      mat(0xc9bda6, 0.9),
+    );
+    sleeveStitch.position.y = -0.186;
+    shoulder.add(deltoid, upper, sleeve, sleeveHem, sleeveStitch);
     const elbow = new THREE.Group();
     elbow.position.y = -0.29;
     const forearm = new THREE.Mesh(
       new THREE.CylinderGeometry(0.044, 0.036, 0.25, 14), armSkin,
     );
     forearm.position.y = -0.125;
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.105, 0.026), skin);
-    hand.position.y = -0.30;
-    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.05, 0.024), skin);
-    fingers.position.y = -0.365;
-    elbow.add(forearm, hand, fingers);
+    // Refino 12: mão por partes fundida num mesh só (antes
+    // dois blocos): punho afunilado, palma arredondada, quatro
+    // dedos em cápsula levemente curvados e polegar lateral.
+    const handGeos: THREE.BufferGeometry[] = [
+      placedGeo(
+        new THREE.CylinderGeometry(0.034, 0.030, 0.045, 12), 0, -0.258, 0,
+      ),
+      placedGeo(
+        new THREE.SphereGeometry(1, 14, 10), 0, -0.305, 0,
+        0, 0, 0, 0.030, 0.048, 0.016,
+      ),
+    ];
+    const fingerLens = [0.034, 0.042, 0.038, 0.028];
+    fingerLens.forEach((len, i) => {
+      handGeos.push(placedGeo(
+        new THREE.CapsuleGeometry(0.0085, len, 3, 8),
+        -0.018 + i * 0.012, -0.362, 0.004, 0.28,
+      ));
+    });
+    handGeos.push(placedGeo(
+      new THREE.CapsuleGeometry(0.0095, 0.034, 3, 8),
+      -side * 0.030, -0.322, 0.010, 0.35, 0, side * 0.55,
+    ));
+    elbow.add(forearm, fusedMesh(handGeos, skin));
     if (hero && !isRight) {
       // Relógio preto no pulso esquerdo + anel prateado.
       const strap = new THREE.Mesh(
@@ -1092,7 +2167,27 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
         new THREE.CylinderGeometry(0.034, 0.032, 0.05, 12), skin,
       );
       ankle.position.y = -0.40;
-      knee.add(cuff, ankle);
+      // Refino 12: costura dupla da barra dobrada.
+      const cuffStitch = fusedMesh([
+        placedGeo(new THREE.TorusGeometry(0.0545, 0.0028, 5, 18),
+          0, -0.314, 0, Math.PI / 2),
+        placedGeo(new THREE.TorusGeometry(0.0555, 0.0028, 5, 18),
+          0, -0.372, 0, Math.PI / 2),
+      ], mat(0xc9a876, 0.9));
+      knee.add(cuff, ankle, cuffStitch);
+    } else {
+      // Barra da calça do uniforme com costura (coerente com
+      // a barra dobrada do herói, sem o avesso claro).
+      const pantsHem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.051, 0.053, 0.035, 16), pants,
+      );
+      pantsHem.position.y = -0.352;
+      const pantsStitch = new THREE.Mesh(
+        new THREE.TorusGeometry(0.0535, 0.0028, 5, 18), mat(0xc9bda6, 0.9),
+      );
+      pantsStitch.position.y = -0.366;
+      pantsStitch.rotation.x = Math.PI / 2;
+      knee.add(pantsHem, pantsStitch);
     }
     // Tênis branco de cano baixo com sola grossa e faixa lateral escura.
     // Joelho a 0,44 m do chão: a sola (centro -0,423, meia-altura 0,017)
@@ -1109,19 +2204,47 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
     );
     sole.position.set(0, -0.423, 0.05);
     knee.add(shoe, toe, heel, sole);
-    if (hero) {
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.006, 0.028, 0.13), mat(0x22242a, 0.6),
-      );
-      stripe.position.set(side * 0.048, -0.382, 0.03);
-      stripe.rotation.x = -0.25;
-      const laces = new THREE.Mesh(
-        new THREE.BoxGeometry(0.055, 0.012, 0.11), mat(0xdcd8d0, 0.8),
-      );
-      laces.position.set(0, -0.348, 0.085);
-      laces.rotation.x = 0.18;
-      knee.add(stripe, laces);
+    // Refino 12: tênis por partes (herói e atendentes, sem
+    // marca), fundido por material — 2 meshes por pé.
+    // Cinza: entressola, biqueira, contraforte, língua,
+    // cadarço genérico (4 travessas + ilhós) e costura lateral.
+    const shoeGrey = mat(0xd8d3c8, 0.8);
+    const greyGeos: THREE.BufferGeometry[] = [
+      placedGeo(new THREE.BoxGeometry(0.102, 0.014, 0.285), 0, -0.408, 0.05),
+      placedGeo(new THREE.SphereGeometry(1, 14, 10), 0, -0.394, 0.172,
+        0, 0, 0, 0.050, 0.030, 0.042), // biqueira
+      placedGeo(new THREE.BoxGeometry(0.094, 0.062, 0.020), 0, -0.376, -0.084),
+      placedGeo(new THREE.BoxGeometry(0.050, 0.010, 0.085), 0, -0.352, 0.075, 0.30),
+    ];
+    for (let i = 0; i < 4; i++) {
+      greyGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.056, 0.007, 0.013),
+        0, -0.340 - i * 0.008, 0.045 + i * 0.022,
+        0.30, i % 2 === 0 ? 0.16 : -0.16,
+      ));
     }
+    for (const lx of [-0.032, 0.032]) {
+      greyGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.012, 0.006, 0.095), lx, -0.354, 0.078, 0.30,
+      ));
+      greyGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.003, 0.004, 0.230),
+        Math.sign(lx) * 0.0515, -0.398, 0.045,
+      ));
+    }
+    knee.add(fusedMesh(greyGeos, shoeGrey));
+    // Sola com relevo: lugs rentes ao plano da sola (fundo em
+    // y local -0,44 = chão, sem afundar na marcha).
+    const lugGeos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 9; i++) {
+      for (const lx of [-0.025, 0.025]) {
+        lugGeos.push(placedGeo(
+          new THREE.BoxGeometry(0.038, 0.007, 0.016),
+          lx, -0.4365, -0.070 + i * 0.028,
+        ));
+      }
+    }
+    knee.add(fusedMesh(lugGeos, mat(0xcfccc2, 0.7)));
     hip.add(knee);
     group.add(hip);
     return { hip, knee };
@@ -1132,46 +2255,95 @@ export function createAvatar(style: AvatarStyle = {}): Avatar {
 
   let phase = 0;
   let idlePhase = Math.random() * Math.PI * 2;
-  const update = (dt: number, speed: number, grounded: boolean): void => {
+  // Refino 13: amplitude/inclinação suavizadas. Antes `moving`
+  // ligava/desligava a amplitude de uma vez ao cruzar 0,25 m/s
+  // (pop de braço/perna na saída e na parada) e o corpo não
+  // reagia a acelerar/frear/virar. Agora a amplitude persegue o
+  // alvo com amortecimento, a inclinação para a frente soma a
+  // aceleração medida e o balanço lateral soma a taxa de giro —
+  // sem mudar cadência nem assentamento dos pés.
+  let ampSmooth = 0;
+  let prevSpeed = 0;
+  let prevYaw = group.rotation.y;
+  let leanSmooth = 0;
+  let rollSmooth = 0;
+  const update = (dtRaw: number, speed: number, grounded: boolean): void => {
+    const dt = Math.min(Math.max(dtRaw, 0), 0.05);
     const moving = speed > 0.25;
     // Cadência amarrada ao comprimento do passo (como no GLB):
     // fase avança π·v/passo, sem patinar nas velocidades novas
     // (andar 2,2 m/s, correr 5,5 m/s).
     const stride = Math.min(1.9, Math.max(0.6, 0.5 + speed * 0.22));
     if (moving && grounded) phase += dt * Math.PI * speed / stride;
-    const amp = moving ? Math.min(0.75, 0.25 + speed * 0.09) : 0;
+    const ampTarget = moving ? Math.min(0.75, 0.25 + speed * 0.09) : 0;
+    ampSmooth += (ampTarget - ampSmooth) * (1 - Math.exp(-dt * 9));
+    const amp = ampSmooth;
     const swing = Math.sin(phase) * amp;
-    const lerp = Math.min(1, dt * 14);
+    const lerp = 1 - Math.exp(-dt * 14);
+    const accel = dt > 0 ? (speed - prevSpeed) / dt : 0;
+    prevSpeed = speed;
+    let yawDelta = group.rotation.y - prevYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    prevYaw = group.rotation.y;
+    const yawRate = dt > 0 ? yawDelta / dt : 0;
+    const leanTarget = moving
+      ? Math.min(0.16, speed * 0.016) +
+        Math.max(-0.06, Math.min(0.07, accel * 0.012))
+      : 0;
+    leanSmooth += (leanTarget - leanSmooth) * (1 - Math.exp(-dt * 6));
+    const rollTarget = moving
+      ? Math.max(-0.09, Math.min(0.09, -yawRate * speed * 0.012))
+      : 0;
+    rollSmooth += (rollTarget - rollSmooth) * (1 - Math.exp(-dt * 6));
     const bend = (offset: number): number =>
       grounded ? Math.max(0, -Math.sin(phase + offset)) * amp * 1.15 : 0.5;
     legL.hip.rotation.x += ((grounded ? swing : 0.5) - legL.hip.rotation.x) * lerp;
     legR.hip.rotation.x += ((grounded ? -swing : -0.35) - legR.hip.rotation.x) * lerp;
     legL.knee.rotation.x += (bend(0) - legL.knee.rotation.x) * lerp;
     legR.knee.rotation.x += (bend(Math.PI) - legR.knee.rotation.x) * lerp;
-    armL.shoulder.rotation.x += (-swing * 0.75 - armL.shoulder.rotation.x) * lerp;
-    armR.shoulder.rotation.x += (swing * 0.75 - armR.shoulder.rotation.x) * lerp;
-    const elbowBend = moving ? -0.45 - amp * 0.35 : -0.12;
-    armL.elbow.rotation.x += (elbowBend - armL.elbow.rotation.x) * lerp;
-    armR.elbow.rotation.x += (elbowBend - armR.elbow.rotation.x) * lerp;
-    const bob = moving && grounded ? Math.abs(Math.sin(phase)) * 0.04 : 0;
+    // Refino 17: braço/cotovelo defasados da perna (antes tudo
+    // no mesmo seno = rígido) e cotovelo assimétrico por fase.
+    const armSwing = Math.sin(phase - 0.55) * amp;
+    armL.shoulder.rotation.x += (-armSwing * 0.75 - armL.shoulder.rotation.x) * lerp;
+    armR.shoulder.rotation.x += (armSwing * 0.75 - armR.shoulder.rotation.x) * lerp;
+    armL.shoulder.rotation.z = 0.07 + Math.cos(phase - 0.4) * amp * 0.08;
+    armR.shoulder.rotation.z = -0.07 - Math.cos(phase - 0.4) * amp * 0.08;
+    const elbowBase = moving ? -0.45 - amp * 0.35 : -0.12;
+    const elbowLag = Math.sin(phase - 1.05) * amp * 0.3;
+    armL.elbow.rotation.x +=
+      (elbowBase - Math.max(0, elbowLag) - armL.elbow.rotation.x) * lerp;
+    armR.elbow.rotation.x +=
+      (elbowBase - Math.max(0, -elbowLag) - armR.elbow.rotation.x) * lerp;
+    const bob = grounded ? Math.abs(Math.sin(phase)) * 0.04 *
+      Math.min(1, amp / 0.4) : 0;
     torso.position.y = 1.23 + bob;
     chest.position.y = 1.47 + bob;
     headGroup.position.y = 1.545 + bob;
-    headGroup.rotation.y = moving ? Math.sin(phase) * 0.06 : 0;
-    group.rotation.z = moving ? Math.sin(phase) * 0.025 : 0;
-    group.rotation.x = moving ? Math.min(0.14, speed * 0.016) : 0;
+    headGroup.rotation.y = Math.sin(phase - 1.05) * 0.06 *
+      Math.min(1, amp / 0.4);
+    headGroup.rotation.z = Math.cos(phase - 0.35) * 0.04 *
+      Math.min(1, amp / 0.4);
+    group.rotation.z = Math.sin(phase) * 0.025 *
+      Math.min(1, amp / 0.4) + rollSmooth;
+    group.rotation.x = leanSmooth;
   };
-  const updateIdle = (dt: number): void => {
+  const updateIdle = (dtRaw: number): void => {
+    const dt = Math.min(Math.max(dtRaw, 0), 0.05);
     idlePhase += dt;
     const breath = Math.sin(idlePhase * 1.6) * 0.012;
     chest.position.y = 1.47 + breath;
     chest.scale.y = 0.60 + breath * 0.7;
     headGroup.position.y = 1.545 + breath * 0.6;
-    headGroup.rotation.y = Math.sin(idlePhase * 0.45) * 0.28;
+    // Refino 20: mesmo olhar ocasional do hero GLB no procedural
+    // (atendente/fallback), antebraço respirando fora de fase.
+    headGroup.rotation.y = Math.sin(idlePhase * 0.45) * 0.28 +
+      Math.sin(idlePhase * 0.13 + 1.7) * 0.14;
+    headGroup.rotation.x = Math.sin(idlePhase * 0.31 + 0.6) * 0.05;
     armL.shoulder.rotation.x = Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
     armR.shoulder.rotation.x = -Math.sin(idlePhase * 1.6) * 0.03 - 0.08;
-    armL.elbow.rotation.x = -0.55;
-    armR.elbow.rotation.x = -0.55;
+    armL.elbow.rotation.x = -0.55 + Math.sin(idlePhase * 0.9 + 0.8) * 0.045;
+    armR.elbow.rotation.x = -0.55 + Math.sin(idlePhase * 0.9 + 2.4) * 0.045;
     group.rotation.z = Math.sin(idlePhase * 0.8) * 0.012;
   };
   return { group, update, updateIdle };
@@ -1186,6 +2358,8 @@ export interface Car {
   steeringWheel: THREE.Group;
   /** Mãos/antebraços presos ao volante (giram junto com ele). */
   cockpitHands?: THREE.Group;
+  /** Refino 44: agulha do cluster = mesma velocidade do HUD. */
+  setSpeedKmh?: (kmh: number) => void;
 }
 
 /** Cilindro entre dois pontos (braços, colunas, alavancas). */
@@ -1265,71 +2439,82 @@ function screenTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** Quadro de instrumentos: velocímetro e conta-giros com agulhas. */
+/**
+ * Quadro de instrumentos: velocímetro e conta-giros com agulhas.
+ * Refino 8: textura 1024x384 para o plano do cluster na mesma
+ * proporção 2,667 — sem esticar. Refino 9: números sobrepostos
+ * corrigidos na causa — antes fonte 46 px num raio de 70 px,
+ * onde "200" (~80 px) não cabia na corda de 63 px entre marcas
+ * vizinhas (54°). Agora números a 78 px do centro com fonte
+ * 38 px ("200" ≈ 64 px < corda de 71 px), traços fora do anel
+ * dos números, mostradores afastados (centros 240/784) para o
+ * odômetro central não invadir os aros. Valores os mesmos de
+ * antes (nada inventado).
+ */
 function clusterTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 512; canvas.height = 208;
+  canvas.width = 1024; canvas.height = 384;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#0c0f13";
-  ctx.fillRect(0, 0, 512, 208);
+  ctx.fillRect(0, 0, 1024, 384);
   const dial = (
     cx: number, max: number, step: number, value: number,
     label: string, redFrom: number,
   ) => {
-    const cy = 104, r = 88;
-    ctx.strokeStyle = "#3c4652";
-    ctx.lineWidth = 5;
+    const cy = 192, r = 158;
+    ctx.strokeStyle = "#46525f";
+    ctx.lineWidth = 8;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     const angle = (v: number) => Math.PI * 0.75 + (v / max) * Math.PI * 1.5;
-    // Arco vermelho da faixa final.
+    // Arco vermelho da faixa final, fora do anel dos números.
     ctx.strokeStyle = "#c02418";
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(cx, cy, r - 9, angle(redFrom), angle(max)); ctx.stroke();
-    ctx.fillStyle = "#e8eef2";
-    ctx.font = "700 21px system-ui, sans-serif";
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 34, angle(redFrom), angle(max)); ctx.stroke();
+    ctx.fillStyle = "#f2f6f9";
+    ctx.font = "700 38px system-ui, sans-serif";
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     for (let v = 0; v <= max; v += step) {
       const a = angle(v);
-      const x1 = cx + Math.cos(a) * (r - 18), y1 = cy + Math.sin(a) * (r - 18);
-      const x2 = cx + Math.cos(a) * (r - 30), y2 = cy + Math.sin(a) * (r - 30);
-      ctx.strokeStyle = "#cfd8df";
-      ctx.lineWidth = 3;
+      const x1 = cx + Math.cos(a) * (r - 14), y1 = cy + Math.sin(a) * (r - 14);
+      const x2 = cx + Math.cos(a) * (r - 38), y2 = cy + Math.sin(a) * (r - 38);
+      ctx.strokeStyle = "#d7e1e8";
+      ctx.lineWidth = 6;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.fillText(String(v), cx + Math.cos(a) * (r - 50), cy + Math.sin(a) * (r - 50) + 7);
+      ctx.fillText(String(v), cx + Math.cos(a) * (r - 80), cy + Math.sin(a) * (r - 80));
     }
     // Agulha.
     const a = angle(value);
     ctx.strokeStyle = "#ffb03a";
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 11;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(a) * 16, cy - Math.sin(a) * 16);
-    ctx.lineTo(cx + Math.cos(a) * (r - 26), cy + Math.sin(a) * (r - 26));
+    ctx.moveTo(cx - Math.cos(a) * 28, cy - Math.sin(a) * 28);
+    ctx.lineTo(cx + Math.cos(a) * (r - 52), cy + Math.sin(a) * (r - 52));
     ctx.stroke();
     ctx.fillStyle = "#232a33";
-    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#8fa3b0";
-    ctx.font = "600 16px system-ui, sans-serif";
-    ctx.fillText(label, cx, cy + 48);
+    ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#a9bcc9";
+    ctx.font = "600 32px system-ui, sans-serif";
+    ctx.fillText(label, cx, cy + 98);
   };
-  dial(128, 200, 20, 38, "km/h", 170);
-  dial(384, 8, 1, 2.4, "x1000 rpm", 6);
-  // Luzes de aviso e odômetro no centro.
+  dial(240, 200, 40, 0, "km/h", 170); // agulha viva por cima (Refino 44)
+  dial(784, 8, 2, 2.4, "x1000 rpm", 6);
+  // Luzes de aviso e odômetro no centro, sem invadir os aros
+  // (aros terminam em x=398/626; odômetro ocupa ~412-612).
   ctx.fillStyle = "#7ee2a0";
-  ctx.font = "700 19px system-ui, sans-serif";
+  ctx.font = "700 36px system-ui, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("◀ ▶", 256, 66);
+  ctx.textBaseline = "middle";
+  ctx.fillText("◀ ▶", 512, 100);
   ctx.fillStyle = "#ffb03a";
-  ctx.fillText("⛽", 256, 100);
-  ctx.fillStyle = "#d7e6ee";
-  ctx.font = "600 20px system-ui, sans-serif";
-  ctx.fillText("42 318 km", 256, 150);
-  ctx.fillStyle = "#8fa3b0";
-  ctx.font = "500 16px system-ui, sans-serif";
-  // placa em branco (conceito do dono, sem número inventado)
+  ctx.fillText("⛽", 512, 172);
+  ctx.fillStyle = "#eef4f8";
+  ctx.font = "700 38px system-ui, sans-serif";
+  ctx.fillText("42 318 km", 512, 264);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   return texture;
 }
 
@@ -1363,18 +2548,40 @@ function seatTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Interior do hatch para o modo de visão interna (tecla C): painel
- * detalhado com tela central (mapa/rádio em canvas), quadro de
- * instrumentos com agulhas, volante com botões e costura, saídas de
- * ar com aletas, console com câmbio/freio de mão/porta-copos,
- * bancos com costura e apoios com hastes, painéis de porta com
- * alto-falante e maçaneta, pedais, retrovisor e quebra-sóis, além
- * dos braços do avatar no volante (direito tatuado).
- * Coordenadas locais do carro: frente +z, motorista à esquerda (x>0).
+ * Interior do hatch para o modo de visão interna (tecla C),
+ * refeito por partes no Refino 8 a partir do screenshot do A56
+ * (teto/pilar bloqueando a metade superior, cluster esticado e
+ * ilegível atrás do aro, vista estreita).
+ *
+ * Regra da refeitura: NADA acima da linha do olho no centro do
+ * quadro. Olho do main em (0,38; 1,33; -0,12), FOV vertical de
+ * 64° no retrato (topo do quadro a +27°, base a -37°). Saíram
+ * forro, longarinas, colunas B/C, alças, luz de teto,
+ * encostos, apoios de cabeça, banco traseiro, triângulos de
+ * retrovisor. Ficou só a moldura fina do para-brisa nas bordas:
+ * (Refino 12 devolveu retrovisor interno, quebra-sóis
+ * recolhidos, cinto de colo ancorado no assento e apoios de
+ * braço baixos, todos contidos fora da linha de vista.)
+ * pilares A finos em x=±0,62..0,68 (fora dos ~±16° horizontais
+ * do retrato) e travessa fina a 92% da altura do quadro.
+ * Painel baixo (tampo a ~0,94 m), cluster afastado e virado
+ * para o olho ocupando 26-41% da altura do quadro (acima da
+ * zona dos pedais do HUD), volante menor (R=0,15) e mais baixo
+ * (centro a 0,99 m; só o arco superior e as mãos a 10h/14h
+ * entram no quadro) e console contido (topo a 0,79 m).
+ *
+ * Peças estáticas do mesmo material são fundidas numa geometria
+ * só (mergeGeometries): o cockpit antigo tinha 228 meshes
+ * (costura do aro sozinha eram 44 draws). API inalterada:
+ * { group, steeringWheel, hands }, mãos filhas do volante.
+ * Coordenadas locais do carro: frente +z, motorista em x>0.
+ * No GLB (models.ts) o grupo desce 0,038 m; as folgas acima
+ * contam com isso.
  */
 export function buildCockpit(): {
   group: THREE.Group;
   steeringWheel: THREE.Group;
+  setSpeedKmh: (kmh: number) => void;
   /** Mãos/antebraços filhos do volante: acompanham steeringWheel.rotation.z. */
   hands: THREE.Group;
 } {
@@ -1388,492 +2595,618 @@ export function buildCockpit(): {
   const chrome = new THREE.MeshStandardMaterial({
     color: 0xd7dde3, roughness: 0.25, metalness: 0.9, envMapIntensity: 1.1,
   });
-  const add = (mesh: THREE.Mesh, x: number, y: number, z: number): THREE.Mesh => {
-    mesh.position.set(x, y, z);
-    group.add(mesh);
-    return mesh;
-  };
-  const box = (w: number, h: number, d: number, material: THREE.Material) =>
-    new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  const trimMat = mat(0x454b54, 0.6);
+  const eye = new THREE.Vector3(0.38, 1.33, -0.12);
 
-  // Assoalho, tapetes e pedais.
-  add(box(1.30, 0.06, 2.3, fabricDark), 0, 0.47, -0.25);
+  // Acumuladores de geometria por material: cada lista vira UM
+  // mesh no fim da construção (draw calls contados no relatório).
+  const geoDash: THREE.BufferGeometry[] = [];
+  const geoDashTop: THREE.BufferGeometry[] = [];
+  const geoFabricDark: THREE.BufferGeometry[] = [];
+  const geoFabric: THREE.BufferGeometry[] = [];
+  const geoChrome: THREE.BufferGeometry[] = [];
+  const geoTrim: THREE.BufferGeometry[] = [];
+  // Refino 12: costura aparente (painel/portas/bancos) num
+  // mesh só, fundida no fechamento dos acumuladores.
+  const geoStitch: THREE.BufferGeometry[] = [];
+  const place = (
+    geo: THREE.BufferGeometry, x: number, y: number, z: number,
+    rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1,
+  ): THREE.BufferGeometry => {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+      new THREE.Vector3(sx, sy, sz),
+    );
+    geo.applyMatrix4(m);
+    return geo;
+  };
+  const pushBox = (
+    list: THREE.BufferGeometry[],
+    w: number, h: number, d: number, x: number, y: number, z: number,
+    rx = 0, ry = 0, rz = 0,
+  ): void => {
+    list.push(place(new THREE.BoxGeometry(w, h, d), x, y, z, rx, ry, rz));
+  };
+  /** Cilindro entre dois pontos como geometria fundível. */
+  const cylGeo = (
+    from: THREE.Vector3, to: THREE.Vector3, radius: number, seg = 10,
+  ): THREE.BufferGeometry => {
+    const dir = to.clone().sub(from);
+    const geo = new THREE.CylinderGeometry(radius, radius * 0.9, dir.length(), seg);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), dir.clone().normalize(),
+    );
+    const mid = from.clone().addScaledVector(dir, 0.5);
+    geo.applyMatrix4(new THREE.Matrix4().compose(
+      mid, quat, new THREE.Vector3(1, 1, 1),
+    ));
+    return geo;
+  };
+  /** Viga fina orientada entre dois pontos (pilares A). */
+  const beamGeo = (
+    from: THREE.Vector3, to: THREE.Vector3, w: number, d: number,
+  ): THREE.BufferGeometry => {
+    const dir = to.clone().sub(from);
+    const geo = new THREE.BoxGeometry(w, dir.length(), d);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), dir.clone().normalize(),
+    );
+    const mid = from.clone().addScaledVector(dir, 0.5);
+    geo.applyMatrix4(new THREE.Matrix4().compose(
+      mid, quat, new THREE.Vector3(1, 1, 1),
+    ));
+    return geo;
+  };
+  const flush = (
+    list: THREE.BufferGeometry[], material: THREE.Material,
+    parent: THREE.Object3D = group,
+  ): void => {
+    if (!list.length) return;
+    parent.add(new THREE.Mesh(mergeGeometries(list, false)!, material));
+    list.length = 0;
+  };
+
+  // ---- Assoalho, tapetes e pedais (tudo abaixo de 0,72 m) ----
+  pushBox(geoFabricDark, 1.30, 0.05, 2.10, 0, 0.46, -0.25);
   for (const mx of [-0.38, 0.38]) {
-    add(box(0.46, 0.018, 0.62, mat(0x1d1f24, 1)), mx, 0.505, 0.18);
+    pushBox(geoTrim, 0.44, 0.016, 0.58, mx, 0.49, 0.16);
   }
-  for (const [px, pw] of [[0.30, 0.075], [0.43, 0.11], [0.56, 0.06]] as const) {
-    const pedalArm = limb(
-      new THREE.Vector3(px, 0.72, 0.62), new THREE.Vector3(px, 0.56, 0.52),
-      0.012, dashMat,
-    );
-    const pedal = add(box(pw, 0.11, 0.02, mat(0x15161a, 0.7)), px, 0.545, 0.51);
-    pedal.rotation.x = -0.5;
-    group.add(pedalArm);
-  }
-
-  // Console central: câmbio com coifa, freio de mão, porta-copos,
-  // botões e apoio de braço.
-  add(box(0.30, 0.34, 1.05, dashMat), 0, 0.66, 0.02);
-  add(box(0.26, 0.035, 0.42, dashTop), 0, 0.845, -0.34); // apoio de braço
-  const boot = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.035, 0.075, 0.11, 14), fabricDark,
-  );
-  boot.position.set(0, 0.845, 0.20);
-  group.add(boot);
-  const lever = limb(
-    new THREE.Vector3(0, 0.865, 0.20), new THREE.Vector3(0, 0.97, 0.155),
-    0.014, chrome,
-  );
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 12), dashTop);
-  knob.position.set(0, 0.98, 0.15);
-  knob.scale.set(0.9, 1.15, 0.9);
-  const knobCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.024, 0.024, 0.012, 14), chrome,
-  );
-  knobCap.position.set(0, 1.015, 0.145);
-  knobCap.rotation.x = 0.35;
-  group.add(lever, knob, knobCap);
-  // Freio de mão entre câmbio e porta-copos.
-  const handbrake = limb(
-    new THREE.Vector3(0, 0.80, -0.02), new THREE.Vector3(0, 0.90, -0.20),
-    0.021, dashMat,
-  );
-  const handbrakeGrip = limb(
-    new THREE.Vector3(0, 0.885, -0.16), new THREE.Vector3(0, 0.905, -0.23),
-    0.026, fabricDark,
-  );
-  const handbrakeButton = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.013, 0.013, 0.025, 10).rotateX(1.1), chrome,
-  );
-  handbrakeButton.position.set(0, 0.91, -0.24);
-  group.add(handbrake, handbrakeGrip, handbrakeButton);
-  for (const cz of [-0.30, -0.44]) {
-    const cup = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.042, 0.036, 0.05, 18, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: 0x17191d, roughness: 0.9, side: THREE.DoubleSide,
-      }),
-    );
-    cup.position.set(0, 0.825, cz);
-    const cupRim = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.006, 8, 20), dashTop);
-    cupRim.position.set(0, 0.85, cz);
-    cupRim.rotation.x = Math.PI / 2;
-    group.add(cup, cupRim);
-  }
-
-  // Painel: corpo, tampo inclinado com costura, saídas de ar com
-  // aletas, porta-luvas com maçaneta e botão de alerta.
-  add(box(1.32, 0.27, 0.36, dashMat), 0, 0.895, 0.58);
-  const pad = add(box(1.34, 0.052, 0.34, dashTop), 0, 1.025, 0.60);
-  pad.rotation.x = 0.16;
-  const dashStitch = add(box(1.28, 0.008, 0.012, mat(0x9a7c55, 0.8)), 0, 1.008, 0.405);
-  dashStitch.rotation.x = 0.16;
-  const vent = (vx: number, vy: number, vz: number) => {
-    const frame = add(box(0.18, 0.065, 0.025, fabricDark), vx, vy, vz);
-    frame.rotation.x = -0.1;
+  for (const [px, pw] of [[0.29, 0.07], [0.41, 0.10], [0.53, 0.055]] as const) {
+    geoDash.push(cylGeo(
+      new THREE.Vector3(px, 0.68, 0.58), new THREE.Vector3(px, 0.55, 0.50), 0.011,
+    ));
+    pushBox(geoTrim, pw, 0.10, 0.018, px, 0.535, 0.495, -0.5);
+    // Refino 12: nervuras de borracha na face do pedal.
     for (let i = 0; i < 3; i++) {
-      const slat = add(box(0.16, 0.010, 0.012, mat(0x454b54, 0.6)),
-        vx, vy - 0.018 + i * 0.018, vz - 0.014);
-      slat.rotation.x = -0.45;
+      pushBox(
+        geoFabricDark, pw * 0.8, 0.012, 0.006,
+        px, 0.503 + i * 0.032, 0.478 + i * 0.015, -0.5,
+      );
     }
-    const tab = add(box(0.03, 0.02, 0.014, chrome), vx, vy, vz - 0.018);
-    void tab;
-  };
-  for (const vx of [-0.56, -0.23, 0.23, 0.56]) vent(vx, 0.985, 0.405);
-  add(box(0.48, 0.19, 0.02, dashTop), -0.40, 0.825, 0.405); // porta-luvas (passageiro)
-  add(box(0.16, 0.022, 0.02, chrome), -0.40, 0.895, 0.398);
-  const hazard = add(box(0.045, 0.03, 0.018, new THREE.MeshStandardMaterial({
-    color: 0xb02018, emissive: 0x7c130d, emissiveIntensity: 0.5, roughness: 0.4,
-  })), 0, 0.915, 0.402);
-  void hazard;
+  }
+  // Descanso de pé esquerdo com nervuras.
+  pushBox(geoTrim, 0.09, 0.16, 0.016, 0.615, 0.54, 0.50, -0.5);
+  for (let i = 0; i < 4; i++) {
+    pushBox(geoFabricDark, 0.07, 0.012, 0.006, 0.615, 0.485 + i * 0.037, 0.472 + i * 0.018, -0.5);
+  }
 
-  // Tela central com UI em canvas (mapa/rádio) e comandos do ar.
-  // Menor e mais baixa que a anterior (0,35x0,24 em y=1,07): a
-  // borda inferior caía atrás dos chips do HUD no desktop. Com
-  // pescoço ligando ao painel, não flutua.
-  const screenTex = screenTexture();
-  const screenFrame = add(box(0.31, 0.20, 0.03, fabricDark), 0, 1.05, 0.435);
-  screenFrame.rotation.x = 0.10;
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.28, 0.17),
-    new THREE.MeshStandardMaterial({
-      map: screenTex, emissive: 0xffffff, emissiveMap: screenTex,
-      emissiveIntensity: 0.55, roughness: 0.25,
-    }),
-  );
-  screen.position.set(0, 1.052, 0.418);
-  screen.rotation.y = Math.PI;
-  screen.rotation.x = 0.10;
-  group.add(screen);
-  add(box(0.10, 0.10, 0.06, dashMat), 0, 0.93, 0.45); // pescoço da tela
-  for (const kx of [-0.115, 0, 0.115]) {
-    const dial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.033, 0.033, 0.032, 20).rotateX(Math.PI / 2),
-      dashTop,
-    );
-    dial.position.set(kx, 0.855, 0.405);
-    const dialRing = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.005, 8, 20), chrome);
-    dialRing.position.set(kx, 0.855, 0.39);
-    const dialMark = box(0.006, 0.02, 0.008, mat(0xe8eef2, 0.5));
-    dialMark.position.set(kx, 0.875, 0.387);
-    group.add(dial, dialRing, dialMark);
+  // ---- Console central contido: topo a 0,79 m, sem apoio de
+  // braço alto; câmbio, freio de mão e porta-copos baixos. ----
+  pushBox(geoDash, 0.28, 0.30, 0.95, 0, 0.63, -0.02);
+  pushBox(geoDashTop, 0.24, 0.03, 0.82, 0, 0.79, -0.06);
+  geoFabricDark.push(place(
+    new THREE.CylinderGeometry(0.032, 0.068, 0.10, 12), 0, 0.845, 0.22,
+  ));
+  geoChrome.push(cylGeo(
+    new THREE.Vector3(0, 0.87, 0.22), new THREE.Vector3(0, 0.955, 0.185), 0.013,
+  ));
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 10), dashTop);
+  knob.position.set(0, 0.965, 0.18);
+  knob.scale.set(0.9, 1.15, 0.9);
+  group.add(knob);
+  geoDash.push(cylGeo(
+    new THREE.Vector3(0, 0.79, -0.10), new THREE.Vector3(0, 0.865, -0.26), 0.019,
+  ));
+  geoFabricDark.push(cylGeo(
+    new THREE.Vector3(0, 0.85, -0.21), new THREE.Vector3(0, 0.87, -0.28), 0.024,
+  ));
+  for (const cz of [-0.36, -0.48]) {
+    geoDashTop.push(place(
+      new THREE.TorusGeometry(0.040, 0.006, 6, 18), 0, 0.805, cz, Math.PI / 2,
+    ));
+  }
+  // Refino 12: anel cromado da manopla, costura da coifa do
+  // câmbio e botão cromado na ponta do freio de mão.
+  geoChrome.push(place(
+    new THREE.TorusGeometry(0.030, 0.004, 6, 18), 0, 0.945, 0.187, Math.PI / 2 - 0.35,
+  ));
+  geoStitch.push(place(
+    new THREE.TorusGeometry(0.052, 0.003, 5, 18), 0, 0.818, 0.22, Math.PI / 2,
+  ));
+  geoChrome.push(cylGeo(
+    new THREE.Vector3(0, 0.862, -0.265), new THREE.Vector3(0, 0.872, -0.298), 0.012,
+  ));
+  // Cinto de colo sobre o banco do passageiro + fivelas dos
+  // dois lados: diagonal suspensa cliparia no olho/câmera e
+  // flutuaria sem coluna B/encosto (removidos no Refino 8),
+  // então o cinto fica ancorado no assento, abaixo da vista.
+  pushBox(geoFabricDark, 0.44, 0.010, 0.055, -0.38, 0.655, -0.16);
+  for (const bx of [-0.60, -0.16, 0.16]) {
+    pushBox(geoChrome, 0.045, 0.024, 0.065, bx, 0.658, -0.16);
+  }
+
+  // ---- Painel baixo: corpo até 0,92 m, tampo a ~0,94 m e calha
+  // do para-brisa a 0,97 m (20% da altura do quadro no retrato).
+  // Saídas de ar, porta-luvas e comandos fundidos por material. ----
+  pushBox(geoDash, 1.34, 0.26, 0.34, 0, 0.79, 0.62);
+  pushBox(geoDashTop, 1.36, 0.045, 0.40, 0, 0.935, 0.66, 0.10);
+  pushBox(geoDashTop, 1.34, 0.03, 0.18, 0, 0.97, 0.84, 0.30); // calha
+  pushBox(geoTrim, 1.26, 0.007, 0.010, 0, 0.925, 0.475, 0.10); // costura
+  // Refino 12: pontos de costura aparentes sobre a linha do
+  // painel (tracejado fundido, sem draw novo por ponto).
+  for (let i = 0; i < 21; i++) {
+    pushBox(geoStitch, 0.020, 0.003, 0.003, -0.60 + i * 0.06, 0.933, 0.472, 0.10);
+  }
+  for (const vx of [-0.56, -0.23, 0.23, 0.56]) {
+    pushBox(geoFabricDark, 0.17, 0.06, 0.022, vx, 0.875, 0.445, -0.1);
+    for (let i = 0; i < 3; i++) {
+      pushBox(geoTrim, 0.15, 0.009, 0.010, vx, 0.858 + i * 0.017, 0.432, -0.45);
+    }
+  }
+  pushBox(geoDashTop, 0.46, 0.18, 0.018, -0.40, 0.75, 0.445); // porta-luvas
+  pushBox(geoChrome, 0.15, 0.02, 0.018, -0.40, 0.815, 0.438);
+  // Alerta + botões vermelhos das fivelas do cinto fundidos
+  // num mesh só (mesmo material, Refino 12).
+  const hazard = fusedMesh([
+    placedGeo(new THREE.BoxGeometry(0.042, 0.028, 0.016), 0, 0.875, 0.442),
+    placedGeo(new THREE.BoxGeometry(0.028, 0.010, 0.038), -0.16, 0.674, -0.16),
+    placedGeo(new THREE.BoxGeometry(0.028, 0.010, 0.038), 0.16, 0.674, -0.16),
+  ], new THREE.MeshStandardMaterial({
+    color: 0xb02018, emissive: 0x7c130d, emissiveIntensity: 0.5, roughness: 0.4,
+  }));
+  group.add(hazard);
+  // Comandos do ar: três botões giratórios e fileira de teclas.
+  for (const kx of [-0.11, 0, 0.11]) {
+    geoDashTop.push(place(
+      new THREE.CylinderGeometry(0.030, 0.030, 0.030, 16),
+      kx, 0.72, 0.445, Math.PI / 2,
+    ));
+    geoChrome.push(place(
+      new THREE.TorusGeometry(0.030, 0.004, 6, 18), kx, 0.72, 0.43,
+    ));
+    pushBox(geoTrim, 0.006, 0.018, 0.008, kx, 0.738, 0.428);
   }
   for (let i = 0; i < 5; i++) {
-    add(box(0.045, 0.022, 0.014, fabricDark), -0.12 + i * 0.06, 0.795, 0.405);
+    pushBox(geoFabricDark, 0.042, 0.020, 0.012, -0.115 + i * 0.058, 0.655, 0.445);
   }
 
-  // Quadro de instrumentos com mostradores e agulhas em canvas.
-  // Geometria casada com volante (centro y=0,99, R=0,175) e olho
-  // do main (0,38/1,29/-0,30, já contando o offset -0,038 do
-  // cockpit no GLB): cluster afastado (z=0,50) e alto (y=1,16)
-  // para os dois mostradores inteiros passarem pela abertura do
-  // aro — antes (y=1,13, z=0,46, volante y=1,03 R=0,185) a linha
-  // de visada pelo topo interno do aro cortava os mostradores e
-  // só o odômetro central aparecia. Capela com laterais e ponte
-  // até o painel: nada flutuando.
-  const cluster = add(box(0.44, 0.20, 0.06, fabricDark), 0.38, 1.16, 0.50);
-  cluster.rotation.x = -0.30;
-  const clusterTex = clusterTexture();
-  const clusterFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.40, 0.165),
+  // ---- Tela central compacta e baixa (topo a ~1,11 m, fora do
+  // quadro no retrato, visível na paisagem), virada para o olho
+  // e com pescoço até o painel. Plano 0,24x0,15 = proporção da
+  // textura 512x320, sem esticar. ----
+  pushBox(geoDash, 0.30, 0.20, 0.08, -0.02, 0.90, 0.54, -0.12); // berço da tela no painel Refino 51
+  const screenGroup = new THREE.Group();
+  screenGroup.position.set(-0.02, COCKPIT51.screenYM, 0.56); // Refino 51: integrada ao painel
+  group.add(screenGroup);
+  screenGroup.lookAt(0.30, 1.28, -0.12);
+  const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(0.265, 0.175, 0.024), fabricDark);
+  screenFrame.position.z = -0.014;
+  const screenTex = screenTexture();
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.24, 0.15),
     new THREE.MeshStandardMaterial({
-      map: clusterTex, emissive: 0xffffff, emissiveMap: clusterTex,
-      emissiveIntensity: 0.5, roughness: 0.35,
+      map: screenTex, emissive: 0xffffff, emissiveMap: screenTex,
+      emissiveIntensity: 0.7, roughness: 0.25, toneMapped: false,
     }),
   );
-  clusterFace.position.set(0.38, 1.169, 0.469);
-  clusterFace.rotation.y = Math.PI;
-  clusterFace.rotation.x = 0.30;
-  group.add(clusterFace);
-  const clusterHood = add(box(0.48, 0.025, 0.20, dashTop), 0.38, 1.265, 0.47);
-  clusterHood.rotation.x = -0.30;
-  for (const side of [-1, 1]) {
-    const cheek = add(box(0.03, 0.20, 0.18, dashMat), 0.38 + side * 0.225, 1.14, 0.49);
-    cheek.rotation.x = -0.15;
+  screen.position.z = 0.001;
+  screenGroup.add(screenFrame, screen);
+  // Refino 12: teclas físicas sob a tela central.
+  for (let i = 0; i < 4; i++) {
+    pushBox(geoTrim, 0.034, 0.012, 0.010, -0.095 + i * 0.05, 0.928, 0.505);
   }
-  add(box(0.46, 0.05, 0.24, dashMat), 0.38, 1.045, 0.50); // ponte capela→painel
 
-  // Volante: aro com costura, raios, botões, cubo e coluna;
-  // gira com a direção (API inalterada). Centro mais baixo
-  // (y=0,99) e aro menor (R=0,175) que o anterior: abre a
-  // janela para o cluster e sobe as mãos para dentro do quadro
-  // (antes cortadas pelos chips do HUD).
-  const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0.38, 0.99, 0.34);
-  steeringWheel.rotation.x = -0.38;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.020, 14, 40), dashMat);
-  steeringWheel.add(rim);
-  // Costura do aro: pontos claros ao redor da parte interna.
-  const stitchMat = mat(0xc9a876, 0.8);
-  for (let i = 0; i < 44; i++) {
-    const a = (i / 44) * Math.PI * 2;
-    const stitch = box(0.016, 0.005, 0.005, stitchMat);
-    stitch.position.set(Math.cos(a) * 0.159, Math.sin(a) * 0.159, -0.012);
-    stitch.rotation.z = a + Math.PI / 2;
-    steeringWheel.add(stitch);
-  }
-  for (const [w, h, x, y] of [
-    [0.32, 0.036, 0, -0.01], [0.036, 0.16, 0, -0.085],
-  ] as const) {
-    const spoke = box(w, h, 0.032, dashTop);
-    spoke.position.set(x, y, 0);
-    steeringWheel.add(spoke);
-  }
-  // Botões nos raios (volume/telefone à esquerda, piloto à direita).
+  // ---- Cluster (Refino 9): centro a 1,16 m, z=0,64, plano
+  // 0,34x0,128. Projetado do olho do main (0,38; 1,31; -0,06,
+  // cockpit GLB -0,038): centro a -15,0°, base a -20,2°, bordas
+  // a ±13,7° horizontais — inteiro dentro do retrato (meio-campo
+  // horizontal 18,1°) e acima do topo do volante novo (-20,4°),
+  // sem a coluna de direção sobre o mostrador esquerdo.
+  // Capela fina por cima, laterais e apoio até o tampo do
+  // painel — nada flutuando, nada sobre os mostradores.
+  pushBox(geoDash, 0.30, 0.22, 0.10, 0.38, 1.03, 0.62, -0.18); // apoio
+  const clusterGroup = new THREE.Group();
+  clusterGroup.position.set(0.38, 1.16, 0.64);
+  group.add(clusterGroup);
+  clusterGroup.lookAt(eye);
+  const clusterHousing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.15, 0.05), fabricDark,
+  );
+  clusterHousing.position.z = -0.028;
+  const clusterTex = clusterTexture();
+  const clusterFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.128),
+    new THREE.MeshStandardMaterial({
+      map: clusterTex, emissive: 0xffffff, emissiveMap: clusterTex,
+      emissiveIntensity: 0.85, roughness: 0.35, toneMapped: false,
+    }),
+  );
+  clusterFace.position.z = 0.001;
+  const clusterTrim: THREE.BufferGeometry[] = [];
+  pushBox(clusterTrim, 0.38, 0.018, 0.17, 0, 0.088, 0.005); // capela fina
   for (const side of [-1, 1]) {
-    const padButtons = box(0.085, 0.055, 0.018, fabricDark);
-    padButtons.position.set(side * 0.108, -0.008, -0.022);
-    steeringWheel.add(padButtons);
+    pushBox(clusterTrim, 0.018, 0.15, 0.15, side * 0.185, 0, -0.01);
+  }
+  clusterGroup.add(clusterHousing, clusterFace);
+  // Refino 44: agulha viva sobre o mostrador (antes textura
+  // fixa em 38 km/h divergia do HUD).
+  const speedNeedle = new THREE.Group();
+  speedNeedle.position.set(-0.090, 0, 0.004);
+  const needleMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.046, 0.004, 0.002),
+    new THREE.MeshBasicMaterial({ color: 0xffb03a }),
+  );
+  needleMesh.position.x = 0.018;
+  speedNeedle.add(needleMesh);
+  clusterGroup.add(speedNeedle);
+  const setSpeedKmh = (kmh: number): void => {
+    const v = Math.min(200, Math.max(0, Math.abs(kmh)));
+    speedNeedle.rotation.z =
+      -(Math.PI * 0.75 + (v / 200) * Math.PI * 1.5);
+  };
+  setSpeedKmh(0);
+  flush(clusterTrim, dashTop, clusterGroup);
+
+  // ---- Volante inteiro no quadro (Refino 9): centro
+  // (0,38; 1,03; 0,50), R=0,132. Antes (0,99; 0,32, R=0,15) as
+  // laterais caíam a ±23,7° — fora do meio-campo horizontal do
+  // retrato (18,1°) — e a base a -49,5°, abaixo do quadro nos
+  // dois formatos: volante cortado dos três lados. Agora
+  // laterais a ±14,9° (x 8,8-91,2% no retrato 360), topo a
+  // -20,4° (logo abaixo da base do cluster, -20,2°) e base a
+  // -36,4°, dentro do retrato (-43°) e da paisagem (-38°).
+  // Costura/botões fundidos num mesh cada. ----
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(0.38, 1.03, 0.50);
+  steeringWheel.rotation.x = -0.32;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.016, 12, 36), dashMat);
+  steeringWheel.add(rim);
+  const stitchGeos: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    pushBox(
+      stitchGeos, 0.013, 0.004, 0.004,
+      Math.cos(a) * 0.120, Math.sin(a) * 0.120, -0.009, 0, 0, a + Math.PI / 2,
+    );
+  }
+  flush(stitchGeos, mat(0xc9a876, 0.8), steeringWheel);
+  const spokeGeos: THREE.BufferGeometry[] = [];
+  pushBox(spokeGeos, 0.24, 0.030, 0.026, 0, -0.008, 0);
+  pushBox(spokeGeos, 0.030, 0.12, 0.026, 0, -0.065, 0);
+  flush(spokeGeos, dashTop, steeringWheel);
+  const padGeos: THREE.BufferGeometry[] = [];
+  const buttonGeos: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    pushBox(padGeos, 0.068, 0.046, 0.015, side * 0.082, -0.006, -0.019);
     for (let i = 0; i < 4; i++) {
-      const btn = box(0.028, 0.016, 0.010, mat(0x3d434c, 0.55));
-      btn.position.set(
-        side * 0.108 + (i % 2 === 0 ? -0.02 : 0.02),
-        -0.008 + (i < 2 ? 0.013 : -0.013), -0.034,
+      pushBox(
+        buttonGeos, 0.022, 0.013, 0.009,
+        side * 0.082 + (i % 2 === 0 ? -0.016 : 0.016),
+        -0.006 + (i < 2 ? 0.011 : -0.011), -0.029,
       );
-      steeringWheel.add(btn);
     }
   }
+  flush(padGeos, fabricDark, steeringWheel);
+  flush(buttonGeos, trimMat, steeringWheel);
   const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.060, 0.060, 0.058, 20).rotateX(Math.PI / 2),
+    new THREE.CylinderGeometry(0.052, 0.052, 0.05, 18).rotateX(Math.PI / 2),
     dashTop,
   );
   const hubBadge = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.026, 0.026, 0.012, 18).rotateX(Math.PI / 2), chrome,
+    new THREE.CylinderGeometry(0.022, 0.022, 0.010, 16).rotateX(Math.PI / 2), chrome,
   );
-  hubBadge.position.z = -0.032;
+  hubBadge.position.z = -0.028;
   steeringWheel.add(hub, hubBadge);
   group.add(steeringWheel);
-  // Coluna com capa ligando o cubo ao painel (sem vão).
-  const columnShroud = add(box(0.13, 0.09, 0.20, dashMat), 0.38, 0.95, 0.44);
-  columnShroud.rotation.x = -0.38;
-  group.add(limb(
-    new THREE.Vector3(0.38, 0.92, 0.50), new THREE.Vector3(0.38, 0.985, 0.365),
-    0.032, dashMat,
+  // Coluna estreita e baixa até o painel (Refino 9: era capa
+  // de 0,12 m subindo sobre o mostrador esquerdo do cluster) e
+  // alavancas finas curtas, tudo abaixo de -28° do olho.
+  pushBox(geoDash, 0.09, 0.07, 0.20, 0.38, 0.96, 0.56, -0.32);
+  geoDash.push(cylGeo(
+    new THREE.Vector3(0.38, 0.93, 0.62), new THREE.Vector3(0.38, 1.015, 0.515), 0.021,
   ));
-  // Alavancas de seta (esquerda) e limpador (direita) na coluna.
-  group.add(limb(
-    new THREE.Vector3(0.45, 0.99, 0.42), new THREE.Vector3(0.58, 1.03, 0.38),
-    0.011, dashMat,
+  geoDash.push(cylGeo(
+    new THREE.Vector3(0.44, 1.00, 0.52), new THREE.Vector3(0.54, 1.03, 0.49), 0.009,
   ));
-  group.add(limb(
-    new THREE.Vector3(0.31, 0.99, 0.42), new THREE.Vector3(0.18, 1.02, 0.38),
-    0.011, dashMat,
+  geoDash.push(cylGeo(
+    new THREE.Vector3(0.32, 1.00, 0.52), new THREE.Vector3(0.22, 1.03, 0.49), 0.009,
   ));
 
-  // Braços do avatar no volante: manga off-white, antebraço direito
-  // tatuado e mãos segurando o aro. Mãos + trecho do antebraço são
-  // FILHOS do volante (grupo `hands`), então acompanham o giro
-  // (steeringWheel.rotation.z) sem o main precisar fazer nada; o
-  // trecho restante do braço fica fixo, com esfera de articulação
-  // cobrindo a emenda na posição neutra.
-  const skin = new THREE.MeshStandardMaterial({ color: 0x8a5638, roughness: 0.62, envMapIntensity: 0.45 });
+  // ---- Braços/mãos do avatar (Refino 9): manga off-white,
+  // antebraço direito tatuado, mãos a 10h/14h AGARRANDO o aro —
+  // palma achatada atrás do aro, quatro dedos em cápsula
+  // enrolando por cima até a frente e polegar na face interna.
+  // Antes eram esferas de 0,044 m ("blocos marrons") sobre o
+  // aro. Mãos + trecho do antebraço são FILHOS do volante
+  // (grupo `hands`) e acompanham o giro; raiz da manga atrás
+  // do olho (z=-0,30), nada cruzando a frente do olho. ----
+  const skin = new THREE.MeshStandardMaterial({
+    color: 0x8a5638, roughness: 0.55, envMapIntensity: 0.6,
+  });
   const tattooSkin = new THREE.MeshStandardMaterial({
-    map: tattooTexture("#8a5638"), roughness: 0.58,
+    map: tattooTexture("#8a5638"), roughness: 0.52, envMapIntensity: 0.6,
   });
   const sleeve = new THREE.MeshStandardMaterial({ color: 0xefe9dd, roughness: 0.94 });
-  // Mãos sobre o aro novo (centro 0,38/0,99/0,34, R=0,175):
-  // deslocamento (±0,165, +0,055) está sobre o círculo do aro.
-  const handL = new THREE.Vector3(0.545, 1.045, 0.32);
-  const handR = new THREE.Vector3(0.215, 1.045, 0.32);
-  const elbowL = new THREE.Vector3(0.62, 0.88, 0.10);
-  const elbowR = new THREE.Vector3(0.14, 0.88, 0.10);
-  // Ponto de emenda do antebraço (60% do caminho cotovelo→mão).
-  const jointL = elbowL.clone().lerp(handL, 0.6);
-  const jointR = elbowR.clone().lerp(handR, 0.6);
-  group.add(limb(new THREE.Vector3(0.66, 0.86, -0.18),
-    elbowL, 0.052, sleeve));
-  group.add(limb(elbowL, jointL, 0.042, skin));
-  group.add(limb(new THREE.Vector3(0.10, 0.86, -0.18),
-    elbowR, 0.052, sleeve));
-  group.add(limb(elbowR, jointR, 0.042, tattooSkin));
-  for (const joint of [jointL, jointR]) {
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), skin);
-    ball.position.copy(joint);
-    group.add(ball);
-  }
+  // Centros das mãos sobre o aro novo (R=0,132, 60° do topo).
+  const handL = new THREE.Vector3(0.494, 1.096, 0.479);
+  const handR = new THREE.Vector3(0.266, 1.096, 0.479);
+  const elbowL = new THREE.Vector3(0.60, 0.76, 0.08); // Refino 51: braço proporcional
+  const elbowR = new THREE.Vector3(0.16, 0.76, 0.08);
+  const jointL = elbowL.clone().lerp(handL, 0.55);
+  const jointR = elbowR.clone().lerp(handR, 0.55);
+  const sleeveGeos = [
+    cylGeo(new THREE.Vector3(0.64, 0.74, -0.16), elbowL, 0.028, 12),
+    cylGeo(new THREE.Vector3(0.12, 0.74, -0.16), elbowR, 0.028, 12),
+    // Punho da manga no cotovelo (esfera achatada, sem bola solta).
+    place(new THREE.SphereGeometry(0.038, 12, 10),
+      elbowL.x, elbowL.y, elbowL.z, 0, 0, 0, 1, 0.82, 1),
+    place(new THREE.SphereGeometry(0.038, 12, 10),
+      elbowR.x, elbowR.y, elbowR.z, 0, 0, 0, 1, 0.82, 1),
+  ];
+  flush(sleeveGeos, sleeve);
+  group.add(limb(elbowL, jointL, COCKPIT51.armRadiusM, skin));
+  group.add(limb(elbowR, jointR, COCKPIT51.armRadiusM, tattooSkin));
+  const jointGeos = [jointL, jointR].map((joint) => place(
+    new THREE.SphereGeometry(0.028, 12, 10), joint.x, joint.y, joint.z,
+  ));
+  flush(jointGeos, skin);
   const hands = new THREE.Group();
+  hands.name = "hands";
   steeringWheel.add(hands);
   // Converte os pontos do cockpit para o espaço local do volante.
   group.updateMatrixWorld(true);
   const toWheel = (p: THREE.Vector3): THREE.Vector3 =>
     steeringWheel.worldToLocal(p.clone());
-  hands.add(limb(toWheel(jointL), toWheel(handL), 0.042, skin));
-  hands.add(limb(toWheel(jointR), toWheel(handR), 0.042, tattooSkin));
-  for (const hand of [handL, handR]) {
-    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), skin);
-    fist.position.copy(toWheel(hand));
-    fist.scale.set(0.85, 1.05, 1.15);
-    hands.add(fist);
+  hands.add(limb(toWheel(jointL), toWheel(handL), COCKPIT51.armRadiusM, skin));
+  hands.add(limb(toWheel(jointR), toWheel(handR), COCKPIT51.armRadiusM, tattooSkin));
+  // Mão agarrando: geometrias fundidas num mesh só (palma +
+  // 4 dedos + polegar de cada mão, no espaço local do volante).
+  const capsuleBetween = (
+    from: THREE.Vector3, to: THREE.Vector3, radius: number,
+  ): THREE.BufferGeometry => {
+    const dir = to.clone().sub(from);
+    const len = Math.max(0.01, dir.length() - radius * 2);
+    const geo = new THREE.CapsuleGeometry(radius, len, 4, 10);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), dir.normalize(),
+    );
+    geo.applyMatrix4(new THREE.Matrix4().compose(
+      from.clone().add(to).multiplyScalar(0.5), quat,
+      new THREE.Vector3(1, 1, 1),
+    ));
+    return geo;
+  };
+  const handGeos: THREE.BufferGeometry[] = [];
+  for (const side of [1, -1]) {
+    // Centro no aro, radial para fora, tangente ao longo do aro.
+    const center = new THREE.Vector3(side * 0.114, 0.066, 0);
+    const radial = center.clone().setZ(0).normalize();
+    const tangent = new THREE.Vector3(-radial.y, radial.x, 0);
+    // Palma achatada atrás do aro (lado do painel, +z local),
+    // eixo longo ao longo da tangente.
+    const palm = new THREE.SphereGeometry(0.045, 14, 10);
+    const palmPos = center.clone()
+      .addScaledVector(radial, 0.010).add(new THREE.Vector3(0, 0, 0.020));
+    palm.applyMatrix4(new THREE.Matrix4().compose(
+      palmPos,
+      new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, 0, Math.atan2(tangent.y, tangent.x) - Math.PI / 2),
+      ),
+      new THREE.Vector3(0.78, 1.08, 0.52),
+    ));
+    handGeos.push(palm);
+    // Quatro dedos enrolando: nascem atrás/fora do aro e
+    // terminam na face do motorista (-z local), pontas para
+    // dentro. Comprimentos variados (médio mais longo).
+    const fingerLens = [0.92, 1.08, 1.0, 0.8];
+    for (let i = 0; i < 4; i++) {
+      const off = (i - 1.5) * 0.0195 * side;
+      const start = center.clone()
+        .addScaledVector(tangent, off)
+        .addScaledVector(radial, 0.020)
+        .add(new THREE.Vector3(0, 0, 0.024));
+      const end = center.clone()
+        .addScaledVector(tangent, off * 0.92)
+        .addScaledVector(radial, -0.012 * fingerLens[i])
+        .add(new THREE.Vector3(0, 0, -0.028));
+      handGeos.push(capsuleBetween(start, end, 0.0092));
+    }
+    // Polegar na face do motorista, apontando para o cubo.
+    const thumbStart = center.clone()
+      .addScaledVector(tangent, -side * 0.034)
+      .addScaledVector(radial, -0.006)
+      .add(new THREE.Vector3(0, 0, -0.014));
+    const thumbEnd = center.clone()
+      .addScaledVector(tangent, -side * 0.010)
+      .addScaledVector(radial, -0.052)
+      .add(new THREE.Vector3(0, 0, -0.024));
+    handGeos.push(capsuleBetween(thumbStart, thumbEnd, 0.0102));
   }
-  const watch = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.015, 8, 18),
+  flush(handGeos, skin, hands);
+  const watch = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.012, 8, 18),
     mat(0x141518, 0.5));
-  watch.position.copy(toWheel(new THREE.Vector3(0.56, 1.02, 0.275)));
+  watch.position.copy(toWheel(new THREE.Vector3(0.512, 1.069, 0.433)));
   watch.rotation.set(0.9, 0.3, 0);
   hands.add(watch);
 
-  // Estrutura da cabine (greenhouse) fechada e conectada:
-  // colunas A/B/C, travessas dianteira/traseira, longarinas do
-  // teto, forro, moldura do para-brisa e quebra-sóis/retrovisor
-  // presos à travessa. Antes só havia dois cilindros soltos de
-  // coluna A (topo em x=±0,55 sem alcançar a travessa de
-  // x=±0,46, base flutuando sobre o painel) e uma travessa
-  // suspensa sem forro nem laterais — daí o cilindro preto solto
-  // no campo de visão e o "teto" desconectado. Acabamento claro
-  // (forro/colunas reais são claros), teto externo a 1,50 m.
-  const headlinerMat = mat(0xb3afa6, 1);
-  const pillarMat = mat(0x8f959c, 0.95);
-  // Viga retangular orientada entre dois pontos (colunas planas,
-  // não cilindros): largura w no eixo x local, profundidade d.
-  const beam = (
-    from: THREE.Vector3, to: THREE.Vector3, w: number, d: number,
-    material: THREE.Material,
-  ): THREE.Mesh => {
-    const dir = to.clone().sub(from);
-    const mesh = box(w, dir.length(), d, material);
-    mesh.position.copy(from).addScaledVector(dir, 0.5);
-    mesh.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0), dir.normalize(),
-    );
-    group.add(mesh);
-    return mesh;
-  };
-  // Forro conectado às longarinas e às duas travessas.
-  add(box(1.14, 0.025, 1.44, headlinerMat), 0, 1.452, -0.36);
-  // Travessa dianteira (topo do para-brisa) e traseira.
-  add(box(1.18, 0.055, 0.10, pillarMat), 0, 1.452, 0.30);
-  add(box(1.16, 0.05, 0.10, pillarMat), 0, 1.445, -1.02);
-  // Base do para-brisa: calha ligando o tampo do painel às
-  // bases das colunas A (moldura fechada embaixo).
-  const cowl = add(box(1.30, 0.04, 0.22, dashTop), 0, 1.03, 0.70);
-  cowl.rotation.x = 0.35;
+  // ---- Moldura fina do para-brisa, só nas bordas: pilares A
+  // finos dos cantos do painel até a travessa fina no topo do
+  // quadro. Sem forro, sem colunas B/C, sem quebra-sol e sem
+  // retrovisor: o centro e a metade superior ficam livres. ----
+  const frameGeos: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    // Longarina do teto: da travessa dianteira à traseira.
-    add(box(0.06, 0.05, 1.42, pillarMat), side * 0.565, 1.44, -0.36);
-    // Coluna A: da calha/canto do painel (embutida) até a ponta
-    // da travessa dianteira, encostada no canto do para-brisa.
-    beam(
-      new THREE.Vector3(side * 0.63, 0.98, 0.70),
-      new THREE.Vector3(side * 0.56, 1.45, 0.30),
-      0.055, 0.045, pillarMat,
-    );
-    // Coluna B: da linha de cintura da porta à longarina.
-    add(box(0.05, 0.44, 0.09, pillarMat), side * 0.575, 1.23, -0.28);
-    // Coluna C: da cintura traseira à travessa/longarina.
-    beam(
-      new THREE.Vector3(side * 0.62, 1.00, -1.18),
-      new THREE.Vector3(side * 0.56, 1.44, -0.98),
-      0.09, 0.05, pillarMat,
-    );
-    // Quebra-sol preso por haste à travessa/forro.
-    group.add(limb(
-      new THREE.Vector3(side * 0.44, 1.44, 0.29),
-      new THREE.Vector3(side * 0.12, 1.44, 0.29), 0.008, dashMat,
-    ));
-    const visor = add(box(0.34, 0.014, 0.13, headlinerMat), side * 0.28, 1.425, 0.24);
-    visor.rotation.x = 0.18;
-    const vanity = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.08), chrome);
-    vanity.position.set(side * 0.28, 1.416, 0.235);
-    vanity.rotation.x = Math.PI / 2 + 0.18;
-    group.add(vanity);
-    // Alça de teto com dois pés na longarina.
-    group.add(limb(
-      new THREE.Vector3(side * 0.53, 1.44, -0.02),
-      new THREE.Vector3(side * 0.53, 1.405, -0.06), 0.011, dashMat,
-    ));
-    group.add(limb(
-      new THREE.Vector3(side * 0.53, 1.405, -0.06),
-      new THREE.Vector3(side * 0.53, 1.405, -0.26), 0.011, dashMat,
-    ));
-    group.add(limb(
-      new THREE.Vector3(side * 0.53, 1.405, -0.26),
-      new THREE.Vector3(side * 0.53, 1.44, -0.30), 0.011, dashMat,
+    // Refino 51: pilar fino na borda extrema do quadro.
+    frameGeos.push(beamGeo(
+      new THREE.Vector3(side * COCKPIT51.pillarXM, 0.96, 0.82),
+      new THREE.Vector3(side * 0.68, COCKPIT51.headerYM, 0.46),
+      COCKPIT51.pillarWidthM, 0.022,
     ));
   }
-  const domeLight = add(box(0.20, 0.02, 0.11, new THREE.MeshStandardMaterial({
-    color: 0xf2ead8, emissive: 0xffe9bb, emissiveIntensity: 0.35, roughness: 0.4,
-  })), 0, 1.432, -0.18);
-  void domeLight;
-  // Retrovisor interno pendurado na travessa dianteira.
-  group.add(limb(
-    new THREE.Vector3(0, 1.445, 0.30), new THREE.Vector3(0, 1.395, 0.35),
-    0.012, dashMat,
+  pushBox(frameGeos, 1.36, 0.022, 0.030, 0, COCKPIT51.headerYM, 0.46); // travessa fina Refino 51
+  // Refino 12: retrovisor interno contido e quebra-sóis
+  // recolhidos contra a travessa. Do olho (0,38; 1,33; -0,12)
+  // o espelho (centro 0,10; 1,525; 0,445) fica a ~19° acima e
+  // ~27° à esquerda — fora do retrato, canto superior na
+  // paisagem, sem tocar cluster/volante; os quebra-sóis são
+  // só a borda fina junto à travessa (y 1,605), acima da
+  // linha de vista. Vidro do espelho vai no acumulador
+  // cromado; carcaça/haste/quebra-sóis, no da moldura.
+  frameGeos.push(beamGeo(
+    new THREE.Vector3(0.10, 1.60, 0.46),
+    new THREE.Vector3(0.10, 1.552, 0.448),
+    0.024, 0.018,
   ));
-  const mirrorBody = add(box(0.25, 0.082, 0.026, dashMat), 0, 1.375, 0.36);
-  mirrorBody.rotation.x = -0.08;
-  const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.23, 0.068),
-    new THREE.MeshStandardMaterial({
-      color: 0xcfe0ea, roughness: 0.05, metalness: 0.95, envMapIntensity: 1.5,
-    }));
-  mirrorGlass.position.set(0, 1.375, 0.345);
-  mirrorGlass.rotation.y = Math.PI;
-  mirrorGlass.rotation.x = 0.08;
-  group.add(mirrorGlass);
+  pushBox(frameGeos, 0.26, 0.075, 0.022, 0.10, 1.525, 0.445);
+  pushBox(geoChrome, 0.235, 0.058, 0.006, 0.10, 1.525, 0.432);
+  for (const vx of [-0.34, 0.40]) {
+    pushBox(frameGeos, 0.36, 0.014, 0.11, vx, 1.605, 0.445, 0.10);
+  }
+  // Espelho de cortesia no quebra-sol do passageiro.
+  pushBox(geoChrome, 0.14, 0.006, 0.07, -0.34, 1.596, 0.445, 0.10);
+  flush(frameGeos, mat(0x3a3f46, 0.9));
 
-  // Bancos dianteiros com costura, abas laterais e apoios de cabeça
-  // com hastes cromadas; banco traseiro com apoios.
+  // ---- Bancos só com assento baixo (sem encosto/apoio de
+  // cabeça): nada atrás do olho para vazar no quadro ao olhar
+  // para o lado, e trilhos fundidos. ----
   for (const sx of [-0.38, 0.38]) {
-    add(box(0.48, 0.13, 0.52, fabric), sx, 0.60, -0.28);
+    pushBox(geoFabric, 0.46, 0.12, 0.50, sx, 0.58, -0.30);
     for (const side of [-1, 1]) {
-      const bolster = add(box(0.09, 0.16, 0.46, fabric), sx + side * 0.215, 0.63, -0.28);
-      bolster.rotation.z = -side * 0.18;
-      const backBolster = add(box(0.09, 0.54, 0.14, fabric), sx + side * 0.215, 0.94, -0.54);
-      backBolster.rotation.x = -0.16;
-      backBolster.rotation.z = -side * 0.10;
+      pushBox(geoFabric, 0.08, 0.15, 0.44, sx + side * 0.20, 0.61, -0.30, 0, 0, -side * 0.18);
+      pushBox(geoDash, 0.04, 0.03, 0.52, sx + side * 0.17, 0.505, -0.30);
+      // Refino 12: costura aparente do assento.
+      for (let i = 0; i < 7; i++) {
+        pushBox(geoStitch, 0.003, 0.003, 0.020, sx + side * 0.14, 0.643, -0.48 + i * 0.06);
+      }
     }
-    const back = add(box(0.48, 0.62, 0.13, fabric), sx, 0.94, -0.56);
-    back.rotation.x = -0.16;
-    for (const hx of [-0.07, 0.07]) {
-      group.add(limb(
-        new THREE.Vector3(sx + hx, 1.23, -0.60),
-        new THREE.Vector3(sx + hx, 1.31, -0.615), 0.009, chrome,
-      ));
-    }
-    const headrest = add(box(0.24, 0.16, 0.10, fabric), sx, 1.385, -0.63);
-    headrest.rotation.x = -0.10;
-    // Trilhos do banco.
-    for (const side of [-1, 1]) {
-      add(box(0.045, 0.035, 0.55, dashMat), sx + side * 0.19, 0.52, -0.28);
-    }
-    // Cinto de segurança sobre o encosto.
-    const belt = add(box(0.055, 0.58, 0.012, mat(0x1a1c20, 0.95)), sx + 0.16, 0.96, -0.485);
-    belt.rotation.x = -0.16;
-    belt.rotation.z = 0.22;
-  }
-  add(box(1.24, 0.13, 0.48, fabric), 0, 0.62, -1.02);
-  const benchBack = add(box(1.24, 0.56, 0.12, fabric), 0, 0.93, -1.30);
-  benchBack.rotation.x = -0.18;
-  for (const hx of [-0.38, 0, 0.38]) {
-    const headrest = add(box(0.23, 0.13, 0.09, fabricDark), hx, 1.24, -1.36);
-    headrest.rotation.x = -0.12;
   }
 
-  // Painéis de porta: apoio de braço, maçaneta cromada, comandos do
-  // vidro, alto-falante com grade e tweeter.
+  // ---- Portas baixas: painel até 0,96 m, trilho superior a
+  // 0,99 m, maçaneta, comandos e alto-falante baixo. Sem
+  // triângulo de retrovisor e sem apoio de braço saliente. ----
   for (const side of [-1, 1]) {
-    add(box(0.045, 0.52, 1.55, dashTop), side * 0.665, 0.78, -0.12);
-    add(box(0.04, 0.10, 1.50, fabricDark), side * 0.66, 0.99, -0.12);
-    // Linha de cintura: fecha o topo da porta até o vidro e
-    // recebe as bases das colunas A/B/C (antes havia vão entre
-    // o painel da porta, em x=±0,66, e as colunas).
-    add(box(0.13, 0.035, 1.60, dashTop), side * 0.625, 1.065, -0.12);
-    // Triângulo do retrovisor externo (sail panel): liga o canto
-    // dianteiro da porta à coluna A e cobre a haste do espelho.
-    // Sem ele, de dentro via-se a carcaça vermelha do retrovisor
-    // (x=±0,80, y=1,07, z=0,52) flutuando, pois a haste fica
-    // atrás da chapa da porta (face externa, recortada de dentro).
-    const sailShape = new THREE.Shape();
-    sailShape.moveTo(0.70, 1.02);
-    sailShape.lineTo(0.70, 1.10);
-    sailShape.lineTo(0.46, 1.24);
-    sailShape.lineTo(0.42, 1.02);
-    sailShape.closePath();
-    const sailGeo = new THREE.ExtrudeGeometry(sailShape, {
-      depth: 0.04, bevelEnabled: false,
-    });
-    sailGeo.rotateY(-Math.PI / 2); // shape (z,y) -> mundo (x=espessura)
-    const sail = new THREE.Mesh(sailGeo, new THREE.MeshStandardMaterial({
-      color: 0x2e3138, roughness: 0.9, side: THREE.DoubleSide,
-    }));
-    sail.position.x = side * 0.645 + (side > 0 ? 0.02 : -0.02);
-    if (side < 0) sail.scale.x = -1;
-    group.add(sail);
-    add(box(0.07, 0.065, 0.66, dashMat), side * 0.64, 0.845, -0.05);
-    const handle = add(box(0.028, 0.032, 0.20, chrome), side * 0.633, 0.955, -0.44);
-    void handle;
-    add(box(0.03, 0.05, 0.16, fabricDark), side * 0.63, 0.885, 0.12);
+    pushBox(geoDashTop, 0.04, 0.48, 1.45, side * 0.67, 0.72, -0.05);
+    pushBox(geoDashTop, 0.10, 0.03, 1.50, side * 0.64, 0.975, -0.05);
+    pushBox(geoFabricDark, 0.03, 0.16, 0.80, side * 0.645, 0.58, -0.18);
+    pushBox(geoChrome, 0.024, 0.028, 0.18, side * 0.638, 0.90, -0.42);
+    pushBox(geoFabricDark, 0.026, 0.045, 0.15, side * 0.638, 0.845, 0.10);
     for (let i = 0; i < 2; i++) {
-      add(box(0.016, 0.018, 0.05, mat(0x454b54, 0.55)),
-        side * 0.613, 0.892, 0.085 + i * 0.07);
+      pushBox(geoTrim, 0.014, 0.016, 0.045, side * 0.622, 0.852, 0.07 + i * 0.065);
     }
-    const speaker = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.105, 0.105, 0.025, 24).rotateZ(Math.PI / 2),
-      fabricDark,
-    );
-    speaker.position.set(side * 0.637, 0.63, 0.38);
-    const speakerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.105, 0.009, 8, 24), chrome,
-    );
-    speakerRing.position.set(side * 0.625, 0.63, 0.38);
-    speakerRing.rotation.y = Math.PI / 2;
-    const speakerCone = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.075, 0.03, 20).rotateZ(Math.PI / 2),
-      mat(0x22252b, 0.8),
-    );
-    speakerCone.position.set(side * 0.627, 0.63, 0.38);
-    group.add(speaker, speakerRing, speakerCone);
-    const tweeter = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 0.02, 16).rotateZ(Math.PI / 2),
-      fabricDark,
-    );
-    tweeter.position.set(side * 0.63, 0.97, 0.52);
-    group.add(tweeter);
-    // Coluna B e alça de teto ficam na estrutura da cabine
-    // (acima), conectadas à longarina e à cintura da porta.
+    geoFabricDark.push(place(
+      new THREE.CylinderGeometry(0.095, 0.095, 0.022, 20),
+      side * 0.642, 0.62, 0.36, 0, 0, Math.PI / 2,
+    ));
+    geoChrome.push(place(
+      new THREE.TorusGeometry(0.095, 0.008, 6, 20),
+      side * 0.632, 0.62, 0.36, 0, Math.PI / 2,
+    ));
+    // Refino 12: apoio de braço baixo, recesso da maçaneta
+    // interna e costura do painel da porta — tudo abaixo de
+    // 0,96 m, fora da linha de vista.
+    pushBox(geoFabricDark, 0.07, 0.035, 0.52, side * 0.625, 0.815, -0.12);
+    pushBox(geoFabricDark, 0.02, 0.05, 0.22, side * 0.642, 0.925, -0.42);
+    for (let i = 0; i < 15; i++) {
+      pushBox(geoStitch, 0.003, 0.003, 0.020, side * 0.643, 0.875, -0.62 + i * 0.06);
+    }
   }
+
+  // Fecha os acumuladores: um mesh por material.
+  flush(geoDash, dashMat);
+  flush(geoDashTop, dashTop);
+  flush(geoFabricDark, fabricDark);
+  flush(geoFabric, fabric);
+  flush(geoChrome, chrome);
+  flush(geoTrim, trimMat);
+  flush(geoStitch, mat(0xc9a876, 0.85));
+
+  // Refino 28: gotas/embaçamento só no plano do para-brisa do
+  // cockpit. A casca externa some na câmera interior; este plano
+  // transparente devolve o vidro molhado sem teto/pilar e sem
+  // cobrir cluster/volante/mãos. Alpha tem teto baixo, bordas
+  // mais molhadas e setor central limpo pelo limpador simulado.
+  const windshieldRainMaterial = new THREE.ShaderMaterial({
+    name: "windshield-rain28",
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uDroplet: { value: 0 },
+      uFog: { value: 0 },
+      uClear: { value: 0.72 },
+      uWiperPhase: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uDroplet;
+      uniform float uFog;
+      uniform float uClear;
+      uniform float uWiperPhase;
+      varying vec2 vUv;
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      void main() {
+        vec2 p = vUv;
+        float edge = smoothstep(0.18, 0.52, abs(p.x - 0.5)) * 0.72
+          + smoothstep(0.34, 0.52, abs(p.y - 0.52)) * 0.28;
+        vec2 grid = vec2(p.x * 34.0, p.y * 22.0 - uTime * 0.55);
+        vec2 cell = floor(grid);
+        vec2 local = fract(grid) - 0.5;
+        float seed = hash(cell);
+        float drop = smoothstep(0.34, 0.05, length(local))
+          * step(0.58, seed);
+        float streak = smoothstep(0.10, 0.0, abs(local.x))
+          * smoothstep(0.48, 0.05, abs(local.y))
+          * step(0.82, hash(cell + 19.0));
+        float sweep = 0.5 + 0.42 * sin(uWiperPhase * 6.2831853);
+        float cleared = smoothstep(0.34, 0.08, abs(p.x - sweep))
+          * smoothstep(0.04, 0.28, p.y)
+          * smoothstep(0.98, 0.72, p.y) * uClear;
+        float alpha = uDroplet * (0.035 + edge * 0.16)
+          + uDroplet * (drop * 0.20 + streak * 0.13)
+          + uFog * (0.05 + edge * 0.16);
+        alpha *= 1.0 - cleared * 0.86;
+        alpha = min(alpha, 0.30);
+        if (alpha < 0.003) discard;
+        gl_FragColor = vec4(vec3(0.78, 0.88, 0.94), alpha);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const windshieldRain = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.16, 0.72),
+    windshieldRainMaterial,
+  );
+  windshieldRain.name = "windshield-rain28";
+  windshieldRain.position.set(0, 1.28, 0.63);
+  windshieldRain.rotation.x = -0.49;
+  windshieldRain.renderOrder = 8;
+  windshieldRain.frustumCulled = false;
+  group.add(windshieldRain);
+
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) { obj.castShadow = false; obj.receiveShadow = true; }
   });
-  return { group, steeringWheel, hands };
+  return { group, steeringWheel, hands, setSpeedKmh };
 }
 
 /** Placa genérica branca (sem número real) desenhada em canvas. */
@@ -1911,19 +3244,40 @@ export function createCar(): Car {
   // padrão XYZ o carro torcia ao inclinar virado. O grupo é o mesmo
   // quando o GLB substitui a carroceria, então a ordem persiste.
   group.rotation.order = "YXZ";
+  // Blob de contato mais justo e firme (Refino 8): 2,15x4,35 m
+  // com opacidade 0,68 ancora o carro sem a mancha larga que
+  // 2,35x4,6 m espalhava além da carroceria (1,66x3,82 m).
+  group.add(contactShadow(2.15, 4.35, 0.68));
   const paint = new THREE.MeshPhysicalMaterial({
     color: 0xc91820, roughness: 0.30, metalness: 0.28,
     clearcoat: 1, clearcoatRoughness: 0.14,
   });
   const glass = new THREE.MeshPhysicalMaterial({
+    name: "car-glass28",
     color: 0x1a2836, roughness: 0.07, metalness: 0.15,
     clearcoat: 1, clearcoatRoughness: 0.05,
-    transparent: true, opacity: 0.42, depthWrite: false,
+    transparent: true, opacity: 0.55, depthWrite: false,
     side: THREE.DoubleSide,
   });
   const trim = mat(0x17191c, 0.6);
   const chrome = new THREE.MeshStandardMaterial({
     color: 0xd7dde3, roughness: 0.2, metalness: 0.92,
+  });
+  // Refino 12: detalhes estáticos novos acumulados por
+  // material e fundidos antes das rodas (projetor/DRL,
+  // setas, recessos, costuras, lábio/difusor, limpadores,
+  // moldura/parafusos da placa) — 6 meshes no total.
+  const trimGeos: THREE.BufferGeometry[] = [];
+  const chromeGeos: THREE.BufferGeometry[] = [];
+  const seamGeos: THREE.BufferGeometry[] = [];
+  const paintGeos: THREE.BufferGeometry[] = [];
+  const amberGeos: THREE.BufferGeometry[] = [];
+  const lensGeos: THREE.BufferGeometry[] = [];
+  const drlMat = new THREE.MeshStandardMaterial({
+    color: 0xdfe9ee, emissive: 0xbfe2ff, emissiveIntensity: 0.7, roughness: 0.3,
+  });
+  const amberMat = new THREE.MeshStandardMaterial({
+    color: 0xd98a2b, emissive: 0xb96a14, emissiveIntensity: 0.4, roughness: 0.3,
   });
 
   // Perfil lateral (z = comprimento, y = altura), extrudado na largura.
@@ -1962,10 +3316,21 @@ export function createCar(): Car {
   ], 1.40, paint);
   // Cabine envidraçada alta: para-brisa inclinado, teto reto, vigia
   // traseiro inclinado até a tampa vertical.
-  profile([
+  const cabinGlass = profile([
     [0.86, 0.98], [0.22, 1.44], [-1.02, 1.465], [-1.68, 1.06],
     [-1.72, 0.99], [0.82, 0.96],
   ], 1.24, glass, 0.035);
+  cabinGlass.name = "windshield-glass28";
+  // Núcleo escuro da cabine (Refino 9): sem ele, pelo vidro
+  // via-se a cabine oca de um lado ao outro (e o vão traseiro
+  // expunha o interior/estepe). Silhueta recuada ~6 cm do
+  // vidro; some na câmera interior junto da casca externa
+  // (main oculta tudo que não é cockpit/contact-shadow).
+  const cabinCore = profile([
+    [0.80, 0.98], [0.24, 1.40], [-1.00, 1.42], [-1.60, 1.02],
+    [-1.64, 0.58], [0.80, 0.58],
+  ], 1.08, mat(0x14171c, 0.95), 0.02);
+  cabinCore.name = "cabin-core";
   // Teto pintado reto sobre a cabine.
   profile([
     [0.14, 1.375], [-1.16, 1.405], [-1.04, 1.47], [0.26, 1.44],
@@ -1982,10 +3347,15 @@ export function createCar(): Car {
   );
   brakeLight.position.set(0, 1.47, -1.345);
   brakeLight.rotation.x = 0.16;
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.010, 0.11, 8), trim);
-  antenna.position.set(0, 1.53, -0.92);
-  antenna.rotation.x = 0.35;
-  group.add(spoiler, brakeLight, antenna);
+  group.add(spoiler, brakeLight);
+  // Refino 12: antena shark na cor da carroceria (antes
+  // vareta) com junta escura na base, como no GLB.
+  profile([
+    [-0.80, 1.462], [-0.93, 1.528], [-1.05, 1.462],
+  ], 0.030, paint, 0.008);
+  trimGeos.push(placedGeo(
+    new THREE.BoxGeometry(0.05, 0.012, 0.26), 0, 1.462, -0.925,
+  ));
 
   // Laterais: colunas, friso de porta, maçanetas na cor, retrovisores,
   // vincos das portas e caixas de roda.
@@ -2008,7 +3378,27 @@ export function createCar(): Car {
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.19), paint);
       handle.position.set(side * 0.75, 0.886, z);
       group.add(handle);
+      // Refino 12: recesso escuro atrás da maçaneta e
+      // fechadura na dianteira, como no GLB.
+      trimGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.02, 0.052, 0.21), side * 0.740, 0.886, z,
+      ));
+      if (z === -0.14) {
+        trimGeos.push(placedGeo(
+          new THREE.CylinderGeometry(0.0075, 0.0075, 0.012, 10)
+            .rotateZ(Math.PI / 2),
+          side * 0.770, 0.886, z - 0.062,
+        ));
+      }
     }
+    // Costura inferior das portas e saia pintada sobre a
+    // soleira (Refino 12).
+    seamGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.012, 0.012, 1.62), side * 0.744, 0.375, -0.24,
+    ));
+    paintGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.02, 0.03, 1.55), side * 0.740, 0.325, -0.12,
+    ));
     const mirrorBase = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.10), trim);
     mirrorBase.position.set(side * 0.72, 1.04, 0.58);
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.20), paint);
@@ -2016,6 +3406,14 @@ export function createCar(): Car {
     const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.115, 0.17), chrome);
     mirrorGlass.position.set(side * 0.80, 1.07, 0.472);
     group.add(mirrorBase, mirror, mirrorGlass);
+    // Refino 12: seta genérica na face frontal e moldura
+    // escura atrás do vidro do retrovisor.
+    amberGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.07, 0.016, 0.012), side * 0.80, 1.03, 0.682,
+    ));
+    trimGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.085, 0.128, 0.010), side * 0.80, 1.07, 0.480,
+    ));
     // Caixa de roda escura + arco do para-lama nos eixos do GLB.
     for (const z of [1.10, -1.35]) {
       const arch = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24), trim);
@@ -2066,22 +3464,36 @@ export function createCar(): Car {
     head.rotation.y = -side * 0.30;
     head.rotation.x = -0.08;
     group.add(head);
+    // Refino 12: projetor + refletor com anéis cromados,
+    // lentes convexas e DRL segmentado, como no GLB.
     for (const [dx, r] of [[-0.10, 0.062], [0.11, 0.048]] as const) {
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.03, 18), headLens);
-      lamp.rotation.x = Math.PI / 2;
-      lamp.rotation.y = -side * 0.30;
-      lamp.position.set(side * 0.50 + dx, 0.765, 1.825 - Math.abs(dx) * 0.28);
-      group.add(lamp);
+      const lx = side * 0.50 + dx;
+      const lz = 1.828 - Math.abs(dx) * 0.28;
+      chromeGeos.push(placedGeo(
+        new THREE.TorusGeometry(r * 0.82, 0.008, 6, 20),
+        lx, 0.765, lz, 0, -side * 0.30,
+      ));
+      chromeGeos.push(placedGeo(
+        new THREE.CylinderGeometry(r * 0.45, r * 0.85, 0.04, 18, 1, true)
+          .rotateX(Math.PI / 2),
+        lx, 0.765, lz - 0.018, 0, -side * 0.30,
+      ));
+      lensGeos.push(placedGeo(
+        new THREE.SphereGeometry(r * 0.62, 14, 10),
+        lx, 0.765, lz + 0.004, 0, -side * 0.30, 0, 1, 1, 0.55,
+      ));
     }
-    const indicator = new THREE.Mesh(
+    for (let i = 0; i < 5; i++) {
+      lensGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.068, 0.016, 0.014),
+        side * 0.50 + (i - 2) * 0.082, 0.700, 1.815 - Math.abs(i - 2) * 0.012,
+        0, -side * 0.30,
+      ));
+    }
+    amberGeos.push(placedGeo(
       new THREE.BoxGeometry(0.16, 0.045, 0.02),
-      new THREE.MeshStandardMaterial({
-        color: 0xd98a2b, emissive: 0xb96a14, emissiveIntensity: 0.4, roughness: 0.3,
-      }),
-    );
-    indicator.position.set(side * 0.60, 0.705, 1.80);
-    indicator.rotation.y = -side * 0.30;
-    group.add(indicator);
+      side * 0.60, 0.705, 1.80, 0, -side * 0.30,
+    ));
     // Neblina redondo em moldura preta no para-choque.
     const fogHousing = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.17, 0.05), trim);
     fogHousing.position.set(side * 0.55, 0.405, 1.845);
@@ -2090,6 +3502,9 @@ export function createCar(): Car {
     fog.rotation.x = Math.PI / 2;
     fog.position.set(side * 0.55, 0.405, 1.87);
     group.add(fogHousing, fog);
+    chromeGeos.push(placedGeo(
+      new THREE.TorusGeometry(0.052, 0.008, 6, 20), side * 0.55, 0.405, 1.888,
+    ));
     // Lanterna traseira nas laterais, abraçando o canto.
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.20, 0.07), tailMat);
     tail.position.set(side * 0.52, 0.93, -1.815);
@@ -2099,10 +3514,25 @@ export function createCar(): Car {
     const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.045, 0.03), tailMat);
     reflector.position.set(side * 0.50, 0.42, -1.87);
     group.add(tail, tailSide, reflector);
+    // Refino 12: segmento de ré claro e filete cromado
+    // interno da lanterna, como no GLB.
+    lensGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.12, 0.07, 0.02),
+      side * 0.42, 0.93, -1.852, 0, side * 0.22,
+    ));
+    chromeGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.40, 0.014, 0.015),
+      side * 0.52, 1.008, -1.842, 0, side * 0.22,
+    ));
+    chromeGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.40, 0.010, 0.015),
+      side * 0.52, 0.855, -1.842, 0, side * 0.22,
+    ));
   }
   // Limpadores do para-brisa e da vigia traseira.
   for (const side of [-1, 1]) {
     const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.52), trim);
+    wiper.name = "wiper28";
     wiper.position.set(side * 0.34, 1.015, 0.83);
     wiper.rotation.set(0.72, side * 0.5, 0);
     group.add(wiper);
@@ -2111,6 +3541,40 @@ export function createCar(): Car {
   rearWiper.position.set(0.22, 1.13, -1.70);
   rearWiper.rotation.set(-0.72, 0.9, 0);
   group.add(rearWiper);
+  // Refino 12: pivôs e borrachas dos limpadores, costuras do
+  // capô/tampa, tampa do tanque, lábio do para-choque e
+  // aletas do difusor — fundidos nos acumuladores.
+  for (const side of [-1, 1]) {
+    trimGeos.push(placedGeo(
+      new THREE.CylinderGeometry(0.016, 0.018, 0.022, 10),
+      side * 0.34, 1.005, 0.845, 0.72,
+    ));
+    seamGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.012, 0.008, 0.86),
+      side * 0.60, 0.925, 1.22, 0.188,
+    ));
+    seamGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.012, 0.008, 0.78),
+      side * 0.58, 1.26, -1.35, -0.55,
+    ));
+  }
+  trimGeos.push(placedGeo(
+    new THREE.CylinderGeometry(0.015, 0.017, 0.020, 10),
+    0.22, 1.12, -1.715, -0.72,
+  ));
+  seamGeos.push(placedGeo(
+    new THREE.TorusGeometry(0.055, 0.006, 6, 20),
+    0.745, 0.88, -1.28, 0, Math.PI / 2,
+  ));
+  trimGeos.push(placedGeo(
+    new THREE.BoxGeometry(1.15, 0.04, 0.06), 0, 0.26, 1.83, 0.15,
+  ));
+  for (let i = 0; i < 4; i++) {
+    trimGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.014, 0.09, 0.07),
+      -0.30 + i * 0.20, 0.27, -1.875, -0.15,
+    ));
+  }
 
   const plateMat = new THREE.MeshStandardMaterial({ map: plateTexture(), roughness: 0.45 });
   const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.145, 0.02), plateMat);
@@ -2118,6 +3582,31 @@ export function createCar(): Car {
   const plateR = plateF.clone();
   plateR.position.set(0, 0.60, -1.90);
   plateR.rotation.y = Math.PI;
+  // Refino 12: moldura, parafusos e luz da placa traseira
+  // (placa branca sem texto, como no GLB).
+  for (const [py, pz] of [[0.565, 1.90], [0.60, -1.90]] as const) {
+    trimGeos.push(placedGeo(
+      new THREE.BoxGeometry(0.47, 0.165, 0.015), 0, py, pz - Math.sign(pz) * 0.008,
+    ));
+    for (const sx of [-0.17, 0.17]) {
+      chromeGeos.push(placedGeo(
+        new THREE.CylinderGeometry(0.008, 0.008, 0.010, 10).rotateX(Math.PI / 2),
+        sx, py + 0.045, pz + Math.sign(pz) * 0.012,
+      ));
+    }
+  }
+  trimGeos.push(placedGeo(
+    new THREE.BoxGeometry(0.16, 0.025, 0.02), 0, 0.705, -1.885,
+  ));
+  // Fecha os acumuladores do Refino 12: um mesh por material.
+  group.add(
+    fusedMesh(trimGeos, trim),
+    fusedMesh(chromeGeos, chrome),
+    fusedMesh(seamGeos, mat(0x5d0d10, 0.6)),
+    fusedMesh(paintGeos, paint),
+    fusedMesh(amberGeos, amberMat),
+    fusedMesh(lensGeos, drlMat),
+  );
   const rearValance = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.14, 0.05), trim);
   rearValance.position.set(0, 0.335, -1.86);
   const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.14, 12), chrome);
@@ -2159,6 +3648,42 @@ export function createCar(): Car {
       mat(0x6d7278, 0.45),
     );
     wheel.add(brake);
+    // Refino 12: porcas + tampa central cromados fundidos e
+    // banda de rodagem com relevo + anel lateral + válvula
+    // escuros fundidos — giram com a roda (filhos dela).
+    // Blocos rentes ao raio externo (0,333): sem afundar.
+    const nutGeos: THREE.BufferGeometry[] = [
+      placedGeo(
+        new THREE.CylinderGeometry(0.028, 0.028, 0.012, 16).rotateZ(Math.PI / 2),
+        Math.sign(x) * 0.098, 0, 0,
+      ),
+    ];
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      nutGeos.push(placedGeo(
+        new THREE.CylinderGeometry(0.011, 0.011, 0.02, 6).rotateZ(Math.PI / 2),
+        Math.sign(x) * 0.098, Math.cos(a) * 0.032, Math.sin(a) * 0.032,
+      ));
+    }
+    wheel.add(fusedMesh(nutGeos, chrome));
+    const treadGeos: THREE.BufferGeometry[] = [
+      placedGeo(
+        new THREE.TorusGeometry(0.27, 0.006, 5, 24).rotateY(Math.PI / 2),
+        Math.sign(x) * 0.078, 0, 0,
+      ),
+      placedGeo(
+        new THREE.CylinderGeometry(0.0055, 0.0065, 0.034, 8),
+        Math.sign(x) * 0.078, 0.188, 0.078, 0.4, 0, Math.sign(x) * 0.55,
+      ),
+    ];
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      treadGeos.push(placedGeo(
+        new THREE.BoxGeometry(0.13, 0.018, 0.055),
+        0, Math.cos(a) * 0.324, Math.sin(a) * 0.324, a,
+      ));
+    }
+    wheel.add(fusedMesh(treadGeos, mat(0x1d1f22, 0.95)));
     pivot.add(wheel);
     group.add(pivot);
     wheels.push(wheel);
@@ -2170,9 +3695,139 @@ export function createCar(): Car {
   return {
     group, wheels, frontPivots,
     cockpit: cockpit.group, steeringWheel: cockpit.steeringWheel,
-    cockpitHands: cockpit.hands,
+    cockpitHands: cockpit.hands, setSpeedKmh: cockpit.setSpeedKmh,
   };
 }
+
+/**
+ * Refino 9 — botão Entrar nunca é clique morto.
+ *
+ * O interact() do main só age perto da porta/carro (prompt
+ * "E ou botão: ..." visível), dentro do carro (Sair) ou perto
+ * da porta por dentro; fora disso retornava em silêncio e o
+ * dono tocava sem nenhuma resposta. Este instalador lê só o
+ * estado que o HUD já publica no DOM (#prompt, #car-chip com
+ * distância/seta, classes do body) e, quando o clique NÃO vai
+ * ter efeito, explica o porquê e orienta: distância e direção
+ * do carro, contornar parede, voltar à porta ou sair da vista
+ * aérea. Quando a ação vai acontecer, não interfere.
+ * Instalado na importação do módulo (guard contra duplicar);
+ * o main pode chamar installInteractGuidance() explicitamente
+ * sem duplicar o listener.
+ */
+let interactGuidanceInstalled = false;
+let interactGuideEl: HTMLDivElement | null = null;
+let interactGuideTimer = 0;
+let lastInteractGuideAt = 0;
+let lastInteractGuideText = "";
+/**
+ * Refino 11: guia chamavel direto pelo main (tecla E e botao).
+ * Antes o feedback dependia de ler #prompt/#car-chip do DOM e
+ * sumia quando o prompt estava visivel mas a acao nao acontecia
+ * (desktop: E longe sem nenhuma resposta). Dedupe por texto/tempo
+ * para main + listener antigo nao piscarem duas vezes.
+ */
+export function showInteractGuide(message: string): void {
+  if (typeof document === "undefined") return;
+  const now = performance.now();
+  if (message === lastInteractGuideText && now - lastInteractGuideAt < 1200) {
+    return;
+  }
+  lastInteractGuideText = message;
+  lastInteractGuideAt = now;
+  if (!interactGuideEl) {
+    interactGuideEl = document.createElement("div");
+    interactGuideEl.id = "interact-guide";
+    interactGuideEl.setAttribute("role", "status");
+    interactGuideEl.setAttribute("aria-live", "polite");
+    interactGuideEl.setAttribute("aria-atomic", "true");
+    interactGuideEl.hidden = true;
+    document.body.appendChild(interactGuideEl);
+  }
+  interactGuideEl.textContent = message;
+  interactGuideEl.hidden = false;
+  window.clearTimeout(interactGuideTimer);
+  interactGuideTimer = window.setTimeout(() => {
+    if (interactGuideEl) interactGuideEl.hidden = true;
+  }, 5200);
+  const chip = document.querySelector<HTMLElement>("#car-chip");
+  if (chip && chip.style.display !== "none") {
+    chip.classList.add("guide-flash");
+    window.setTimeout(() => chip.classList.remove("guide-flash"), 1700);
+  }
+}
+export function installInteractGuidance(): void {
+  if (interactGuidanceInstalled || typeof document === "undefined") return;
+  const button = document.querySelector<HTMLButtonElement>("#btn-interact");
+  if (!button) return;
+  interactGuidanceInstalled = true;
+  const show = showInteractGuide;
+  const maybeGuide = (): void => {
+    const body = document.body;
+    // Dentro do carro o botão é Sair e sempre funciona.
+    if (body.classList.contains("car-mode")) return;
+    if (body.classList.contains("aerial-mode")) {
+      show("Você está na vista aérea: toque em “Descer aqui” ou " +
+        "“Voltar ao avatar” e depois chegue junto ao carro ou a " +
+        "uma porta para entrar.");
+      return;
+    }
+    const prompt = document.querySelector<HTMLElement>("#prompt");
+    const promptText = prompt?.textContent ?? "";
+    const promptVisible = !!prompt && prompt.style.display !== "none" &&
+      promptText.trim() !== "";
+    // Prompt de interação visível = o clique vai funcionar.
+    if (promptVisible && promptText.startsWith("E ou botão")) return;
+    if ((button.textContent ?? "").trim() === "Sair") {
+      // Dentro de um prédio, longe da porta.
+      show("Para sair, volte até a porta deste ponto: o botão " +
+        "Sair só funciona junto a ela (até 4 m).");
+      return;
+    }
+    const chip = document.querySelector<HTMLElement>("#car-chip");
+    const chipText = chip?.textContent ?? "";
+    const distMatch = chipText.match(/(\d+)\s*m/);
+    if (chip && chip.style.display !== "none" && distMatch) {
+      const arrow = document.querySelector<HTMLElement>("#car-chip-arrow");
+      const rotMatch = (arrow?.style.transform ?? "")
+        .match(/rotate\((-?[\d.]+)rad\)/);
+      const rel = rotMatch ? Number(rotMatch[1]) : 0;
+      const direction = Math.abs(rel) < 0.6 ? "à frente"
+        : Math.abs(rel) > 2.5 ? "atrás de você"
+        : rel > 0 ? "à sua direita" : "à sua esquerda";
+      show(`Ainda não dá para entrar: seu carro está a ` +
+        `${distMatch[1]} m, ${direction}. Siga a seta do aviso ` +
+        `🚗 e aproxime até aparecer “entrar no carro” (até 4 m). ` +
+        `Para um prédio, chegue junto à porta do ponto.`);
+      return;
+    }
+    // Chip oculto a pé = carro a menos de 6 m, mas fora do
+    // alcance de 4,5 m ou sem linha de vista (parede no meio).
+    show("Você está perto do carro (menos de 6 m), mas fora do " +
+      "alcance ou com uma parede no caminho. Contorne até " +
+      "aparecer “entrar no carro” — ou chegue junto à porta de " +
+      "um ponto para entrar nele.");
+  };
+  // Acessibilidade barata: anuncia o atalho no próprio botão e
+  // deixa fechar o guia com Esc (ele é só leitura, sem foco).
+  button.setAttribute("aria-keyshortcuts", "E");
+  button.addEventListener("click", maybeGuide);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && interactGuideEl &&
+        !interactGuideEl.hidden) {
+      interactGuideEl.hidden = true;
+      window.clearTimeout(interactGuideTimer);
+      return;
+    }
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "e") return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+    maybeGuide();
+  });
+}
+installInteractGuidance();
 
 /**
  * Interior simples gerado sob demanda dentro do footprint real.
@@ -2189,6 +3844,33 @@ export function createCar(): Car {
  * Só móveis de chão entram (nada de mercadoria sobre o balcão).
  */
 export function buildInterior(e: Enterable): THREE.Group {
+  // Refino 15: repartição pública elegível ganha interior
+  // detalhado por tipologia (sem nome/marca de órgão) dentro da
+  // planta real; o atendente genérico é o mesmo de antes.
+  if (e.commerceInterior?.eligible && e.facade) {
+    return buildCommerceInterior({
+      type: e.commerceInterior.type,
+      polygon: e.polygon,
+      base: e.base,
+      height: e.height,
+      facade: e.facade,
+      outward: e.outward,
+      physics: e.physics,
+      seed: e.building?.id ?? Math.round(e.facade[0] * 10 + e.facade[1]),
+    }, () => createAvatar(attendantStyle51("publico"))); // Refino 51: nunca clone
+  }
+  if (e.publicInterior?.eligible && e.facade) {
+    return buildPublicInterior({
+      type: e.publicInterior.type,
+      polygon: e.polygon,
+      base: e.base,
+      height: e.height,
+      facade: e.facade,
+      outward: e.outward,
+      physics: e.physics,
+      seed: e.building?.id ?? Math.round(e.facade[0] * 10 + e.facade[1]),
+    }, () => createAvatar(attendantStyle51("publico"))); // Refino 51: nunca clone
+  }
   const group = new THREE.Group();
   const [cx, cz] = centroid(e.polygon);
   const wallH = e.kind === "igreja"
@@ -2362,13 +4044,48 @@ export function buildInterior(e: Enterable): THREE.Group {
     return true;
   };
 
-  if (e.kind === "igreja") {
+  const historicKind = e.historic?.eligible ? e.historic.kind : null;
+  if (historicKind === "mercado-ribeira") {
+    // Refino 19: bancas de artesanato genéricas (volumes coloridos
+    // sem rótulo/produto/preço) + balcão de atendimento desativado.
+    // Tipologia declarada dentro da planta real, sem banca real.
+    const stallColors = [0xc94f7c, 0x2e9cca, 0xe3a82b, 0x5fa86b, 0xe07b39, 0x8e6bb8];
+    let stallIndex = 0;
+    for (const du of [-3.2, -0.4, 2.4]) {
+      for (const dv of [-2.7, 2.7]) {
+        box(du, dv, 1.5, 1.0, 2.2, 0x8a5a33); // banca
+        box(du, dv, 1.3, 0.38, 2.0,
+          stallColors[stallIndex++ % stallColors.length],
+          floorY + 1.0); // volumes genéricos sem rótulo
+        box(du, dv, 1.9, 0.1, 2.6,
+          stallColors[stallIndex % stallColors.length],
+          floorY + 2.15); // toldo genérico
+      }
+    }
+    box(4.6, 0, 3.6, 1.08, 0.9, 0x6b4226); // balcão de atendimento
+    box(4.6, 0, 3.6, 0.08, 1.0, 0xc9a35c, floorY + 1.08);
+  } else if (historicKind === "amparo") {
+    // Ateliê genérico: cavaletes lisos (sem obra/marca) + balcão.
+    for (const [du, dv] of [[-2.8, -2.4], [-2.8, 2.4], [0, -2.6], [0, 2.6], [2.6, -2.4]] as const) {
+      box(du, dv, 0.9, 1.5, 0.12, 0xf4efe3);
+      box(du, dv, 0.12, 1.1, 0.7, 0x8a5a33);
+    }
+    box(4.4, 0, 3.2, 1.05, 0.9, 0x6b4226); // balcão
+  } else if (e.kind === "igreja") {
     box(4.5, 0, 3.2, 1.15, 1.1, 0xffffff); // altar
     box(5.6, 0, 0.18, 2.6, 0.18, 0xe9b949); // cruz (haste)
     box(5.6, 0, 1.1, 0.18, 0.18, 0xe9b949, floorY + 1.7);
     for (const du of [-3.4, -1.6, 0.2, 2.0]) {
       box(du, -1.9, 2.6, 0.55, 0.55, 0x7a4a28); // bancos
       box(du, 1.9, 2.6, 0.55, 0.55, 0x7a4a28);
+    }
+    if (historicKind === "sao-bento" ||
+        historicKind === "sao-francisco" ||
+        historicKind === "alto-da-se") {
+      // Balcão de atendimento ao visitante genérico perto da
+      // porta, fora do corredor central da nave.
+      box(-4.4, 2.9, 1.8, 1.05, 0.7, 0x6b4226);
+      box(-4.4, 2.9, 1.8, 0.08, 0.8, 0xc9a35c, floorY + 1.05);
     }
   } else if (e.kind === "mercado") {
     for (const du of [-3, 0, 3]) {
@@ -2417,16 +4134,45 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(-4.6, 3.1, 0.55, 1.5, 0.45, 0x17365d); // totem de senha
     for (const [du, dv] of [[-2.8, -2.1], [-2.8, -1.2], [-2.8, 1.2], [-2.8, 2.1],
                             [-0.6, -2.3], [-0.6, 2.3], [1.4, -2.5], [1.4, 2.5]] as const) {
-      box(du, dv, 0.52, 0.52, 0.52, 0x39a7a5); // cadeiras de espera
-      box(du - 0.28, dv, 0.52, 0.95, 0.08, 0x2b7f7d); // encosto
+      box(du, dv, 0.52, 0.10, 0.52, 0x8a5a33, floorY + 0.42); // assento madeira Refino 51
+      box(du - 0.28, dv, 0.52, 0.55, 0.08, 0x6b4226, floorY + 0.45); // encosto madeira
     }
   } else {
+    // Refino 44: genérico não é caixa bege vazia — tapete,
+    // balcão com tampo, espera, fila, estantes e planta.
+    box(0, 0, 4.6, 0.03, 6.4, 0x7a8aa0, floorY + 0.01);
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
+    box(3.8, 0, 3.7, 0.08, 1.0, 0xc9a35c, floorY + 1.05);
     for (const [du, dv] of [[-2.6, -2], [-2.6, 2], [0.2, -2.4], [0.2, 2.4]] as const) {
-      box(du, dv, 0.55, 0.55, 0.55, 0x39a7a5); // cadeiras
+      box(du, dv, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42); // assento madeira Refino 51
+      box(du - 0.3, dv, 0.55, 0.55, 0.08, 0x6b4226, floorY + 0.45);
+    }
+    for (const dv of [-1.1, 1.1]) {
+      box(1.8, dv, 0.09, 0.95, 0.09, 0x8a97a8); // poste de fila
     }
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
+    // Refino 51: vaso + folhagem esférica, não cubo verde.
+    for (const dv of [-3, 3]) {
+      if (!box(-4.4, dv, 0.5, 0.55, 0.5, 0xa85f3a)) continue;
+      const [px2, pz2] = at(-4.4, dv);
+      for (const [ox2, oy2, oz2, r2] of [[0,1.05,0,0.34],[-0.18,0.88,0.1,0.24],[0.18,0.9,-0.08,0.26]] as const) {
+        const leaf = new THREE.Mesh(
+          new THREE.SphereGeometry(r2, 10, 8), mat(0x3f7040, 0.95));
+        leaf.position.set(px2 + ox2, floorY + oy2, pz2 + oz2);
+        leaf.scale.y = 0.82; group.add(leaf);
+      }
+    }
+  }
+  if (obstacles.length < 4) {
+    // Refino 49: interior nunca vazio (Prefeitura/São Francisco/
+    // Misericórdia) — balcão+espera compactos no centro útil,
+    // margem fina, tipologia genérica sem marca/vínculo oficial.
+    box(1.6, 0, 2.6, 1.05, 0.8, 0x24507e, floorY, 0.05);
+    box(1.6, 0, 2.7, 0.08, 0.9, 0xc9a35c, floorY + 1.05, 0.05);
+    box(-1.4, -1.4, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42, 0.05);
+    box(-1.4, 1.4, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42, 0.05);
+    box(-0.2, 0, 3.2, 0.03, 2.2, 0x7a8aa0, floorY + 0.01, 0.05);
   }
   if (obstacles.length === 0) {
     // Planta tão estreita/irregular que nada do layout coube: pelo
@@ -2443,13 +4189,15 @@ export function buildInterior(e: Enterable): THREE.Group {
 
   // Atendente virtual atrás do balcão (futuro agente de IA ou humano
   // em home office — ver docs/PARCEIROS.md). Uniforme por tipo de ponto.
+  // Refino 51: uniforme saturado distinto do avatar (off-white/
+  // cordão/barba são só do personagem principal).
   const attendantStyles: Record<InteriorKind, AvatarStyle> = {
-    restaurante: { shirt: 0xf3ead8, pants: 0x333a44, skin: 0x7a4a2b },
-    loja: { shirt: 0x24507e, pants: 0x2c3138, skin: 0xb07a4f },
-    mercado: { shirt: 0x2e7d4f, pants: 0x2c4a73, skin: 0x8d5524 },
-    publico: { shirt: 0xe8edf2, pants: 0x24344d, skin: 0x9c6642 },
-    igreja: { shirt: 0xf7f3e8, pants: 0x4a4238, skin: 0xa06a42 },
-    generico: { shirt: 0x5b6a80, pants: 0x2c3138, skin: 0x8d5524 },
+    restaurante: attendantStyle51("restaurante"),
+    loja: attendantStyle51("loja"),
+    mercado: attendantStyle51("mercado"),
+    publico: attendantStyle51("publico"),
+    igreja: attendantStyle51("igreja"),
+    generico: attendantStyle51("generico"),
   };
   // Ordem importa: mercado fica perto do caixa (du=-5, junto à porta),
   // restaurante entre balcão e prateleira com folga; os últimos pontos
@@ -2498,7 +4246,55 @@ export function buildInterior(e: Enterable): THREE.Group {
     attendantPlaced = candidates.some(([du, dv]) => placeAttendant(du, dv));
   }
   void attendantPlaced;
+  // Refino 19: todo interior genérico/histórico tem ponto de
+  // interação no balcão/atendente (antes só comércio/repartição
+  // elegíveis tinham; igreja/mercado genérico era clique morto).
+  // Presença nasce DESATIVADA: sem aceite não há catálogo, preço,
+  // pedido, ingresso, horário nem vínculo oficial afirmados.
+  {
+    const presenceKind: PresenceKind =
+      historicKind === "sao-bento" || historicKind === "sao-francisco" ||
+      historicKind === "alto-da-se" || e.kind === "igreja"
+        ? "cultura"
+        : historicKind === "amparo" ||
+          historicKind === "mercado-ribeira" ? "comercio"
+        : e.kind === "publico" ? "reparticao"
+        : e.kind === "generico" ? "servico" : "comercio";
+    const attendantGroup = (group.userData.attendant as
+      Avatar | undefined)?.group;
+    const [px, pz] = attendantGroup
+      ? [attendantGroup.position.x, attendantGroup.position.z]
+      : at(0, 0);
+    group.userData.presence = initialPresence(presenceKind);
+    group.userData.presencePoint = { x: px, z: pz, radius: 3.0 };
+    group.userData.historicInterior = e.historic;
+  }
 
+  // Refino 50: foco do enquadramento (balcão/atendente) e spawn
+  // junto à porta mirando o foco — câmera nasce vendo mobiliário,
+  // não parede bege. Painéis coloridos genéricos na parede do
+  // fundo (sem marca/texto) p/ nenhum interior ler vazio.
+  {
+    const att = (group.userData.attendant as Avatar | undefined)?.group;
+    const [fx, fz] = att ? [att.position.x, att.position.z] : at(3.6, 0);
+    group.userData.focalPoint = { x: fx, z: fz };
+    for (const [du, dv] of [[-4.6, 0], [-3.8, 0], [-3, 0], [-2.2, 0]] as const) {
+      if (!inside(du, dv, 0.3, 0.3, 0.2)) continue;
+      const [sx2, sz2] = at(du, dv);
+      group.userData.spawn = { x: sx2, z: sz2 };
+      break;
+    }
+    // Refino 51: quadros emoldurados contidos, não painéis
+    // chapados gigantes (A56).
+    const panelColors = [0x7a8a6b, 0xb08a5a, 0x5a6e8a];
+    panelColors.forEach((color, i) => {
+      box(5.58, (i - 1) * 2.1, 1.24, 0.92, 0.06, 0x4a3a28,
+        floorY + 1.42, 0.05); // moldura madeira
+      box(5.52, (i - 1) * 2.1, 1.08, 0.78, 0.06, color,
+        floorY + 1.49, 0.05);
+    });
+    box(0, 0, 4.8, 0.03, 6.6, 0x51657e, floorY + 0.012, 0.05);
+  }
   // Placa clampada dentro da planta: encolhe com a largura e recua
   // do fundo até os cantos caberem com margem; nunca fora da parede.
   const sign = createSign(e.place.name);
@@ -2535,9 +4331,11 @@ export function buildInterior(e: Enterable): THREE.Group {
     sign.position.set(sx, 0, sz);
     sign.scale.setScalar(0.3);
   }
+  // Refino 51: letreiro mais baixo/menor, inteiro no quadro.
+  sign.scale.multiplyScalar(0.82);
   sign.position.y = floorY + Math.max(
-    1.6,
-    Math.min(wallH - 0.55, 3.1, wallH - 0.45 * sign.scale.x - 0.05),
+    1.45,
+    Math.min(wallH - 0.75, 2.45, wallH - 0.45 * sign.scale.x - 0.05),
   );
   sign.rotation.y = Math.atan2(-ux, -uz);
   group.add(sign);
@@ -2545,7 +4343,7 @@ export function buildInterior(e: Enterable): THREE.Group {
   const [ccx, ccz] = at(0, 0);
   const lightX = pointInPolygon(ccx, ccz, e.polygon) ? ccx : cx;
   const lightZ = pointInPolygon(ccx, ccz, e.polygon) ? ccz : cz;
-  const light = new THREE.PointLight(0xffe6b8, 55, 34, 1.7);
+  const light = new THREE.PointLight(0xffe6b8, 85, 38, 1.6) // Refino 49: interior legível;
   light.position.set(lightX, floorY + wallH - 0.5, lightZ);
   group.add(light);
   const ambient = new THREE.PointLight(0xffffff, 14, 22, 1.8);
@@ -2673,7 +4471,8 @@ export function buildPins(places: PlaceLike[], options: PinsOptions = {}): Pins 
     let visible = 0;
     const camDist = camera.position.distanceTo(focus);
     // Vista de cima/longe: raio maior; andando: só o entorno.
-    const radius = THREE.MathUtils.clamp(camDist * 2.6, 260, 2400);
+    // Refino 44: raio/escala contidos (cone gigante na via).
+    const radius = THREE.MathUtils.clamp(camDist * 1.4, 170, 720);
     anchors.forEach((anchor, i) => {
       const d = Math.hypot(anchor.x - focus.x, anchor.z - focus.z);
       if (d > radius) {
@@ -2681,8 +4480,11 @@ export function buildPins(places: PlaceLike[], options: PinsOptions = {}): Pins 
         return;
       }
       visible++;
-      const s = THREE.MathUtils.clamp(camDist / 55, 0.38, 9) *
-        THREE.MathUtils.clamp(d / 300, 0.7, 1.6);
+      const camD = Math.hypot(anchor.x - camera.position.x,
+        anchor.z - camera.position.z);
+      if (camD < 7) { mesh.setMatrixAt(i, hidden); return; }
+      const s = THREE.MathUtils.clamp(camDist / 90, 0.26, 1.5) *
+        THREE.MathUtils.clamp(d / 300, 0.7, 1.15);
       // A ponta da geometria fica ~0,11·s abaixo da origem: compensa
       // para a ponta (com o balanço) nunca mergulhar no teto.
       pos.set(

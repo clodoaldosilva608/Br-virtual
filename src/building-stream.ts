@@ -5,6 +5,8 @@ import {
   type Building, type Road, type RoadGrid,
 } from "./buildings";
 import { TILE_SIZE, type TileWorld } from "./tiles";
+import type { StaticCollider } from "./physics";
+import { streamTaskScore, type SceneKind } from "./scene-budget";
 
 /**
  * Streaming de edificações por tile de 256 m (correção da trava no
@@ -35,6 +37,15 @@ export interface BuildingStreamOptions {
   downgradeRadius: number;
   /** Prédios por lote no build completo (fatia de trabalho). */
   batchSize?: number;
+  /** Refino 14: colisores sólidos (muro/portão) de cada lote. */
+  onColliders?: (colliders: StaticCollider[]) => void;
+  /** Refino 16: contadores P3/P4 de cada lote construído. */
+  /** Refino 28: objetos recém-construídos p/ registrar material molhado. */
+  onBuiltObjects?: (objects: THREE.Object3D[]) => void;
+  onRefino16?: (stats: {
+    casa: number; conjunto: number; torre: number;
+    tris: number; colliders: number;
+  }) => void;
 }
 
 type TileState = "pending" | "impostor" | "full";
@@ -50,6 +61,8 @@ interface StreamTile {
   /** Lotes do build completo em andamento (troca só quando fecha). */
   pendingFull: THREE.Object3D[] | null;
   pendingFullOffset: number;
+  /** Refino 44: impostor em lotes visíveis progressivos. */
+  pendingImpostorOffset: number;
   /** Recebeu prédios novos depois de construído: reconstruir. */
   dirty: boolean;
 }
@@ -90,6 +103,15 @@ export class BuildingStream {
     this.batchSize = options.batchSize ?? 90;
   }
 
+  /** Refino 7: raio completo acompanha a qualidade sem reiniciar. */
+  setFullRadius(fullRadius: number): void {
+    this.options.fullRadius = fullRadius;
+    this.options.downgradeRadius = Math.max(
+      this.options.downgradeRadius, fullRadius + 320,
+    );
+    this.lastPlanAt = 0;
+  }
+
   /** Agrupa prédios por tile. Tile já construído é marcado p/ refazer. */
   addBuildings(buildings: Building[]): void {
     for (const building of buildings) {
@@ -108,6 +130,7 @@ export class BuildingStream {
           objects: [],
           pendingFull: null,
           pendingFullOffset: 0,
+          pendingImpostorOffset: 0,
           dirty: false,
         };
         this.tiles.set(key, tile);
@@ -137,6 +160,7 @@ export class BuildingStream {
     tile.objects = objects;
     tile.state = state;
     tile.dirty = false;
+    this.options.onBuiltObjects?.(objects);
     this.tileWorld.addDirect(
       tile.tx, tile.tz,
       objects.map((object) => ({
@@ -150,8 +174,36 @@ export class BuildingStream {
   }
 
   private buildImpostor(tile: StreamTile): void {
-    const mesh = buildBuildingVolumes(tile.buildings, this.heightAt);
-    this.swap(tile, [mesh], "impostor");
+    // Refino 44: tile denso inteiro num lote estourava a fatia
+    // (hitch no pouso). Impostor entra em lotes de ~120 prédios,
+    // visível progressivamente; swap final fecha o tile.
+    const BATCH = 120;
+    if (tile.buildings.length <= BATCH) {
+      const mesh = buildBuildingVolumes(tile.buildings, this.heightAt);
+      tile.pendingImpostorOffset = 0;
+      this.swap(tile, [mesh], "impostor");
+      return;
+    }
+    const slice = tile.buildings.slice(
+      tile.pendingImpostorOffset, tile.pendingImpostorOffset + BATCH);
+    const mesh = buildBuildingVolumes(slice, this.heightAt);
+    const done = tile.pendingImpostorOffset + slice.length >=
+      tile.buildings.length;
+    const objects = [...tile.objects, mesh];
+    tile.pendingImpostorOffset = done ? 0 :
+      tile.pendingImpostorOffset + slice.length;
+    // swap remove os objetos antigos do TileWorld e dispõe a
+    // geometria: p/ lotes progressivos, adiciona sem remover.
+    tile.objects = objects;
+    tile.state = "impostor";
+    tile.dirty = !done;
+    this.options.onBuiltObjects?.([mesh]);
+    this.tileWorld.addDirect(tile.tx, tile.tz, [{
+      object: mesh, layer: "base" as const,
+    }]);
+  }
+  private impostorDone(tile: StreamTile): boolean {
+    return tile.pendingImpostorOffset === 0 && !tile.dirty;
   }
 
   /** Um lote do build completo; retorna true quando o tile fechou. */
@@ -165,6 +217,12 @@ export class BuildingStream {
     );
     const group = buildBuildings(slice, this.roads, this.heightAt, {
       roadGrid: this.roadGrid,
+    });
+    this.options.onColliders?.(
+      group.userData.physicsColliders as StaticCollider[]);
+    this.options.onRefino16?.(group.userData.refino16 as {
+      casa: number; conjunto: number; torre: number;
+      tris: number; colliders: number;
     });
     for (const child of [...group.children]) tile.pendingFull.push(child);
     tile.pendingFullOffset += slice.length;
@@ -212,8 +270,17 @@ export class BuildingStream {
     }
   }
 
-  /** Replaneja a fila conforme o foco (chamado no máximo 2x/s). */
-  private plan(focus: THREE.Vector3, aerialDist: number): void {
+  /**
+   * Replaneja a fila conforme o foco (chamado no máximo 2x/s).
+   * Refino 20: prioridade pelo score do orçamento por cena —
+   * distância + rumo (à frente primeiro), full perto antes de
+   * impostor longe, downgrade sempre por último e, na aérea
+   * afastada, impostor antes de full (fachada é sub-pixel).
+   */
+  private plan(
+    focus: THREE.Vector3, aerialDist: number,
+    headingX = 0, headingZ = 0, scene: SceneKind = "pe",
+  ): void {
     const tasks: Task[] = [];
     // Na vista aérea afastada ninguém precisa de fachada detalhada:
     // completo só quando o zoom está perto do chão.
@@ -221,6 +288,11 @@ export class BuildingStream {
     for (const tile of this.tiles.values()) {
       const dist = this.distTo(tile, focus);
       if (wantFull && dist <= this.options.fullRadius &&
+          tile.state === "pending") {
+        // Refino 44: impostor primeiro (pouso não nasce vazio
+        // esperando o tile completo fechar), full na sequência.
+        tasks.push({ tile, kind: "impostor", dist });
+      } else if (wantFull && dist <= this.options.fullRadius &&
           (tile.state !== "full" || tile.dirty)) {
         tasks.push({ tile, kind: "full", dist });
       } else if (tile.state === "full" &&
@@ -230,9 +302,17 @@ export class BuildingStream {
         tasks.push({ tile, kind: "impostor", dist });
       }
     }
-    const rank = (task: Task): number =>
-      task.kind === "full" ? 0 : task.kind === "impostor" ? 1 : 2;
-    tasks.sort((a, b) => rank(a) - rank(b) || a.dist - b.dist);
+    const score = (task: Task): number => {
+      const dx = task.tile.centerX - focus.x;
+      const dz = task.tile.centerZ - focus.z;
+      const len = Math.hypot(dx, dz);
+      const aheadDot = len > 1 && (headingX || headingZ)
+        ? (dx * headingX + dz * headingZ) / len : 0;
+      return streamTaskScore({
+        kind: task.kind, dist: task.dist, aheadDot, scene, aerialDist,
+      });
+    };
+    tasks.sort((a, b) => score(a) - score(b) || a.dist - b.dist);
     this.queue = tasks;
   }
 
@@ -240,13 +320,16 @@ export class BuildingStream {
    * Chamado a cada frame: processa a fila dentro do orçamento de
    * tempo (um lote pode passar um pouco; nunca o mapa inteiro).
    */
-  update(focus: THREE.Vector3, aerialDist: number, budgetMs = 6): void {
+  update(
+    focus: THREE.Vector3, aerialDist: number, budgetMs = 6,
+    headingX = 0, headingZ = 0, scene: SceneKind = "pe",
+  ): void {
     const now = performance.now();
     if (now - this.lastPlanAt > 500 ||
         focus.distanceToSquared(this.lastFocus) > 60 * 60) {
       this.lastPlanAt = now;
       this.lastFocus.copy(focus);
-      this.plan(focus, aerialDist);
+      this.plan(focus, aerialDist, headingX, headingZ, scene);
     }
     const deadline = now + budgetMs;
     while (this.queue.length && performance.now() < deadline) {
@@ -256,7 +339,8 @@ export class BuildingStream {
         if (this.buildFullBatch(tile)) this.queue.shift();
       } else if (task.kind === "impostor") {
         this.buildImpostor(tile);
-        this.queue.shift();
+        if (this.impostorDone(tile)) this.queue.shift();
+        else if (performance.now() >= deadline) break;
       } else {
         // Downgrade: impostor entra, geometria completa é disposta.
         this.buildImpostor(tile);
@@ -269,6 +353,7 @@ export class BuildingStream {
     tiles: number; fullTiles: number; impostorTiles: number;
     pendingTiles: number; queued: number; buildings: number;
     buildingsBuilt: number;
+    queuedKinds: { full: number; impostor: number; downgrade: number };
   } {
     let fullTiles = 0;
     let impostorTiles = 0;
@@ -290,6 +375,11 @@ export class BuildingStream {
       queued: this.queue.length,
       buildings: this.buildingsTotal,
       buildingsBuilt,
+      queuedKinds: {
+        full: this.queue.filter((t) => t.kind === "full").length,
+        impostor: this.queue.filter((t) => t.kind === "impostor").length,
+        downgrade: this.queue.filter((t) => t.kind === "downgrade").length,
+      },
     };
   }
 }
