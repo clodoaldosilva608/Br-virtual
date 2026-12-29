@@ -10,7 +10,7 @@
 > Regra que vale para todas as fases: nada é dado como pronto sem
 > captura de tela comparada com a referência real (desktop e celular),
 > com as divergências declaradas. Trabalho novo nasce na `develop`
-> (teste na Netlify) e só sobe para a `main` (Vercel) com aprovação.
+> (teste na Netlify) e só sobe para a `main` (Cloudflare Pages: https://br-virtual.pages.dev) com aprovação.
 
 ## 1. Diagnóstico: onde estamos e o que falta
 
