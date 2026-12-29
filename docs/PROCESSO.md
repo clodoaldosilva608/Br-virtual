@@ -45,7 +45,7 @@ pull request develop → main
 merge na main ──► nova versão (semver) ──► tag ──► release no GitHub
         │                                          + entrada no CHANGELOG.md
         ▼
-produção atualizada na Vercel a partir da main
+produção publicada no Cloudflare Pages a partir da main (Direct Upload do build; projeto na Vercel pausado em 29/12/2026)
 ```
 
 Se não for aprovado, a novidade é ajustada na `develop` — a `main` nunca
@@ -56,12 +56,12 @@ carrega trabalho pela metade.
 | Ambiente | Branch | Hospedagem | Endereço | Para quê |
 |---|---|---|---|---|
 | Teste | `develop` | Netlify | https://olinda-virtual-preview.netlify.app | validar cada novidade no celular antes de aprovar |
-| Produção | `main` | Vercel | https://olinda-virtual.vercel.app | versão oficial, só o que foi aprovado |
+| Produção | `main` | Cloudflare Pages | https://br-virtual.pages.dev | versão oficial, só o que foi aprovado |
 
-A Vercel ignora builds de qualquer branch que não seja a `main`
-(Ignored Build Step), para a cota gratuita de deploys só ser consumida
-quando uma versão aprovada sobe. A Netlify absorve todos os deploys de
-teste da `develop`.
+A produção migrou da Vercel para o Cloudflare Pages em 29/12/2026 e o
+projeto na Vercel está pausado. Enquanto a integração Git do Cloudflare
+não for refeita, publicar é manual: build da `main` + Direct Upload no
+projeto `br-virtual`. A Netlify absorve os deploys de teste da `develop`.
 
 ## Versões e releases
 
