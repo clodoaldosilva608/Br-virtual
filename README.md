@@ -1,4 +1,10 @@
-# Olinda Virtual — Cidades Reais do Brasil em Escala 1:1
+# Br-virtual — Cidades Reais do Brasil em Escala 1:1
+
+**▶ Jogar agora: https://br-virtual.pages.dev**
+
+> Antes chamado Olinda Virtual — o mundo começou por Olinda (PE) e cresce para o Brasil inteiro.
+
+![Olinda Virtual — cidade histórica, mar e pôr do sol neon](assets/banner-olinda-virtual.webp)
 
 > **Um mundo virtual jogável de cidades reais brasileiras, onde também é
 > possível fazer as tarefas da vida real**: comprar no mercado e no shopping,
@@ -18,7 +24,7 @@
 | **Vias reais** | 854 trechos · 340 ruas nomeadas |
 | **Pontos reais** | 239 comerciais e públicos (restaurantes, lojas, igrejas, Prefeitura, polícia, Correios…) — registro em [`data/partners.json`](data/partners.json) |
 | **Relevo** | Terreno real do LiDAR PE3D/MDT (as ladeiras de Olinda de verdade) |
-| **Status** | Protótipo navegável em desenvolvimento ativo |
+| **Status** | Protótipo navegável em produção no Cloudflare Pages (PWA instalável), em desenvolvimento ativo |
 
 ---
 
@@ -146,7 +152,7 @@ refinar a fidelidade local de cada lugar.
 
 ## Estado atual — o que já existe
 
-### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (na `develop`, em teste)
+### Fase 4 — pontos completos, atendente virtual, avatar e carro novos (em produção desde 29/12/2026)
 - **Todos os pontos comerciais e públicos do recorte: 239** (antes
   189), extraídos do OSM como nó, via ou relação — alimentação 66,
   comércio 40, cultura/turismo 32, público 32, lazer 21, religião 21,
@@ -177,7 +183,7 @@ refinar a fidelidade local de cada lugar.
   maçanetas, retrovisores, rodas com pneu e aro de liga, placa
   genérica. Sem asset externo pago.
 
-### Refinamento visual e de alinhamento (na `develop`, em teste)
+### Refinamento visual e de alinhamento (refinos 2–51, em produção desde 29/12/2026)
 - **Rua alinhada com a fachada real**: a largura genérica por classe
   do OSM punha calçada dentro dos casarões nas ruas estreitas
   (medido: 5,3% dos pontos de calçada dentro de uma planta). Agora
@@ -284,7 +290,7 @@ Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 | Ruas, plantas dos prédios, áreas e pontos | © OpenStreetMap contributors | ODbL 1.0 (atribuição exibida no produto) |
 | Terreno e altura dos prédios | PE3D — Pernambuco Tridimensional/APAC (LiDAR MDE+MDT 1 m) | Atribuição exibida; rasters não redistribuídos |
 | Elevação fora da cobertura PE3D | Terrain Tiles (Tilezen/Mapzen, AWS Open Data), incluindo SRTM | Atribuições do projeto Tilezen |
-| Código e arte originais deste repositório | Autor do projeto | Todos os direitos reservados ([`LICENSE.md`](LICENSE.md)) |
+| Código e arte originais deste repositório | Clodoaldo Silva | Source-available: estudo/contribuição livres; **revenda e uso comercial só com licença comercial escrita e pagamento ao criador** ([`LICENSE.md`](LICENSE.md)) |
 
 Regras que o projeto segue desde o início:
 
@@ -397,7 +403,7 @@ ser apresentado a parceiros e investidores a qualquer momento:
 
 | Branch | Papel |
 |---|---|
-| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada na **Vercel** (produção): https://olinda-virtual.vercel.app |
+| `main` | Versão **aprovada e estável**. É o que vale, o que se mostra e o que ganha tag/release. Publicada no **Cloudflare Pages** (produção): https://br-virtual.pages.dev (migrada da Vercel em 29/12/2026; projeto na Vercel pausado) |
 | `develop` | **Testes e desenvolvimento**. Toda novidade nasce e é conferida aqui primeiro. Publicada na **Netlify** (teste): https://olinda-virtual-preview.netlify.app |
 
 Regras do fluxo:
@@ -467,3 +473,84 @@ GitHub** com as notas do que mudou, e entrada no
 
 *Olinda primeiro. Depois Pernambuco. Depois o Brasil inteiro, conectado —
 com a vida real acontecendo dentro do mundo.*
+
+---
+
+## Apoie o projeto
+
+O **Br-virtual** é desenvolvido de forma independente. Quem apoia agora ajuda a
+manter o refinamento contínuo deste mundo virtual de Olinda/Recife — e entra para a história do projeto, com crédito público dedicado
+por tipo de contribuição e vantagens reais para quem acreditou desde o começo.
+
+| | |
+|---|---|
+| **Pix (chave aleatória)** | `bde7ca55-faa9-4589-8a0f-abe387172552` |
+| **Nome** | Clodoaldo Conceição Silva |
+
+Confira o nome **Clodoaldo Conceição Silva** antes de confirmar o pagamento.
+A contribuição é voluntária, de qualquer valor, sem promessa de data de
+lançamento, e **não compra licença comercial**: revenda, uso comercial,
+sublicenciamento ou produto derivado comercial continuam exigindo licença
+comercial escrita e pagamento ao criador, conforme a licença deste repositório.
+
+### 🏆 Contribuidores Fundadores
+
+Quem apoiar financeiramente **durante o desenvolvimento, antes do lançamento
+oficial**, é reconhecido como **Contribuidor Fundador** e recebe:
+
+- **Créditos para sempre** na área dedicada aos Fundadores, neste README e nos
+  créditos do projeto;
+- **Selo de Fundador** junto ao nome nos créditos;
+- **Acesso antecipado** a prévias e versões de teste, quando houver;
+- **Acesso gratuito ao projeto quando ele estiver pronto e for lançado**, na
+  versão base, para uso pessoal.
+
+O acesso gratuito do Fundador é pessoal e não inclui licença comercial,
+revenda ou uso comercial do projeto.
+
+### Categorias de contribuição e créditos
+
+Cada forma de ajudar tem sua própria área de créditos — porque dinheiro, código,
+conteúdo e teste são contribuições diferentes, e todas merecem reconhecimento:
+
+| Categoria | Como contribuir | Reconhecimento |
+|---|---|---|
+| 🏆 **Contribuidores Fundadores** | Apoio financeiro durante o desenvolvimento, antes do lançamento | Créditos permanentes com selo de Fundador, acesso antecipado a prévias quando houver e acesso gratuito à versão base de uso pessoal no lançamento |
+| 💚 **Apoio de Custo** | Pix de qualquer valor para ajudar nos custos do projeto | Nome na área de créditos de Apoio de Custo |
+| 🛠️ **Desenvolvimento** | Código, correção ou melhoria com Pull Request mergeado | Nome na área de créditos de Desenvolvimento |
+| 📸 **Conteúdo e Referência** | Fotos livres, dados ou material de referência com autorização de uso | Nome na área de créditos de Conteúdo e Referência |
+| 🧪 **Testes e Comunidade** | Testar no aparelho, reportar defeitos, revisar, divulgar e ajudar outros usuários | Nome na área de créditos de Testes e Comunidade |
+
+### Como entrar nos créditos
+
+1. Contribua da forma que preferir — Pix, Pull Request, conteúdo autorizado ou
+   testes e comunidade.
+2. Comente na [discussion de apoio](https://github.com/clodoaldosilva608/Br-virtual/discussions/8) dizendo que quer entrar nos
+   créditos e em qual categoria. **Não poste comprovante, documento nem dado
+   bancário publicamente.**
+3. Seu nome só é publicado **com a sua autorização**, do jeito que você indicar
+   (nome, apelido ou usuário do GitHub).
+
+### Créditos de quem apoia
+
+#### 🏆 Contribuidores Fundadores
+
+_Seja o primeiro a apoiar e inaugure esta área._
+
+#### 💚 Apoio de Custo
+
+_Seja o primeiro a apoiar e inaugure esta área._
+
+#### 🛠️ Desenvolvimento
+
+_Seja o primeiro a contribuir e inaugure esta área._
+
+#### 📸 Conteúdo e Referência
+
+_Seja o primeiro a contribuir e inaugure esta área._
+
+#### 🧪 Testes e Comunidade
+
+_Seja o primeiro a contribuir e inaugure esta área._
+
+Obrigado por acreditar no **Br-virtual** desde o começo.
