@@ -21,6 +21,7 @@ import {
 } from "./historic-core";
 export type { HistoricInteriorAssessment, HistoricNodeKind };
 import { buildCommerceInterior } from "./commerce-interior";
+import { attendantStyle51, COCKPIT51 } from "./refino51";
 export type { CommerceAssessment };
 
 export type { Contact, DoorPhysics, StaticCollider };
@@ -2784,9 +2785,9 @@ export function buildCockpit(): {
   // quadro no retrato, visível na paisagem), virada para o olho
   // e com pescoço até o painel. Plano 0,24x0,15 = proporção da
   // textura 512x320, sem esticar. ----
-  pushBox(geoDash, 0.09, 0.12, 0.06, -0.02, 0.93, 0.55); // pescoço
+  pushBox(geoDash, 0.30, 0.20, 0.08, -0.02, 0.90, 0.54, -0.12); // berço da tela no painel Refino 51
   const screenGroup = new THREE.Group();
-  screenGroup.position.set(-0.02, 1.02, 0.58);
+  screenGroup.position.set(-0.02, COCKPIT51.screenYM, 0.56); // Refino 51: integrada ao painel
   group.add(screenGroup);
   screenGroup.lookAt(0.30, 1.28, -0.12);
   const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(0.265, 0.175, 0.024), fabricDark);
@@ -2940,13 +2941,13 @@ export function buildCockpit(): {
   // Centros das mãos sobre o aro novo (R=0,132, 60° do topo).
   const handL = new THREE.Vector3(0.494, 1.096, 0.479);
   const handR = new THREE.Vector3(0.266, 1.096, 0.479);
-  const elbowL = new THREE.Vector3(0.64, 0.82, 0.02);
-  const elbowR = new THREE.Vector3(0.12, 0.82, 0.02);
+  const elbowL = new THREE.Vector3(0.60, 0.76, 0.08); // Refino 51: braço proporcional
+  const elbowR = new THREE.Vector3(0.16, 0.76, 0.08);
   const jointL = elbowL.clone().lerp(handL, 0.55);
   const jointR = elbowR.clone().lerp(handR, 0.55);
   const sleeveGeos = [
-    cylGeo(new THREE.Vector3(0.68, 0.80, -0.30), elbowL, 0.034, 12),
-    cylGeo(new THREE.Vector3(0.08, 0.80, -0.30), elbowR, 0.034, 12),
+    cylGeo(new THREE.Vector3(0.64, 0.74, -0.16), elbowL, 0.028, 12),
+    cylGeo(new THREE.Vector3(0.12, 0.74, -0.16), elbowR, 0.028, 12),
     // Punho da manga no cotovelo (esfera achatada, sem bola solta).
     place(new THREE.SphereGeometry(0.038, 12, 10),
       elbowL.x, elbowL.y, elbowL.z, 0, 0, 0, 1, 0.82, 1),
@@ -2954,8 +2955,8 @@ export function buildCockpit(): {
       elbowR.x, elbowR.y, elbowR.z, 0, 0, 0, 1, 0.82, 1),
   ];
   flush(sleeveGeos, sleeve);
-  group.add(limb(elbowL, jointL, 0.026, skin));
-  group.add(limb(elbowR, jointR, 0.026, tattooSkin));
+  group.add(limb(elbowL, jointL, COCKPIT51.armRadiusM, skin));
+  group.add(limb(elbowR, jointR, COCKPIT51.armRadiusM, tattooSkin));
   const jointGeos = [jointL, jointR].map((joint) => place(
     new THREE.SphereGeometry(0.028, 12, 10), joint.x, joint.y, joint.z,
   ));
@@ -2967,8 +2968,8 @@ export function buildCockpit(): {
   group.updateMatrixWorld(true);
   const toWheel = (p: THREE.Vector3): THREE.Vector3 =>
     steeringWheel.worldToLocal(p.clone());
-  hands.add(limb(toWheel(jointL), toWheel(handL), 0.025, skin));
-  hands.add(limb(toWheel(jointR), toWheel(handR), 0.025, tattooSkin));
+  hands.add(limb(toWheel(jointL), toWheel(handL), COCKPIT51.armRadiusM, skin));
+  hands.add(limb(toWheel(jointR), toWheel(handR), COCKPIT51.armRadiusM, tattooSkin));
   // Mão agarrando: geometrias fundidas num mesh só (palma +
   // 4 dedos + polegar de cada mão, no espaço local do volante).
   const capsuleBetween = (
@@ -3045,13 +3046,14 @@ export function buildCockpit(): {
   // retrovisor: o centro e a metade superior ficam livres. ----
   const frameGeos: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
+    // Refino 51: pilar fino na borda extrema do quadro.
     frameGeos.push(beamGeo(
-      new THREE.Vector3(side * 0.68, 0.96, 0.80),
-      new THREE.Vector3(side * 0.60, 1.60, 0.46),
-      0.035, 0.030,
+      new THREE.Vector3(side * COCKPIT51.pillarXM, 0.96, 0.82),
+      new THREE.Vector3(side * 0.68, COCKPIT51.headerYM, 0.46),
+      COCKPIT51.pillarWidthM, 0.022,
     ));
   }
-  pushBox(frameGeos, 1.24, 0.035, 0.040, 0, 1.60, 0.46); // travessa fina
+  pushBox(frameGeos, 1.36, 0.022, 0.030, 0, COCKPIT51.headerYM, 0.46); // travessa fina Refino 51
   // Refino 12: retrovisor interno contido e quebra-sóis
   // recolhidos contra a travessa. Do olho (0,38; 1,33; -0,12)
   // o espelho (centro 0,10; 1,525; 0,445) fica a ~19° acima e
@@ -3855,9 +3857,7 @@ export function buildInterior(e: Enterable): THREE.Group {
       outward: e.outward,
       physics: e.physics,
       seed: e.building?.id ?? Math.round(e.facade[0] * 10 + e.facade[1]),
-    }, () => createAvatar({
-      shirt: 0xe8edf2, pants: 0x24344d, skin: 0x9c6642,
-    }));
+    }, () => createAvatar(attendantStyle51("publico"))); // Refino 51: nunca clone
   }
   if (e.publicInterior?.eligible && e.facade) {
     return buildPublicInterior({
@@ -3869,9 +3869,7 @@ export function buildInterior(e: Enterable): THREE.Group {
       outward: e.outward,
       physics: e.physics,
       seed: e.building?.id ?? Math.round(e.facade[0] * 10 + e.facade[1]),
-    }, () => createAvatar({
-      shirt: 0xe8edf2, pants: 0x24344d, skin: 0x9c6642,
-    }));
+    }, () => createAvatar(attendantStyle51("publico"))); // Refino 51: nunca clone
   }
   const group = new THREE.Group();
   const [cx, cz] = centroid(e.polygon);
@@ -4136,8 +4134,8 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(-4.6, 3.1, 0.55, 1.5, 0.45, 0x17365d); // totem de senha
     for (const [du, dv] of [[-2.8, -2.1], [-2.8, -1.2], [-2.8, 1.2], [-2.8, 2.1],
                             [-0.6, -2.3], [-0.6, 2.3], [1.4, -2.5], [1.4, 2.5]] as const) {
-      box(du, dv, 0.52, 0.52, 0.52, 0x39a7a5); // cadeiras de espera
-      box(du - 0.28, dv, 0.52, 0.95, 0.08, 0x2b7f7d); // encosto
+      box(du, dv, 0.52, 0.10, 0.52, 0x8a5a33, floorY + 0.42); // assento madeira Refino 51
+      box(du - 0.28, dv, 0.52, 0.55, 0.08, 0x6b4226, floorY + 0.45); // encosto madeira
     }
   } else {
     // Refino 44: genérico não é caixa bege vazia — tapete,
@@ -4146,18 +4144,25 @@ export function buildInterior(e: Enterable): THREE.Group {
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
     box(3.8, 0, 3.7, 0.08, 1.0, 0xc9a35c, floorY + 1.05);
     for (const [du, dv] of [[-2.6, -2], [-2.6, 2], [0.2, -2.4], [0.2, 2.4]] as const) {
-      box(du, dv, 0.55, 0.55, 0.55, 0x39a7a5); // cadeiras
-      box(du - 0.3, dv, 0.55, 0.95, 0.08, 0x2b7f7d);
+      box(du, dv, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42); // assento madeira Refino 51
+      box(du - 0.3, dv, 0.55, 0.55, 0.08, 0x6b4226, floorY + 0.45);
     }
     for (const dv of [-1.1, 1.1]) {
       box(1.8, dv, 0.09, 0.95, 0.09, 0x8a97a8); // poste de fila
     }
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
-    box(-4.4, -3, 0.5, 0.55, 0.5, 0xa85f3a);
-    box(-4.4, -3, 0.72, 0.8, 0.72, 0x4e8a51, floorY + 0.55);
-    box(-4.4, 3, 0.5, 0.55, 0.5, 0xa85f3a);
-    box(-4.4, 3, 0.72, 0.8, 0.72, 0x5fa86b, floorY + 0.55);
+    // Refino 51: vaso + folhagem esférica, não cubo verde.
+    for (const dv of [-3, 3]) {
+      if (!box(-4.4, dv, 0.5, 0.55, 0.5, 0xa85f3a)) continue;
+      const [px2, pz2] = at(-4.4, dv);
+      for (const [ox2, oy2, oz2, r2] of [[0,1.05,0,0.34],[-0.18,0.88,0.1,0.24],[0.18,0.9,-0.08,0.26]] as const) {
+        const leaf = new THREE.Mesh(
+          new THREE.SphereGeometry(r2, 10, 8), mat(0x3f7040, 0.95));
+        leaf.position.set(px2 + ox2, floorY + oy2, pz2 + oz2);
+        leaf.scale.y = 0.82; group.add(leaf);
+      }
+    }
   }
   if (obstacles.length < 4) {
     // Refino 49: interior nunca vazio (Prefeitura/São Francisco/
@@ -4165,8 +4170,8 @@ export function buildInterior(e: Enterable): THREE.Group {
     // margem fina, tipologia genérica sem marca/vínculo oficial.
     box(1.6, 0, 2.6, 1.05, 0.8, 0x24507e, floorY, 0.05);
     box(1.6, 0, 2.7, 0.08, 0.9, 0xc9a35c, floorY + 1.05, 0.05);
-    box(-1.4, -1.4, 0.55, 0.55, 0.55, 0x39a7a5, floorY, 0.05);
-    box(-1.4, 1.4, 0.55, 0.55, 0.55, 0x39a7a5, floorY, 0.05);
+    box(-1.4, -1.4, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42, 0.05);
+    box(-1.4, 1.4, 0.55, 0.10, 0.55, 0x8a5a33, floorY + 0.42, 0.05);
     box(-0.2, 0, 3.2, 0.03, 2.2, 0x7a8aa0, floorY + 0.01, 0.05);
   }
   if (obstacles.length === 0) {
@@ -4184,13 +4189,15 @@ export function buildInterior(e: Enterable): THREE.Group {
 
   // Atendente virtual atrás do balcão (futuro agente de IA ou humano
   // em home office — ver docs/PARCEIROS.md). Uniforme por tipo de ponto.
+  // Refino 51: uniforme saturado distinto do avatar (off-white/
+  // cordão/barba são só do personagem principal).
   const attendantStyles: Record<InteriorKind, AvatarStyle> = {
-    restaurante: { shirt: 0xf3ead8, pants: 0x333a44, skin: 0x7a4a2b },
-    loja: { shirt: 0x24507e, pants: 0x2c3138, skin: 0xb07a4f },
-    mercado: { shirt: 0x2e7d4f, pants: 0x2c4a73, skin: 0x8d5524 },
-    publico: { shirt: 0xe8edf2, pants: 0x24344d, skin: 0x9c6642 },
-    igreja: { shirt: 0xf7f3e8, pants: 0x4a4238, skin: 0xa06a42 },
-    generico: { shirt: 0x5b6a80, pants: 0x2c3138, skin: 0x8d5524 },
+    restaurante: attendantStyle51("restaurante"),
+    loja: attendantStyle51("loja"),
+    mercado: attendantStyle51("mercado"),
+    publico: attendantStyle51("publico"),
+    igreja: attendantStyle51("igreja"),
+    generico: attendantStyle51("generico"),
   };
   // Ordem importa: mercado fica perto do caixa (du=-5, junto à porta),
   // restaurante entre balcão e prateleira com folga; os últimos pontos
@@ -4277,10 +4284,14 @@ export function buildInterior(e: Enterable): THREE.Group {
       group.userData.spawn = { x: sx2, z: sz2 };
       break;
     }
-    const panelColors = [0x2e7d6b, 0xc96a2e, 0x24507e];
+    // Refino 51: quadros emoldurados contidos, não painéis
+    // chapados gigantes (A56).
+    const panelColors = [0x7a8a6b, 0xb08a5a, 0x5a6e8a];
     panelColors.forEach((color, i) => {
-      box(5.55, (i - 1) * 2.1, 1.5, 1.15, 0.08, color,
-        floorY + 1.35, 0.05);
+      box(5.58, (i - 1) * 2.1, 1.24, 0.92, 0.06, 0x4a3a28,
+        floorY + 1.42, 0.05); // moldura madeira
+      box(5.52, (i - 1) * 2.1, 1.08, 0.78, 0.06, color,
+        floorY + 1.49, 0.05);
     });
     box(0, 0, 4.8, 0.03, 6.6, 0x51657e, floorY + 0.012, 0.05);
   }
@@ -4320,9 +4331,11 @@ export function buildInterior(e: Enterable): THREE.Group {
     sign.position.set(sx, 0, sz);
     sign.scale.setScalar(0.3);
   }
+  // Refino 51: letreiro mais baixo/menor, inteiro no quadro.
+  sign.scale.multiplyScalar(0.82);
   sign.position.y = floorY + Math.max(
-    1.6,
-    Math.min(wallH - 0.55, 3.1, wallH - 0.45 * sign.scale.x - 0.05),
+    1.45,
+    Math.min(wallH - 0.75, 2.45, wallH - 0.45 * sign.scale.x - 0.05),
   );
   sign.rotation.y = Math.atan2(-ux, -uz);
   group.add(sign);

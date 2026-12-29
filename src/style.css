@@ -1596,3 +1596,15 @@ body.car-mode #btn-interact { min-width: 76px; }
  #car-chip{bottom:214px}
  #prompt{bottom:118px}
 }
+
+/* Refino 51: chips inferiores rolam com indicação (fade de
+   borda + respiro), nenhum chip cortado sem sinal (A56). */
+#landmarks{scroll-snap-type:x proximity;padding-left:10px!important;
+ padding-right:28px!important;scrollbar-width:thin;
+ -webkit-overflow-scrolling:touch}
+#landmarks button{scroll-snap-align:start;flex:0 0 auto}
+#landmarks-wrap,#landmarks{position:relative}
+@media(max-width:760px){
+ #landmarks{mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)!important;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)!important}
+}

@@ -93,7 +93,7 @@ check("< 900);" in main, "pinos POI so abaixo de 900 m na vista aerea")
 
 print("== Slab sul / borda / disco / mar ==")
 for token in ["edgeEstuary", "apronSea", "apronSouth", "apronChannel",
-              "patchApron", "channelBand", "smoothstep(2800.0, 5000.0"]:
+              "patchApron", "channelBand", "smoothstep(2200.0, 4200.0"]:
     check(token in main, f"main contem {token}")
 check("edgeT * 0.94" not in main and "0xaec6c4" not in main,
       "fade de borda nao e mais 94% para nevoa clara")

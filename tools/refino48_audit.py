@@ -45,7 +45,7 @@ console.log(JSON.stringify({
     eta: main.includes("mesma velocidade declarada"),
     interiorCam: main.includes("câmera interior PROVADA"),
     carChip: main.includes("clique morto era pointer-events:none"),
-    perf48: main.includes("perfBudget50(coarsePointer"),
+    perf48: main.includes("perfBudget51(coarsePointer"),
     pill: css.includes("Refino 48: pill FPS"),
   },
 }));

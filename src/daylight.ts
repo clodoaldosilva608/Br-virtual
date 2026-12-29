@@ -580,7 +580,10 @@ export function applyDaylight(
   if (distant) {
     const u = (distant.material as THREE.ShaderMaterial).uniforms;
     if (u) {
-      if (u.uHaze) u.uHaze.value.copy(fogColor);
+      // Refino 51: disco distante nunca desbota p/ névoa clara
+      // (placa branca ao sul no A56) — teto escuro de estuário.
+      if (u.uHaze) u.uHaze.value.copy(fogColor)
+        .lerp(scratchColor2.setHex(0x24382f), 0.82);
       if (u.uLand) {
         u.uLand.value.setHex(0x4e5f4c)
           .lerp(fogColor, 0.25 + state.night * 0.55)

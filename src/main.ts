@@ -48,6 +48,7 @@ import { landingVerdict47, contextLabel47, interactLabel47,
   perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
 import { doorLanding48, dedupeSearch48, routeEtaMin48,
   perfBudget48, carPose48, SHORE48, INTERIOR48 } from "./refino48";
+import { perfBudget51, DISC51, interiorFrameScore51, INTERIOR51 } from "./refino51";
 import { interiorFrameScore50, INTERIOR50, carTeleport50,
   shoreLanding50, cameraEscape50, perfBudget50, HUD50 }
   from "./refino50";
@@ -2412,7 +2413,7 @@ async function main(): Promise<void> {
         fog: false,
         uniforms: {
           uLand: { value: new THREE.Color(0x4e5f4c) },
-          uHaze: { value: new THREE.Color(0xa9c0c4) },
+          uHaze: { value: new THREE.Color(DISC51.estuaryHex) },
           uBounds: {
             value: new THREE.Vector4(t.minX, t.minZ, t.maxX, t.maxZ),
           },
@@ -2487,8 +2488,13 @@ async function main(): Promise<void> {
             vec3 seabedCol = vec3(0.010, 0.110, 0.150) *
               (0.85 + patchA * 0.3);
             col = mix(col, seabedCol, seaMask);
-            col = mix(col, uHaze, smoothstep(2800.0, 5000.0, warped));
-            float alpha = 1.0 - smoothstep(3600.0, 4900.0,
+            // Refino 51: destino do fade é estuário ESCURO (teto de
+            // luminância), nunca névoa clara — placa branca ao sul
+            // no A56 mesmo à noite. uHaze já nasce escuro e o
+            // daylight o mantém contido (ver daylight.ts).
+            vec3 estuary = min(uHaze, vec3(0.10, 0.16, 0.14));
+            col = mix(col, estuary, smoothstep(2200.0, 4200.0, warped));
+            float alpha = 1.0 - smoothstep(2600.0, 4200.0,
               d + fbm(vWorld.xz * 0.0011 + 19.3) * 800.0);
             gl_FragColor = vec4(col, alpha);
             #include <colorspace_fragment>
@@ -2720,7 +2726,11 @@ async function main(): Promise<void> {
   }
   scene.add(car.group);
 
-  player.position.set(start.x, surfaceY(start.x, start.z), start.z);
+  // Refino 51: spawn inicial na calçada provada, não no centro
+  // do marco/meio da via (screenshot A56 Quatro Cantos).
+  const spawn51 = snapToStreet(start.x, start.z, 120);
+  player.position.set(spawn51?.x ?? start.x, 0, spawn51?.z ?? start.z);
+  player.position.y = surfaceY(player.position.x, player.position.z);
   collision.resolve(player.position, 0.45);
   resolvePlayerVsCar();
   player.position.y = surfaceY(player.position.x, player.position.z);
@@ -3357,11 +3367,11 @@ async function main(): Promise<void> {
     // fora, resolução contida e full curto só nessa cena.
     const aerial45 = mode === "voar"
       ? aerialBudget45(coarsePointer || lowEnd, qualityStep) : null;
-    const budget47 = perfBudget50(coarsePointer || lowEnd,
+    const budget47 = perfBudget51(coarsePointer || lowEnd,
       mode === "voar", weather25.kind.startsWith("chuva"),
       qualityStep); // Refino 50: heap/FPS contidos
     renderer.setPixelRatio(shotMode ? 0.65
-      : Math.min(profile.ratio, budget47.pixelRatioMax));
+      : Math.min(profile.ratio, budget47.pixelRatioMax)); // Refino 51
     // Interior: sombra externa desligada (luz própria do
     // interior manda); fora, volta conforme o perfil.
     sun.castShadow = profile.shadow && !shotMode && !inside &&
@@ -3375,7 +3385,10 @@ async function main(): Promise<void> {
     sun.shadow.camera.bottom = -half;
     sun.shadow.camera.updateProjectionMatrix();
     tileWorld.setRadii({
-      base: profile.base, mid: profile.mid,
+      // Refino 51: base/mid com teto na aérea (antes 1,7 km
+      // inteiros no A56 a 8,6 FPS).
+      base: Math.min(profile.base, budget47.baseRadiusM),
+      mid: Math.min(profile.mid, budget47.midRadiusM),
       detail: Math.min(profile.detail, budget47.detailRadiusM),
     });
     buildingStream.setFullRadius(
@@ -5482,7 +5495,7 @@ async function main(): Promise<void> {
       let best49:{x:number;z:number;dist:number;score:number}|null=null;
       for(let ai=0;ai<24;ai++){
         const ang=ai/24*Math.PI*2, dx=Math.sin(ang), dz=Math.cos(ang);
-        for(const dist of [3.2,3.8,4.4,5,5.6]){
+        for(const dist of [4.2,4.8,5.4,6,6.6]){ // Refino 51: recuada
           const cx=player.position.x+dx*dist, cz=player.position.z+dz*dist;
           if(!pointInPolygon(cx,cz,e.polygon))continue;
           const clear=polyDist49(cx,cz);
@@ -5507,8 +5520,15 @@ async function main(): Promise<void> {
           const vl50=Math.hypot(vx50,vz50)||1;
           const focalAlign50=((player.position.x-cx)/dist)*(vx50/vl50)
             +((player.position.z-cz)/dist)*(vz50/vl50);
-          const score=interiorFrameScore50({distM:dist,clearM:clear,
-            focalAlign01:focalAlign50,focalDistM:vl50,blocked});
+          // Refino 51: câmera ATRÁS do avatar em relação ao
+          // foco — de frente lia clone do avatar (A56).
+          const bx51=(cx-player.position.x)/dist, bz51=(cz-player.position.z)/dist;
+          const px51=player.position.x-fx50, pz51=player.position.z-fz50;
+          const pl51=Math.hypot(px51,pz51)||1;
+          const behind51=bx51*(px51/pl51)+bz51*(pz51/pl51);
+          const score=interiorFrameScore51({distM:dist,clearM:clear,
+            focalAlign01:focalAlign50,behindAlign01:behind51,
+            focalDistM:vl50,blocked});
           if(Number.isFinite(score)&&(!best49||score>best49.score))
             best49={x:cx,z:cz,dist,score};
         }
@@ -5520,7 +5540,7 @@ async function main(): Promise<void> {
           best49.z-player.position.z);
         camera.position.set(best49.x,player.position.y+2.6,best49.z);
       }else{
-        camDist=INTERIOR49.minCamDistM; smoothedCamDist=camDist;
+        camDist=INTERIOR51.minCamDistM; smoothedCamDist=camDist;
         camYaw=Math.atan2(ox,oz); camPitch=0.22;
         camera.position.set(player.position.x+ox*2.2,
           player.position.y+2.6,player.position.z+oz*2.2);
@@ -6217,6 +6237,14 @@ async function main(): Promise<void> {
     if (collision.buildingAt(player.position.x, player.position.z)) {
       const safe = safeSpawnPoint(initial.x, initial.z);
       player.position.set(safe.x, surfaceY(safe.x, safe.z), safe.z);
+      collision.resolve(player.position, 0.45);
+      player.position.y = surfaceY(player.position.x, player.position.z);
+    }
+    // Refino 51: pouso inicial fora do meio da via — calçada
+    // provada do segmento mais perto (flyTo pousava no eixo).
+    const snap51 = snapToStreet(player.position.x, player.position.z, 40);
+    if (snap51 && !collision.buildingAt(snap51.x, snap51.z)) {
+      player.position.set(snap51.x, surfaceY(snap51.x, snap51.z), snap51.z);
       collision.resolve(player.position, 0.45);
       player.position.y = surfaceY(player.position.x, player.position.z);
     }
@@ -6961,7 +6989,7 @@ async function main(): Promise<void> {
           } | undefined;
         const floorY = (interiorGroup?.userData.floorY as
           number | undefined) ?? inside.base + 0.16;
-        while (dist > 0.55) {
+        while (dist > 3.4) { // Refino 51: nunca colada no avatar
           const camX = focus.x + dir.x * dist;
           const camZ = focus.z + dir.z * dist;
           const outside = !pointInPolygon(camX, camZ, inside.polygon);
@@ -6977,7 +7005,7 @@ async function main(): Promise<void> {
       // p/ não saltar para trás ao liberar a esquina.
       smoothedCamDist = smoothCameraDistance(
         Math.min(smoothedCamDist, wantedDist), dist, dt);
-      dist = Math.min(dist, Math.max(inside ? 0.55 : 1.1, smoothedCamDist));
+      dist = Math.min(dist, Math.max(inside ? 3.4 : 1.1, smoothedCamDist));
       const desired = focus.clone().addScaledVector(dir, dist);
       if (inside) {
         // Câmera do interior nunca atravessa o teto: teto a
@@ -7558,11 +7586,16 @@ async function main(): Promise<void> {
     // entra sem disputar o quadro com render/física/vida.
     const boost37 = streamBoostNow();
     processBackgroundBuild(
-      Math.max(currentBudget.backgroundMs, boost37.backgroundMs),
+      // Refino 51: fatia síncrona curta na aérea (1% low A56).
+      mode === "voar" ? Math.min(0.5,
+        Math.max(currentBudget.backgroundMs, boost37.backgroundMs))
+        : Math.max(currentBudget.backgroundMs, boost37.backgroundMs),
       tileFocus.x, tileFocus.z,
       headingX, headingZ, currentBudget.scene);
     buildingStream.update(tileFocus, aerialDistNow,
-      Math.max(currentBudget.streamMs, boost37.streamMs),
+      mode === "voar" ? Math.min(0.6,
+        Math.max(currentBudget.streamMs, boost37.streamMs))
+        : Math.max(currentBudget.streamMs, boost37.streamMs),
       headingX, headingZ, currentBudget.scene);
     if (performance.now() - lastStreamingUiAt > 600) {
       lastStreamingUiAt = performance.now();
@@ -7592,7 +7625,7 @@ async function main(): Promise<void> {
     // qualquer bairro; na vista aérea inteira somem (sub-pixel).
     const groundFocus = mode === "carro" ? car.group.position : player.position;
     const lifeVisible = mode !== "voar" ||
-      camera.position.distanceTo(controls.target) < 950;
+      camera.position.distanceTo(controls.target) < 520; // Refino 51: vida/sinalização fora da aérea longe
     life.group.visible = lifeVisible;
     signage.group.visible = lifeVisible;
     if (lifeVisible) {

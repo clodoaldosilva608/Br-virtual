@@ -21,7 +21,7 @@ console.log(JSON.stringify({pill:r.PERF_PILL45,interior:r.INTERIOR45,
  exitSidewalk:main.includes("useSidewalk45"),
  signWired:main.includes("CAR_SIGN45.minDistM"),
  eyeWired:main.includes("INTERIOR45.eye"),
- armsThin:gp.includes("0.026, skin")&&!gp.includes("0.048, 12"),
+ armsThin:gp.includes("COCKPIT51.armRadiusM")&&!gp.includes("0.048, 12"),
 }}));
 '''
 with tempfile.TemporaryDirectory() as td:

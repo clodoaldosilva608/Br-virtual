@@ -25,7 +25,7 @@ console.log(JSON.stringify({
     impact49: main.includes("carImpact49("),
     noGas49: main.includes("sem comando não acelera"),
     shore49: main.includes("shoreLanding50({"),
-    perf49: main.includes("perfBudget50(coarsePointer"),
+    perf49: main.includes("perfBudget51(coarsePointer"),
     door49: main.includes("pouso dentro do raio do Entrar"),
     furn49: game.includes("interior nunca vazio"),
     hud49: css.includes("Refino 49: pill FPS"),
