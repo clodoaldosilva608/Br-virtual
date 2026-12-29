@@ -4,14 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Olinda Virtual — Sítio Histórico em escala 1:1</title>
-    <meta name="theme-color" content="#0a192f" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Br-virtual" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <!-- Refino 11: dados do mundo baixam em paralelo com o JS
+         (preload as fetch), nao depois dele. -->
+    <link rel="preload" as="fetch" crossorigin href="/data/olinda-sitio-historico.json" />
+    <link rel="preload" as="fetch" crossorigin href="/data/olinda-orla-salgadinho.json" />
+    <link rel="preload" as="fetch" crossorigin href="/data/recife-eixo-encruzilhada-arruda.json" />
+    <link rel="preload" as="fetch" crossorigin href="/data/terrain-eixo.json" />
+    <link rel="preload" as="fetch" crossorigin href="/data/terrain-4-1.json" />
     <meta
       name="description"
       content="Protótipo do mundo virtual de cidades reais do Brasil. Primeira cidade: Olinda (PE), a partir do mapa e do relevo reais."
@@ -23,10 +22,16 @@
       <div id="labels"></div>
 
       <header id="hud">
-        <div>
+        <div id="hud-card">
           <p class="eyebrow">Cidades reais do Brasil · escala 1:1</p>
           <h1>Olinda Virtual</h1>
           <p id="stats">Carregando o mapa real…</p>
+          <button
+            id="hud-toggle"
+            type="button"
+            aria-label="Recolher ou expandir o cartão"
+            aria-expanded="true"
+          >⌃</button>
         </div>
         <div id="place">
           <strong id="street">Sítio Histórico</strong>
@@ -55,15 +60,92 @@
         <button id="panel-close" type="button" aria-label="Fechar busca e opções">×</button>
         <label>
           Buscar rua, loja ou ponto
-          <input id="search" list="places" placeholder="Ex.: Quatro Cantos" autocomplete="off" />
-          <datalist id="places"></datalist>
+          <input id="search" placeholder="Ex.: Quatro Cantos, Sé, rua…" autocomplete="off" enterkeyhint="search" />
         </label>
+        <section id="route29" aria-label="Rota pelas vias do mapa">
+          <h3>Rota pelas vias reais do mapa</h3>
+          <label>
+            Origem
+            <input id="route-origin29" placeholder="Minha posição ou nome do lugar" autocomplete="off" />
+          </label>
+          <label>
+            Destino
+            <input id="route-destination29" placeholder="Ex.: Alto da Sé, rua, ponto…" autocomplete="off" />
+          </label>
+          <div class="row route-mode29" role="group" aria-label="Modo da rota">
+            <button id="route-walk29" type="button" aria-pressed="true">A pé</button>
+            <button id="route-car29" type="button" aria-pressed="false">De carro</button>
+            <button id="route-calc29" type="button">Calcular rota</button>
+            <button id="route-clear29" type="button">Limpar</button>
+          </div>
+          <output id="route-output29" aria-live="polite">Escolha o destino. Distância pelas vias do dado; tempo é estimativa declarada, sem linha/horário de ônibus.</output>
+        </section>
         <div class="row">
-          <button id="mode" type="button">Modo: andar</button>
+          <button id="mode" type="button" title="Alternar entre andar a pé e vista aérea">Abrir vista aérea</button>
           <button id="top" type="button">Vista aérea — mapa inteiro</button>
           <button id="labels-toggle" type="button">Rótulos: sim</button>
           <button id="pins-toggle" type="button">Pontos: sim</button>
           <button id="camera-toggle" type="button">Câmera: 3ª pessoa longe</button>
+        </div>
+        <div class="row environment-row">
+          <label class="panel-select">
+            Horário
+            <select id="time-mode" aria-label="Horário do ciclo de luz">
+              <option value="auto" selected>Automático (relógio)</option>
+              <option value="5.5">Amanhecer · 05:30</option>
+              <option value="7">Manhã · 07:00</option>
+              <option value="10">Manhã · 10:00</option>
+              <option value="13">Tarde · 13:00</option>
+              <option value="16">Tarde · 16:00</option>
+              <option value="17.5">Entardecer · 17:30</option>
+              <option value="19">Crepúsculo · 19:00</option>
+              <option value="21">Noite · 21:00</option>
+              <option value="0">Madrugada · 00:00</option>
+            </select>
+          </label>
+          <label class="panel-select">
+            Clima (simulação)
+            <select id="weather-mode" aria-label="Clima simulado, não é previsão">
+              <option value="sol" selected>Sol</option>
+              <option value="nublado">Nublado</option>
+              <option value="chuva-fraca">Chuva fraca</option>
+              <option value="chuva-forte">Chuva forte</option>
+              <option value="vento">Vento costeiro</option>
+            </select>
+          </label>
+          <label class="panel-select">
+            Qualidade
+            <select id="quality-mode" aria-label="Qualidade gráfica">
+              <option value="auto" selected>Automática</option>
+              <option value="0">Alta</option>
+              <option value="1">Equilibrada</option>
+              <option value="2">Economia</option>
+              <option value="3">Mínima</option>
+            </select>
+          </label>
+        </div>
+        <output id="weather-note28" aria-live="polite">Clima simulado: sol. Não é previsão nem observação real.</output>
+        <div class="row perf-row">
+          <button id="perf-toggle" type="button" aria-pressed="false">Medidor FPS: desligado</button>
+          <output id="perf-readout" aria-live="off">FPS medindo…</output>
+        </div>
+        <div class="row proof-row30">
+          <button id="proof-checklist30" type="button" aria-expanded="false">Checklist de prova A56/desktop</button>
+        </div>
+        <output id="proof-output30" aria-live="polite" hidden></output>
+        <div class="row accessibility-row" aria-label="Acessibilidade">
+          <button id="a11y-contrast" type="button" aria-pressed="false">Contraste alto: desligado</button>
+          <button id="a11y-captions" type="button" aria-pressed="false">Legendas: desligadas</button>
+          <button id="a11y-motion" type="button" aria-pressed="false">Movimento reduzido: desligado</button>
+          <button id="a11y-targets" type="button" aria-pressed="false">Alvos grandes: desligados</button>
+        </div>
+        <output id="neighborhoods23" aria-live="polite">Bairros comprovados no dado carregado: conferindo…</output>
+        <div class="row sound-row">
+          <button id="sound-toggle" type="button" aria-pressed="false">Som: desligado</button>
+          <label class="sound-volume">
+            Volume
+            <input id="sound-volume" type="range" min="0" max="100" value="35" aria-label="Volume do som ambiente" />
+          </label>
         </div>
         <div id="pins-legend" aria-label="Legenda dos pontos"></div>
         <details id="help-details">
@@ -82,9 +164,15 @@
             câmera (externa → interior → capô) · <b>E</b> sai do carro.<br />
             Os pinos coloridos são os pontos comerciais e públicos reais:
             entre num deles para ver o atendente virtual e o painel do ponto.
+            No painel, a demonstração local (desligada por padrão, sem rede)
+            ensaia o balcão; ativar de verdade exige aceite de quem responde
+            pelo lugar.
             No celular: joystick analógico anda, botões Correr/Pular/Câmera a pé;
             no carro aparecem pedais de acelerar, freio/ré, direção e freio de mão.
-            Arraste para olhar e pinça aproxima nas câmeras de 3ª pessoa.
+            Arraste para olhar e pinça aproxima nas câmeras de 3ª pessoa. Som ambiente é opcional:
+            ligue em <b>Som</b> no painel e ajuste o volume. O horário nasce
+            automático pelo relógio do aparelho; no painel dá para fixar
+            amanhecer, dia, entardecer ou noite e escolher a qualidade.
           </p>
         </details>
         <canvas id="minimap" width="220" height="220" title="Minimapa real — clique para ir"></canvas>
@@ -97,6 +185,7 @@
         <button id="aerial-exit" type="button">Voltar ao avatar</button>
       </div>
       <div id="tiles-debug" hidden></div>
+      <div id="perf-meter" role="status" hidden></div>
       <div id="joystick" aria-label="Joystick para andar"><div id="joystick-knob"></div></div>
       <div id="touch-actions" aria-label="Ações">
         <button id="btn-interact" type="button">Entrar</button>
@@ -122,19 +211,52 @@
         <p id="point-status"></p>
         <ul id="point-details"></ul>
         <p id="point-attendant"></p>
-        <button id="point-activate" type="button">Quero ativar meu ponto</button>
-        <p id="point-note" hidden></p>
+        <!-- Refino 21: preparação de presença (modelo local).
+             Demo desligada por padrão, sem rede e sem cadastro;
+             ligar a demo não é aceite nem conexão real. -->
+        <section id="presence21" aria-label="Presença do ponto (modelo local)">
+          <h3>Presença do ponto · modelo local</h3>
+          <ol id="presence21-stages" aria-label="Estados: mapeado, presença, conectado, experiência"></ol>
+          <p id="presence21-status" role="status" aria-live="polite"></p>
+          <p class="presence21-missing-title">O que falta para ativar de verdade:</p>
+          <ul id="presence21-missing"></ul>
+          <button id="presence21-demo" type="button" aria-pressed="false">
+            Demonstração local: desligada
+          </button>
+          <p class="presence21-note">
+            A demonstração roda só neste aparelho, sem rede e sem
+            gravar nada. Ela não é aceite, não conecta o ponto e não
+            cria catálogo, preço, pedido, protocolo ou agendamento.
+          </p>
+        </section>
+        <section id="interior29" aria-label="Interior, fila e atendente (demonstração local)">
+          <h3>Interior · fila · atendente</h3>
+          <p id="interior-flow29"></p>
+          <p id="interior-attendant29" role="status" aria-live="polite"></p>
+          <p id="interior-detail32"></p>
+          <div class="row interior-actions29">
+            <button id="queue-ticket29" type="button">Pegar senha (demo)</button>
+            <button id="queue-call29" type="button">Chamar próxima (demo)</button>
+            <button id="queue-done29" type="button">Concluir (demo)</button>
+          </div>
+          <output id="queue-output29" aria-live="polite"></output>
+        </section>
+        <button id="point-activate" type="button">Ver o que falta para ativar</button>
+        <p id="point-note" role="status" aria-live="polite" hidden></p>
+      </section>
+      <section id="route-guide31" aria-label="Guia da rota" hidden>
+        <span id="route-guide-arrow31" aria-hidden="true">↑</span>
+        <div>
+          <strong id="route-guide-text31" role="status" aria-live="polite"></strong>
+          <span id="route-guide-meta31"></span>
+        </div>
       </section>
       <div id="prompt" role="status"></div>
+      <div id="captions23" role="status" aria-live="polite" hidden></div>
       <div id="speed" aria-label="Velocímetro"></div>
       <footer id="attribution"></footer>
       <div id="loading">Construindo Olinda a partir do mapa real…</div>
     </div>
     <script type="module" src="/src/main.ts"></script>
-      <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
-      }
-    </script>
   </body>
 </html>
