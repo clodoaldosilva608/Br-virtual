@@ -19,7 +19,7 @@ console.log(JSON.stringify({
   shoreBeco: r.shoreLanding49({distM:117,dry:true,seaVisible:false,clearM:0.5,cameraClearM:1}),
   perf: r.perfBudget49(true,true,true,1),
   src: {
-    cam49: main.includes("câmera interior PROVADA"),
+    cam49: main.includes("interiorCamera55("),
     snap49: main.includes("salta p/ o ponto provado"),
     sub49: main.includes("carSubsteps49("),
     impact49: main.includes("carImpact49("),

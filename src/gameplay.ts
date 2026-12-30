@@ -21,7 +21,9 @@ import {
 } from "./historic-core";
 export type { HistoricInteriorAssessment, HistoricNodeKind };
 import { buildCommerceInterior } from "./commerce-interior";
-import { attendantStyle51, COCKPIT51 } from "./refino51";
+import {
+  attendantStyle51, COCKPIT51, interiorFrameScore51,
+} from "./refino51";
 export type { CommerceAssessment };
 
 export type { Contact, DoorPhysics, StaticCollider };
@@ -1014,6 +1016,60 @@ export function weightTransfer(
 }
 
 /**
+ * Refino 55 — assentamento do carro robusto a roda única em
+ * degrau (meio-fio, terreno furando a fita na ladeira, greide da
+ * via cruzada no cruzamento do Alto da Sé: diferença de até
+ * 0,75 m entre rodas na auditoria, roll cru de 30° que o clamp
+ * do Refino 54 só continha em 8° — carro visivelmente torto).
+ * Ajusta o plano às 4 rodas, limita o resíduo de cada contato a
+ * ±0,16 m (suspensão absorve o degrau de uma roda) e reajusta;
+ * roll final contido a ~5,2° (camber real de rua é 2–3°).
+ * Contatos: FL/FR/RL/RR nas cotas da superfície.
+ */
+export function carSettle55(contacts: {
+  frontLeft: number; frontRight: number;
+  rearLeft: number; rearRight: number;
+}): { y: number; pitch: number; roll: number } {
+  // Posições locais das rodas (frente z=+1,10, traseira -1,35,
+  // bitola 1,31) — mesmas do settleCarOnWheels do main.
+  const wheels = [
+    { x: 0.655, z: 1.10, h: contacts.frontLeft },
+    { x: -0.655, z: 1.10, h: contacts.frontRight },
+    { x: 0.655, z: -1.35, h: contacts.rearLeft },
+    { x: -0.655, z: -1.35, h: contacts.rearRight },
+  ];
+  const fit = (hs: number[]): { y: number; pitch: number; roll: number } => {
+    const front = (hs[0] + hs[1]) / 2;
+    const rear = (hs[2] + hs[3]) / 2;
+    const left = (hs[0] + hs[2]) / 2;
+    const right = (hs[1] + hs[3]) / 2;
+    return {
+      y: rear + (front - rear) * (1.35 / 2.45),
+      pitch: -Math.atan2(front - rear, 2.45),
+      roll: Math.atan2(left - right, 1.31),
+    };
+  };
+  let hs = wheels.map((w) => w.h);
+  for (let pass = 0; pass < 2; pass++) {
+    const plane = fit(hs);
+    // Cota do plano ajustado em cada roda (origem no centro do
+    // carro, y já referido ao entre-eixos como no main).
+    const slopeZ = -Math.tan(plane.pitch);
+    const slopeX = Math.tan(plane.roll);
+    hs = wheels.map((w) => {
+      const planeY = plane.y + slopeX * w.x + slopeZ * w.z;
+      return planeY + clampNum(w.h - planeY, -0.16, 0.16);
+    });
+  }
+  const settled = fit(hs);
+  return {
+    y: settled.y,
+    pitch: clampNum(settled.pitch, -0.20, 0.20),
+    roll: clampNum(settled.roll, -0.09, 0.09),
+  };
+}
+
+/**
  * Distância da câmera sem salto nem clipping: encurtar (parede
  * entrou no caminho) é rápido para nunca atravessar a parede;
  * alongar de volta é lento para a câmera não "pular para trás"
@@ -1215,6 +1271,10 @@ export function findSafeCarSpawn(
   segments: CarSpawnSegment[],
   targetX: number, targetZ: number,
   faceX: number, faceZ: number,
+  // Refino 55: superfície sob cada roda entra na escolha da vaga
+  // (restante honesto do Refino 54) — pose com roll cru >7° não
+  // é "segura" e o score penaliza inclinação lateral.
+  surfaceY?: (x: number, z: number) => number,
 ): CarSpawnPose | null {
   const usable = segments
     // Refino 37: surfaceSegments são subdivididos a cada ≤6 m
@@ -1280,14 +1340,28 @@ export function findSafeCarSpawn(
             driveClearance = Math.min(driveClearance, c);
             if (shift > 0) forwardClearance = Math.min(forwardClearance, c);
           }
+          // Refino 55: roll cru da pose (rodas na superfície).
+          let rollDeg = 0;
+          if (surfaceY) {
+            const rx = fz, rz = -fx;
+            const contact = (lx: number, lz: number): number =>
+              surfaceY(x + rx * lx + fx * lz, z + rz * lx + fz * lz);
+            const left = (contact(0.655, 1.10) +
+              contact(0.655, -1.35)) / 2;
+            const right = (contact(-0.655, 1.10) +
+              contact(-0.655, -1.35)) / 2;
+            rollDeg = Math.abs(
+              Math.atan2(left - right, 1.31) * 180 / Math.PI);
+          }
           const score = Math.hypot(x - targetX, z - targetZ) +
             Math.abs(lane - lanePref) * 1.5 + (flip ? 6 : 0) +
             Math.abs(offset) * 0.15 -
             Math.min(footprintClearance, 1.2) * 0.4 -
             Math.min(driveClearance, 1) * 2.5 -
-            Math.min(s.half, 5) * 0.8;
+            Math.min(s.half, 5) * 0.8 +
+            Math.max(0, rollDeg - 3.5) * 2.2;
           if (footprintClearance >= 0.35 && driveClearance >= 0.22 &&
-              forwardClearance >= 0.3) {
+              forwardClearance >= 0.3 && rollDeg <= 7) {
             const exit = findCarExitPoint(collision, x, z, yaw);
             if (exit.safe && (!bestSafe || score < bestSafe.score)) {
               bestSafe = {
@@ -3830,6 +3904,136 @@ export function installInteractGuidance(): void {
 installInteractGuidance();
 
 /**
+ * Refino 55: saída de interior sinalizada e previsível. O prompt
+ * sempre diz a tecla E e a distância real até a porta; E sai de
+ * qualquer ponto, exceto junto ao balcão, onde o prompt diz que E
+ * fala no balcão (e ainda mostra a distância da porta). Antes, longe
+ * da porta o prompt não citava E e o botão "Sair · Nm" não saía.
+ */
+export function interiorExit55(
+  doorDistM: number, atCounter: boolean, placeName: string,
+): { prompt: string; button: string; action: "sair" | "balcao" } {
+  const d = Math.max(1, Math.round(doorDistM));
+  if (doorDistM < 4.5) {
+    return {
+      prompt: `E — sair de ${placeName} (porta a ${d} m)`,
+      button: "Sair", action: "sair",
+    };
+  }
+  if (atCounter) {
+    return {
+      prompt: `E — falar no balcão · porta de saída a ${d} m`,
+      button: "Balcão", action: "balcao",
+    };
+  }
+  return {
+    prompt: `E — sair pela porta (faltam ${d} m)`,
+    button: `Sair · ${d}m`, action: "sair",
+  };
+}
+
+/**
+ * Refino 55: ponto de câmera ao entrar, sempre DENTRO da planta.
+ * Primeira passada é a busca do Refino 49/51 (anel 4,2–6,6 m,
+ * atrás do avatar em relação ao foco); foco degenerado (atendente
+ * em cima do spawn, Ribeira) usa foco efetivo para dentro da sala
+ * em vez de vetar tudo. Sem candidato, segunda passada relaxada
+ * (anel curto, folga menor, sem veto atrás/foco) — nunca o antigo
+ * fallback fora da planta, atrás da parede da porta, que fazia a
+ * porta cortar ~1/3 da tela.
+ */
+export function interiorCamera55(args: {
+  polygon: Vec2[];
+  player: { x: number; z: number };
+  focal: { x: number; z: number };
+  outward: Vec2;
+  obstacleRects: InteriorObstacleRect[];
+}): { x: number; z: number; dist: number; relaxed: boolean } | null {
+  const { polygon, player, outward, obstacleRects } = args;
+  const focal = Math.hypot(args.focal.x - player.x,
+    args.focal.z - player.z) >= 2
+    ? args.focal
+    : { x: player.x - outward[0] * 4, z: player.z - outward[1] * 4 };
+  const polyDist = (x: number, z: number): number => {
+    let d = Infinity;
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      const c = closestOnSegment(x, z, a[0], a[1], b[0], b[1]);
+      d = Math.min(d, Math.sqrt(c.d2));
+    }
+    return d;
+  };
+  const segmentClear = (cx: number, cz: number, minClear: number) => {
+    for (let ti = 1; ti < 10; ti++) {
+      const tt = ti / 10;
+      const sx = cx + (player.x - cx) * tt;
+      const sz = cz + (player.z - cz) * tt;
+      if (!pointInPolygon(sx, sz, polygon) ||
+          polyDist(sx, sz) < minClear) return false;
+    }
+    return true;
+  };
+  const inObstacle = (cx: number, cz: number, pad: number) =>
+    obstacleRects.some((r) => {
+      const rx = cx - r.centerX, rz = cz - r.centerZ;
+      return Math.abs(rx * r.ux + rz * r.uz) < r.halfU + pad &&
+        Math.abs(rx * r.vx + rz * r.vz) < r.halfV + pad;
+    });
+  let best: { x: number; z: number; dist: number; score: number } | null =
+    null;
+  for (let ai = 0; ai < 24; ai++) {
+    const ang = ai / 24 * Math.PI * 2;
+    const dx = Math.sin(ang), dz = Math.cos(ang);
+    for (const dist of [4.2, 4.8, 5.4, 6, 6.6]) {
+      const cx = player.x + dx * dist, cz = player.z + dz * dist;
+      if (!pointInPolygon(cx, cz, polygon)) continue;
+      const clear = polyDist(cx, cz);
+      const blocked = !segmentClear(cx, cz, 0.28) ||
+        inObstacle(cx, cz, 0.35);
+      const vx = focal.x - cx, vz = focal.z - cz;
+      const vl = Math.hypot(vx, vz) || 1;
+      const focalAlign = ((player.x - cx) / dist) * (vx / vl) +
+        ((player.z - cz) / dist) * (vz / vl);
+      const px = player.x - focal.x, pz = player.z - focal.z;
+      const pl = Math.hypot(px, pz) || 1;
+      const behind = dx * (px / pl) + dz * (pz / pl);
+      const score = interiorFrameScore51({
+        distM: dist, clearM: clear, focalAlign01: focalAlign,
+        behindAlign01: behind, focalDistM: vl, blocked,
+      });
+      if (Number.isFinite(score) && (!best || score > best.score)) {
+        best = { x: cx, z: cz, dist, score };
+      }
+    }
+  }
+  if (best) return { ...best, relaxed: false };
+  // Planta pequena: anel curto dentro da planta, sem veto atrás.
+  for (let ai = 0; ai < 24; ai++) {
+    const ang = ai / 24 * Math.PI * 2;
+    const dx = Math.sin(ang), dz = Math.cos(ang);
+    for (const dist of [3.8, 3.2, 2.6, 2.0, 1.6]) {
+      const cx = player.x + dx * dist, cz = player.z + dz * dist;
+      if (!pointInPolygon(cx, cz, polygon)) continue;
+      const clear = polyDist(cx, cz);
+      if (clear < 0.35) continue;
+      if (!segmentClear(cx, cz, 0.22) || inObstacle(cx, cz, 0.2)) {
+        continue;
+      }
+      const vx = focal.x - cx, vz = focal.z - cz;
+      const vl = Math.hypot(vx, vz) || 1;
+      const focalAlign = ((player.x - cx) / dist) * (vx / vl) +
+        ((player.z - cz) / dist) * (vz / vl);
+      const score = dist * 10 + Math.min(clear, 2) * 20 +
+        focalAlign * 30;
+      if (!best || score > best.score) {
+        best = { x: cx, z: cz, dist, score };
+      }
+    }
+  }
+  return best ? { ...best, relaxed: true } : null;
+}
+
+/**
  * Interior simples gerado sob demanda dentro do footprint real.
  *
  * A planta nunca é expandida: em prédio pequeno (< 70 m²) o layout é
@@ -4139,7 +4343,8 @@ export function buildInterior(e: Enterable): THREE.Group {
     }
   } else {
     // Refino 44: genérico não é caixa bege vazia — tapete,
-    // balcão com tampo, espera, fila, estantes e planta.
+    // balcão com tampo, espera, fila e estantes. (Refino 55:
+    // sem planta de vaso — lia como defeito na sala.)
     box(0, 0, 4.6, 0.03, 6.4, 0x7a8aa0, floorY + 0.01);
     box(3.8, 0, 3.6, 1.05, 0.9, 0x5b6a80); // balcão de atendimento
     box(3.8, 0, 3.7, 0.08, 1.0, 0xc9a35c, floorY + 1.05);
@@ -4152,17 +4357,9 @@ export function buildInterior(e: Enterable): THREE.Group {
     }
     box(5.2, -2.4, 1.8, 2.0, 0.45, 0x8a5a33);
     box(5.2, 2.4, 1.8, 2.0, 0.45, 0x8a5a33);
-    // Refino 51: vaso + folhagem esférica, não cubo verde.
-    for (const dv of [-3, 3]) {
-      if (!box(-4.4, dv, 0.5, 0.55, 0.5, 0xa85f3a)) continue;
-      const [px2, pz2] = at(-4.4, dv);
-      for (const [ox2, oy2, oz2, r2] of [[0,1.05,0,0.34],[-0.18,0.88,0.1,0.24],[0.18,0.9,-0.08,0.26]] as const) {
-        const leaf = new THREE.Mesh(
-          new THREE.SphereGeometry(r2, 10, 8), mat(0x3f7040, 0.95));
-        leaf.position.set(px2 + ox2, floorY + oy2, pz2 + oz2);
-        leaf.scale.y = 0.82; group.add(leaf);
-      }
-    }
+    // Refino 55: planta de vaso removida de vez do interior
+    // (Prefeitura: vaso+esferas verdes a ~2,8 m do spawn, à
+    // direita da sala, liam como defeito — não reduzir, tirar).
   }
   if (obstacles.length < 4) {
     // Refino 49: interior nunca vazio (Prefeitura/São Francisco/
@@ -4278,11 +4475,29 @@ export function buildInterior(e: Enterable): THREE.Group {
     const att = (group.userData.attendant as Avatar | undefined)?.group;
     const [fx, fz] = att ? [att.position.x, att.position.z] : at(3.6, 0);
     group.userData.focalPoint = { x: fx, z: fz };
-    for (const [du, dv] of [[-4.6, 0], [-3.8, 0], [-3, 0], [-2.2, 0]] as const) {
-      if (!inside(du, dv, 0.3, 0.3, 0.2)) continue;
-      const [sx2, sz2] = at(du, dv);
-      group.userData.spawn = { x: sx2, z: sz2 };
-      break;
+    // Refino 55: spawn nunca em cima do atendente/foco. Na planta
+    // pequena da Ribeira (27,6 m²) o spawn escalado caía a 0,21 m
+    // do atendente; o foco degenerado vetava toda câmera interna
+    // (veto "atrás" do Refino 51) e o fallback punha a câmera fora
+    // da planta, atrás da porta. Primeira passada exige ≥2 m do
+    // foco; sem candidato, vale a ordem antiga junto à porta.
+    // Candidatos fundos incluídos: âncora deslocada + escala
+    // mínima (sU=0,28) comprimem o layout numa metade da planta
+    // pequena, e só du≥3,2 afasta o spawn do atendente.
+    const spawnCands = [[-4.6, 0], [-3.8, 0], [-3, 0], [-2.2, 0],
+      [-1.2, 0], [0, 0], [1.2, 0], [2.2, 0], [3.2, 0],
+      [4.2, 0]] as const;
+    for (const minFocal of [2.0, 0]) {
+      let placedSpawn = false;
+      for (const [du, dv] of spawnCands) {
+        if (!inside(du, dv, 0.3, 0.3, 0.2)) continue;
+        const [sx2, sz2] = at(du, dv);
+        if (Math.hypot(sx2 - fx, sz2 - fz) < minFocal) continue;
+        group.userData.spawn = { x: sx2, z: sz2 };
+        placedSpawn = true;
+        break;
+      }
+      if (placedSpawn) break;
     }
     // Refino 51: quadros emoldurados contidos, não painéis
     // chapados gigantes (A56).

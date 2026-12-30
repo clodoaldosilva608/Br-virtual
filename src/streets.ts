@@ -1319,10 +1319,31 @@ export function buildStreets(
       // Pista parceira não é invasão: a largura nominal dela cobre
       // o canteiro, mas a saia do lado interno fecha nele mesmo.
       const ignore = new Set([road.id, a.partnerId, b.partnerId]);
-      // Sem vao alem da borda (fachada rente) nao ha saia.
-      let ext = Math.min(1.9, clearA - distA - 0.04, clearB - distB - 0.04); // Refino 54: saia alcança o terreno em ladeira
       const edgeA = corner(a, side, distA, yOff, crossfall);
       const edgeB = corner(b, side, distB, yOff, crossfall);
+      // Refino 55: o teto de 1,9 m do Refino 54 nunca entrava —
+      // clear é medido só até maxClear=half+walk+0,4, então
+      // clear-dist-0,04 ≤ 0,36 m sempre e a saia descia até
+      // 2,4 m em 0,36 m de avanço (parede de 82°, a "calçada
+      // flutuante em cunha" do Alto da Sé/Carmo). Agora o avanço
+      // é dimensionado pelo vão borda×terreno (talude ~35°) e,
+      // quando o vão pede mais que os 0,36 m conhecidos, a
+      // fachada é remedida com raio maior só neste trecho.
+      const gapA = edgeA[1] - heightAt(edgeA[0], edgeA[2]);
+      const gapB = edgeB[1] - heightAt(edgeB[0], edgeB[2]);
+      if (Math.abs(gapA) < 0.12 && Math.abs(gapB) < 0.12) return;
+      const desired = Math.min(3.2,
+        Math.max(0.36, Math.max(gapA, gapB, 0) * 1.6));
+      let ext = Math.min(desired,
+        clearA - distA - 0.04, clearB - distB - 0.04);
+      if (desired > ext + 0.05) {
+        const farA = grid.clearance(a.x, a.z,
+          a.nx * side, a.nz * side, distA + desired + 0.04);
+        const farB = grid.clearance(b.x, b.z,
+          b.nx * side, b.nz * side, distB + desired + 0.04);
+        ext = Math.min(desired,
+          farA - distA - 0.04, farB - distB - 0.04);
+      }
       const outAt = (v: RoadVertex, dist: number): [number, number, number] => [
         v.x + v.nx * side * (dist + ext), 0, v.z + v.nz * side * (dist + ext),
       ];
@@ -1331,12 +1352,19 @@ export function buildStreets(
       // Recolhe ate sair de planta/via cruzada; se nem 0,15 m
       // couber, o trecho fica sem saia em vez de invadir.
       while (ext >= 0.15) {
-        const midX = (outA[0] + outB[0]) / 2, midZ = (outA[2] + outB[2]) / 2;
-        const invades = grid.contains(outA[0], outA[2]) ||
-          grid.contains(outB[0], outB[2]) || grid.contains(midX, midZ) ||
-          roadGrid.onRoad(outA[0], outA[2], 0.02, ignore) ||
-          roadGrid.onRoad(outB[0], outB[2], 0.02, ignore) ||
-          roadGrid.onRoad(midX, midZ, 0.02, ignore);
+        // Refino 55: avanço maior amostra a borda externa em 5
+        // pontos (canto de planta/via entre os extremos vetava
+        // só no meio e a saia longa invadia a esquina).
+        let invades = false;
+        for (const tt of [0, 0.25, 0.5, 0.75, 1]) {
+          const px = outA[0] + (outB[0] - outA[0]) * tt;
+          const pz = outA[2] + (outB[2] - outA[2]) * tt;
+          if (grid.contains(px, pz) ||
+              roadGrid.onRoad(px, pz, 0.02, ignore)) {
+            invades = true;
+            break;
+          }
+        }
         if (!invades) break;
         ext -= 0.18;
         outA = outAt(a, distA);
@@ -1345,10 +1373,33 @@ export function buildStreets(
       if (ext < 0.15) return;
       outA[1] = heightAt(outA[0], outA[2]) - 0.25;
       outB[1] = heightAt(outB[0], outB[2]) - 0.25;
-      if (Math.abs(edgeA[1] - (outA[1] + 0.25)) < 0.12 &&
-          Math.abs(edgeB[1] - (outB[1] + 0.25)) < 0.12) return;
       const apronTintA = patchTint(a.x, a.z, a.travelled, road.id, 1.3);
       const apronTintB = patchTint(b.x, b.z, b.travelled, road.id, 1.3);
+      if (Math.max(gapA, gapB) > 0.6) {
+        // Vão grande: ponto médio assentado no terreno (o quad
+        // único serrava sobre a grade de ~13 m e o terreno
+        // furava a saia no meio do trecho).
+        const edgeM: [number, number, number] = [
+          (edgeA[0] + edgeB[0]) / 2, (edgeA[1] + edgeB[1]) / 2,
+          (edgeA[2] + edgeB[2]) / 2];
+        const outM: [number, number, number] = [
+          (outA[0] + outB[0]) / 2, 0, (outA[2] + outB[2]) / 2];
+        outM[1] = heightAt(outM[0], outM[2]) - 0.25;
+        const tintM = patchTint((a.x + b.x) / 2, (a.z + b.z) / 2,
+          (a.travelled + b.travelled) / 2, road.id, 1.3);
+        const travM = (a.travelled + b.travelled) / 2 / 2.6;
+        quad(apron, [edgeA, outA, edgeM, outM],
+          [[0, a.travelled / 2.6], [0.3, a.travelled / 2.6],
+           [0, travM], [0.3, travM]],
+          [apronTintA, scaleTint(apronTintA, 0.82),
+           tintM, scaleTint(tintM, 0.82)]);
+        quad(apron, [edgeM, outM, edgeB, outB],
+          [[0, travM], [0.3, travM],
+           [0, b.travelled / 2.6], [0.3, b.travelled / 2.6]],
+          [tintM, scaleTint(tintM, 0.82),
+           apronTintB, scaleTint(apronTintB, 0.82)]);
+        return;
+      }
       quad(apron, [edgeA, outA, edgeB, outB],
         [[0, a.travelled / 2.6], [0.3, a.travelled / 2.6],
          [0, b.travelled / 2.6], [0.3, b.travelled / 2.6]],
@@ -2512,10 +2563,19 @@ export function buildVegetation(
       );
       quaternion.setFromEuler(euler);
       position.set(spot.x, spot.y, spot.z); // spot.y já é terreno+0,18
+      // Refino 55: teto ABSOLUTO por eixo. O teto do 54 era só no
+      // fator s; o multiplicador por eixo (até 1,27/1,30) desfazia
+      // o teto — árvore de calçada na Encruzilhada media escala
+      // (1,22; 1,02; 1,22), copa de 7,4 m e tronco de 0,73 m, e a
+      // tela não mudou. Agora nenhum eixo passa do teto do
+      // contexto: calçada 0,80 (copa ≤4,8 m, topo ≤5,5 m, tronco
+      // ≤0,48 m), área perto de via 0,92, área longe 1,12.
+      const axisCap55 = spot.pit ? 0.80
+        : roadGrid.onRoad(spot.x, spot.z, 6) ? 0.92 : 1.12;
       scale.set(
-        s * (0.82 + seeded(i, 18) * 0.45),
-        s * (0.88 + seeded(i, 13) * 0.42),
-        s * (0.82 + seeded(i, 19) * 0.45),
+        Math.min(axisCap55, s * (0.82 + seeded(i, 18) * 0.45)),
+        Math.min(axisCap55, s * (0.88 + seeded(i, 13) * 0.42)),
+        Math.min(axisCap55, s * (0.82 + seeded(i, 19) * 0.45)),
       );
       matrix.compose(position, quaternion, scale);
       trunks.setMatrixAt(i, matrix);
@@ -3056,7 +3116,13 @@ export function buildVegetation(
             grid.contains(x, z + radius * 0.8) ||
             grid.contains(x, z - radius * 0.8)) continue;
         const groundY = heightAt(x, z);
-        if (patchSpots.length < 800) {
+        // Refino 55: mancha NÃO nasce em beach. Na Praia dos
+        // Milagres eram 10 discos planos de 9 lados, 3,0–6,1 m,
+        // a 5–24 m do pouso, flutuando até 0,45 m na borda do
+        // declive — as manchas claras poligonais sobre a areia
+        // (a areia já tem área + grão próprios). O sorteio segue
+        // consumido igual: nenhum spot vizinho se move.
+        if (patchSpots.length < 800 && area.kind !== "beach") {
           patchSpots.push({
             x, y: groundY + 0.34, z, kind: area.kind, groundY, radius,
           });

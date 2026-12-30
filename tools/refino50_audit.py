@@ -21,7 +21,7 @@ console.log(JSON.stringify({
   src: {
     chipClick: main.includes("goToCar50") && css.includes("#car-chip{pointer-events:auto"),
     chipBand: css.includes("214px") && css.includes("262px"),
-    focal: main.includes("interiorFrameScore51(") && game.includes("focalPoint"),
+    focal: main.includes("interiorCamera55(") && game.includes("focalPoint"),
     sign: game.includes("nunca espelhado"),
     shore: main.includes("shoreLanding50({") && main.includes("olhando p/ o mar"),
     escape: main.includes("cameraEscape50(dist"),

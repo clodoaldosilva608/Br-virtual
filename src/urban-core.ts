@@ -877,6 +877,13 @@ export function planShore16(
           const outH = heightAt(cx - nx * 3, cz - nz * 3);
           const inH = heightAt(cx + nx * 3, cz + nz * 3);
           if (outH > inH - 0.25) continue;
+          // Refino 55: aresta de linha d'água não basta — na Praia
+          // dos Milagres as 4 faixas que passavam estavam com o
+          // centro a 0,83–1,16 m de cota (plano do mar: 0,35 m),
+          // espuma branca sobre areia seca a 0,34 m do terreno.
+          // Espuma/areia molhada só perto do nível do mar; a
+          // espuma do shader do oceano cobre a linha d'água real.
+          if (heightAt(cx + nx * 0.4, cz + nz * 0.4) > 0.65) continue;
           const y = Math.min(
             heightAt(cx + nx * 1.6, cz + nz * 1.6),
             heightAt(cx - nx * 0.2, cz - nz * 0.2)) + 0.30;
