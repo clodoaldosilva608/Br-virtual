@@ -103,15 +103,19 @@ const MAT = (c: number) => new THREE.MeshStandardMaterial(
   { color: c, roughness: 0.92 });
 function box(g: THREE.Group, x: number, y: number, z: number,
   w: number, h: number, d: number, c: number, yaw = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MAT(c));
-  m.position.set(x, y + h / 2, z); m.rotation.y = yaw;
+  // Refino 54: base enterrada 1,4 m — overlay em cota única não
+  // flutua onde o terreno cai (bloco marrom da Ribeira).
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h + 1.4, d), MAT(c));
+  m.position.set(x, y + h / 2 - 0.7, z); m.rotation.y = yaw;
   m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
 }
 function cyl(g: THREE.Group, x: number, y: number, z: number,
   r: number, h: number, c: number, seg = 10) {
   const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(r, r, h, seg), MAT(c));
-  m.position.set(x, y + h / 2, z); m.castShadow = true; g.add(m);
+    new THREE.CylinderGeometry(r, r, h + 1.4, seg), MAT(c));
+  m.position.set(x, y + h / 2 - 0.7, z);
+  m.castShadow = true; g.add(m);
   return m;
 }
 function cone(g: THREE.Group, x: number, y: number, z: number,

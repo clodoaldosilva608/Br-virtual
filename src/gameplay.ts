@@ -1557,8 +1557,8 @@ export function buildDoorMarkers(enterables: Enterable[]): THREE.Group {
     const key = `${fx.toFixed(2)},${fz.toFixed(2)},${e.outward[0].toFixed(2)},${e.outward[1].toFixed(2)}`;
     if (placed.has(key)) continue;
     placed.add(key);
-    const cx = fx + e.outward[0] * 0.02;
-    const cz = fz + e.outward[1] * 0.02;
+    const cx = fx + e.outward[0] * 0.14; // Refino 54: marcador fora da fachada, não corta o interior
+    const cz = fz + e.outward[1] * 0.14;
     const yaw = Math.atan2(e.outward[0], e.outward[1]);
     quat.setFromAxisAngle(up, yaw);
     const frame = new THREE.BoxGeometry(1.5, 2.5, 0.18);

@@ -1726,3 +1726,16 @@ button:hover{background:rgba(255,242,233,.85)}
   #panel{width:min(340px,92vw)}
   #attribution{background:rgba(255,255,255,.5)}
 }
+
+/* Refino 54: HUD recua quando a sidebar abre (card do local não
+   fica cortado sob a gaveta); rótulos somem com a gaveta aberta. */
+#hud,#landmarks{transition:right .28s ease}
+@media(min-width:761px){
+  body.panel-open #hud,body.panel-open #landmarks{
+    right:calc(min(340px,92vw) + 14px)!important}
+}
+@media(min-width:761px) and (max-width:1180px){
+  body.panel-open #place{display:none}
+}
+body.panel-open #labels{visibility:hidden!important}
+#place,#hud-card{background:rgba(255,255,255,.82)}

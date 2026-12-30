@@ -2674,8 +2674,14 @@ async function main(): Promise<void> {
     const targetY = rear + (front - rear) * (1.35 / 2.45);
     // Refino 14: transferência de peso contida sobre a ladeira.
     const transfer = weightTransfer(accel, latAccel);
-    const targetPitch = -Math.atan2(front - rear, 2.45) + transfer.pitch;
-    const targetRoll = Math.atan2(left - right, 1.31) + transfer.roll;
+    // Refino 54: clamp de inclinação — borda grama/rua não vira
+    // carro torto de 13–21° no pouso.
+    const clamp54 = (v: number, m: number) =>
+      Math.max(-m, Math.min(m, v));
+    const targetPitch = clamp54(
+      -Math.atan2(front - rear, 2.45) + transfer.pitch, 0.20);
+    const targetRoll = clamp54(
+      Math.atan2(left - right, 1.31) + transfer.roll, 0.14);
     if (snap) {
       car.group.position.y = targetY;
       car.group.rotation.x = targetPitch;
@@ -5827,7 +5833,7 @@ async function main(): Promise<void> {
         : inside.door.z - inside.outward[1] * 0.7;
       const d = Math.hypot(facadeX - player.position.x,
         facadeZ - player.position.z);
-      if (d < 3.0) { exitInterior(); return; }
+      if (d < 4.5) { exitInterior(); return; } // Refino 54: raio de saída previsível
       // Refino 16: ponto de presença (balcão/atendente genérico).
       // Comércio/serviço desativado sem aceite; repartição com
       // fluxo demonstrativo sem vínculo oficial/dado pessoal.
@@ -5851,7 +5857,7 @@ async function main(): Promise<void> {
       }
       showInteractGuide(
         `Para sair de ${inside.place.name}, volte até a porta ` +
-        `(faltam ${Math.max(1, Math.round(d - 2.5))} m).`,
+        `(faltam ${Math.max(1, Math.round(d - 4.5))} m).`,
       );
       return;
     }
@@ -7125,7 +7131,7 @@ async function main(): Promise<void> {
           : inside.door.z - inside.outward[1] * 0.7;
         const d = Math.hypot(facadeX - player.position.x,
           facadeZ - player.position.z);
-        if (d < 3.0) {
+        if (d < 4.5) { // Refino 54
           prompt = `E ou botão: sair de ${inside.place.name}`;
           interactButton.textContent = "Sair";
         } else {
@@ -7142,7 +7148,11 @@ async function main(): Promise<void> {
                 : "demonstração local desligada)");
             interactButton.textContent = "Balcão";
           } else {
-            interactButton.textContent = "Sair";
+            // Refino 54: saída sinalizada com distância.
+            prompt = `Saída pela porta: faltam ` +
+              `${Math.max(1, Math.round(d - 4.5))} m`;
+            interactButton.textContent =
+              `Sair · ${Math.max(1, Math.round(d - 4.5))}m`;
           }
         }
       } else {

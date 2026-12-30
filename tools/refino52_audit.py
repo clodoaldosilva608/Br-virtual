@@ -40,15 +40,15 @@ with tempfile.TemporaryDirectory() as td:
         f"--outfile={b}"], check=True, capture_output=True, text=True)
     m = json.loads(subprocess.run(["node", str(b), str(ROOT)],
         check=True, capture_output=True, text=True).stdout)
-check(m["pedBands"][0] == {"min": 16, "max": 65}
-      and m["pedBands"][1] == {"min": 16, "max": 65},
-      "16 pedestres nascem perto (16-65 m)")
+check(m["pedBands"][0] == {"min": 10, "max": 42}
+      and m["pedBands"][1] == {"min": 10, "max": 42},
+      "16 pedestres nascem perto (10-42 m, apertado no Refino 54)")
 check(m["pedBands"][2]["max"] <= 140 and m["pedBands"][5]["max"] == 240,
       "entorno visível + fundo como antes")
-check(m["carBands"][0] == {"min": 30, "max": 110}
+check(m["carBands"][0] == {"min": 22, "max": 75}
       and m["carBands"][5]["max"] == 255,
       "8 carros nascem no entorno visível")
-check(m["respawnPed"][0]["min"] >= 35 and m["respawnCar"][0]["min"] >= 45,
+check(m["respawnPed"][0]["min"] >= 25 and m["respawnCar"][0]["min"] >= 35,
       "respawn perto sem nascer em cima do jogador")
 check(m["respawnPed"][1] == {"min": 50, "max": 195}
       and m["respawnCar"][1] == {"min": 70, "max": 215},

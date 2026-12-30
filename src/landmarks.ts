@@ -1223,7 +1223,7 @@ function buildInstitutional(
   const height = Math.max(building.height, 3.6);
   const front = frontEdge(ctx, building);
   if (!front) return;
-  const entryW = clamp(front.length * 0.3, 4.2, 10.5);
+  const entryW = clamp(front.length * 0.3, 2.6, 3.8); // Refino 54: sem vidro gigante
   const center = entranceAlong(front, mark.poi, entryW / 2);
   const tone = PANEL_TONES[
     Math.floor(seeded(building.id, 31) * PANEL_TONES.length)

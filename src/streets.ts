@@ -637,6 +637,26 @@ class BuildingGrid {
     return false;
   }
 
+  /** Refino 54: distância ponto→fachada (0 dentro da planta). */
+  distanceToBuilding(x: number, z: number, maxDist = 8): number {
+    if (this.contains(x, z)) return 0;
+    let best = maxDist;
+    for (const index of this.candidates(x, z, maxDist)) {
+      const polygon = this.buildings[index].polygon;
+      for (let i = 0; i < polygon.length; i++) {
+        const a = polygon[i];
+        const b = polygon[(i + 1) % polygon.length];
+        const ex = b[0] - a[0], ez = b[1] - a[1];
+        const len2 = ex * ex + ez * ez || 1;
+        const t = Math.max(0, Math.min(1,
+          ((x - a[0]) * ex + (z - a[1]) * ez) / len2));
+        const d = Math.hypot(x - (a[0] + ex * t), z - (a[1] + ez * t));
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+
   /**
    * Distância do eixo da rua até a primeira fachada no sentido
    * (dirX, dirZ), limitada a maxDist. Três raios paralelos (no ponto e
@@ -1300,7 +1320,7 @@ export function buildStreets(
       // o canteiro, mas a saia do lado interno fecha nele mesmo.
       const ignore = new Set([road.id, a.partnerId, b.partnerId]);
       // Sem vao alem da borda (fachada rente) nao ha saia.
-      let ext = Math.min(0.7, clearA - distA - 0.04, clearB - distB - 0.04);
+      let ext = Math.min(1.9, clearA - distA - 0.04, clearB - distB - 0.04); // Refino 54: saia alcança o terreno em ladeira
       const edgeA = corner(a, side, distA, yOff, crossfall);
       const edgeB = corner(b, side, distB, yOff, crossfall);
       const outAt = (v: RoadVertex, dist: number): [number, number, number] => [
@@ -1344,6 +1364,9 @@ export function buildStreets(
       // Eixo dentro de uma planta (via do OSM cruzando uma casa):
       // sem fita de pista/calçada atravessando o prédio.
       if (a.insidePlant || b.insidePlant) continue;
+      // Refino 54: meio do segmento em planta também veta a fita
+      // (retalho de paralelepípedo cruzando côncavo/verde).
+      if (grid.contains((a.x + b.x) / 2, (a.z + b.z) / 2)) continue;
       const historic = inHistoric((a.x + b.x) / 2, (a.z + b.z) / 2);
       // Fase/escala da textura por via: rua vizinha não repete o
       // mesmo desenho na mesma posição (Refino 8).
@@ -2246,8 +2269,11 @@ export function buildVegetation(
   const roadGrid = roadGridFor(roads);
   const pairIndex = pairIndexFor(options.contextRoads ?? roads);
   let medianTrees = 0;
+  // Refino 54: copa não invade fachada/interior — tronco precisa
+  // de folga da planta, não só estar fora dela.
   const spots = treeSpots(areas, heightAt, (x, z) =>
-    grid.contains(x, z) || roadGrid.onRoad(x, z, 0.35));
+    grid.distanceToBuilding(x, z, 3.2) < 3.2 ||
+    roadGrid.onRoad(x, z, 0.35));
   // Refino 3 — arvores de calcada fora do nucleo historico (la a
   // rua estreita nao comporta; a arvore mora na praca). A cada
   // ~30 m alternando o lado, na borda externa da calcada nominal,
@@ -2472,7 +2498,11 @@ export function buildVegetation(
     const greens = [0x2e5d33, 0x3a6b3a, 0x4a7a3a, 0x35663c, 0x2a5530, 0x527f42];
     const trunkTones = [0x5d4633, 0x6b5138, 0x4e3b2c, 0x75604a];
     broadleaf.forEach((spot, i) => {
-      const s = (0.8 + seeded(i, 11) * 0.85) * (spot.scaleMul ?? 1);
+      // Refino 54: teto de escala por contexto (calçada < parque);
+      // tronco gigante dominando a rua não nasce mais.
+      const sCap = spot.pit ? 1.0 : 1.28;
+      const s = Math.min(sCap,
+        (0.8 + seeded(i, 11) * 0.85) * (spot.scaleMul ?? 1));
       // Refino 4: inclinacao leve + escala nao uniforme por eixo
       // (mesma geometria instanciada, silhueta deixa de ser carimbo).
       euler.set(

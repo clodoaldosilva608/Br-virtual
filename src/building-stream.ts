@@ -189,14 +189,30 @@ export class BuildingStream {
     const mesh = buildBuildingVolumes(slice, this.heightAt);
     const done = tile.pendingImpostorOffset + slice.length >=
       tile.buildings.length;
-    const objects = [...tile.objects, mesh];
     tile.pendingImpostorOffset = done ? 0 :
       tile.pendingImpostorOffset + slice.length;
-    // swap remove os objetos antigos do TileWorld e dispõe a
-    // geometria: p/ lotes progressivos, adiciona sem remover.
-    tile.objects = objects;
+    if (done) {
+      // Refino 54: fecha o downgrade removendo full + lotes
+      // parciais — antes full e impostor coexistiam p/ sempre
+      // (telhados/paredes duplos após teleporte).
+      const partials = tile.objects.filter(
+        (o) => o.name === "volumes54");
+      const keep = [...partials, mesh];
+      const remove = tile.objects.filter((o) => !keep.includes(o));
+      if (remove.length) this.tileWorld.removeObjects(remove);
+      tile.objects = keep;
+      tile.state = "impostor";
+      tile.dirty = false;
+      this.options.onBuiltObjects?.([mesh]);
+      this.tileWorld.addDirect(tile.tx, tile.tz, [{
+        object: mesh, layer: "base" as const,
+      }]);
+      return;
+    }
+    mesh.name = "volumes54";
+    tile.objects = [...tile.objects, mesh];
     tile.state = "impostor";
-    tile.dirty = !done;
+    tile.dirty = true;
     this.options.onBuiltObjects?.([mesh]);
     this.tileWorld.addDirect(tile.tx, tile.tz, [{
       object: mesh, layer: "base" as const,
@@ -342,9 +358,11 @@ export class BuildingStream {
         if (this.impostorDone(tile)) this.queue.shift();
         else if (performance.now() >= deadline) break;
       } else {
-        // Downgrade: impostor entra, geometria completa é disposta.
+        // Downgrade em lotes: só sai da fila quando fechar
+        // (Refino 54; antes um lote bastava e o resto nunca vinha).
         this.buildImpostor(tile);
-        this.queue.shift();
+        if (this.impostorDone(tile)) this.queue.shift();
+        else if (performance.now() >= deadline) break;
       }
     }
   }

@@ -23,11 +23,11 @@ export function presenceBand52(
   kind: "ped" | "car", index: number,
 ): PresenceBand52 {
   if (kind === "ped") {
-    if (index < 16) return { min: 16, max: 65 };
+    if (index < 16) return { min: 10, max: 42 }; // Refino 54: presença visível
     if (index < 36) return { min: 55, max: 140 };
     return { min: 18, max: 240 };
   }
-  if (index < 8) return { min: 30, max: 110 };
+  if (index < 8) return { min: 22, max: 75 }; // Refino 54
   if (index < 20) return { min: 80, max: 190 };
   return { min: 28, max: 255 };
 }
@@ -41,9 +41,9 @@ export function respawnBand52(
   kind: "ped" | "car", roll: number,
 ): PresenceBand52 {
   if (kind === "ped") {
-    return roll < 0.4 ? { min: 35, max: 115 } : { min: 50, max: 195 };
+    return roll < 0.65 ? { min: 25, max: 80 } : { min: 50, max: 195 }; // Refino 54
   }
-  return roll < 0.4 ? { min: 45, max: 145 } : { min: 70, max: 215 };
+  return roll < 0.65 ? { min: 35, max: 105 } : { min: 70, max: 215 }; // Refino 54
 }
 
 /** Raio em que uma pausa vira conversa com quem está perto. */

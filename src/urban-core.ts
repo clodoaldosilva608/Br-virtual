@@ -871,7 +871,15 @@ export function planShore16(
             areaKind: area.kind,
           })) stripBudget--;
         } else if (area.kind === "beach") {
-          const y = heightAt(cx + nx * 1.6, cz + nz * 1.6) + 0.32;
+          // Refino 54: espuma/areia molhada só na aresta de linha
+          // d'água (fora da praia é terreno bem mais baixo/água),
+          // nunca no fundo do calçadão — mancha branca flutuante.
+          const outH = heightAt(cx - nx * 3, cz - nz * 3);
+          const inH = heightAt(cx + nx * 3, cz + nz * 3);
+          if (outH > inH - 0.25) continue;
+          const y = Math.min(
+            heightAt(cx + nx * 1.6, cz + nz * 1.6),
+            heightAt(cx - nx * 0.2, cz - nz * 0.2)) + 0.30;
           if (add({
             kind: "areia-molhada", shape: "strip",
             x: cx + nx * 1.6, z: cz + nz * 1.6, yaw,

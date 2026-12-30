@@ -3,7 +3,7 @@ import type { Road } from "./buildings";
 import { intersectionKey, type SignalState } from "./signage";
 import { registerNightMaterial } from "./daylight";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { ARRIVAL_BANDS, REFINO17_CAPS } from "./refino17";
+import { REFINO17_CAPS } from "./refino17";
 import { REFINO20_CAPS } from "./scene-budget";
 import {
   CHAT_RADIUS52, chatDuration52, faceYaw52, presenceBand52,
@@ -1228,10 +1228,13 @@ export function buildLife(
     const peak = (hour >= 6.5 && hour < 9.5) || (hour >= 16.5 && hour < 19.5);
     const night = hour < 5.5 || hour >= 22.5;
     return {
-      cars: Math.min(cars.length, historic ? (night ? 5 : 11)
+      // Refino 54: teto histórico sufocava a cidade viva (11
+      // carros p/ raio de 250 m = rua vazia no enquadramento).
+      cars: Math.min(cars.length, historic
+        ? (night ? 8 : peak ? 20 : 18)
         : night ? 10 : peak ? 34 : 25),
-      peds: Math.min(peds.length, historic ? (night ? 10 : 42)
-        : night ? 12 : peak ? 48 : 36),
+      peds: Math.min(peds.length, historic ? (night ? 16 : 42)
+        : night ? 14 : peak ? 48 : 36),
     };
   };
 
@@ -2412,6 +2415,7 @@ export function buildLife(
     return audioResult;
   };
 
+  let keeperAccum = 0; // Refino 54
   const update = (
     dt: number, focusX: number, focusZ: number,
     obstacles: LifeObstacle[], hour: number, elapsed: number,
@@ -2428,6 +2432,38 @@ export function buildLife(
       : targets.peds;
     updateCars(dt, focusX, focusZ, obstacles, elapsed, carsTarget);
     updatePeds(dt, focusX, focusZ, obstacles, elapsed, pedsTarget);
+    // Refino 54 — presence keeper: a cada ~4 s, se o entorno
+    // visível esvaziou, recicla até 2 agentes ativos distantes
+    // para a banda próxima (mesmos pools, zero draw novo).
+    keeperAccum += dt;
+    if (keeperAccum >= 4 && dt > 0) {
+      keeperAccum = 0;
+      const nearPeds = peds.filter((p) => p.active && !p.hidden &&
+        Math.hypot(p.x - focusX, p.z - focusZ) < 55).length;
+      const nearCars = cars.filter((c) => c.active && !c.hidden &&
+        Math.hypot(c.x - focusX, c.z - focusZ) < 80).length;
+      let budget54 = 2;
+      if (nearPeds < Math.min(10, Math.ceil(pedsTarget * 0.35))) {
+        const far = [...peds].filter((p) => p.active &&
+          Math.hypot(p.x - focusX, p.z - focusZ) > 110)
+          .sort((a, b) => Math.hypot(b.x - focusX, b.z - focusZ) -
+            Math.hypot(a.x - focusX, a.z - focusZ));
+        for (const ped of far) {
+          if (budget54-- <= 0) break;
+          respawnPed(ped, focusX, focusZ, { min: 25, max: 70 });
+        }
+      }
+      if (nearCars < Math.min(5, Math.ceil(carsTarget * 0.45))) {
+        const far = [...cars].filter((c) => c.active &&
+          Math.hypot(c.x - focusX, c.z - focusZ) > 140)
+          .sort((a, b) => Math.hypot(b.x - focusX, b.z - focusZ) -
+            Math.hypot(a.x - focusX, a.z - focusZ));
+        for (const car of far) {
+          if (budget54-- <= 0) break;
+          respawnCar(car, focusX, focusZ, { min: 35, max: 90 });
+        }
+      }
+    }
   };
 
   const reseed = (
@@ -2441,9 +2477,10 @@ export function buildLife(
       Math.hypot(a.x - focusX, a.z - focusZ));
     for (const car of carOrder) {
       if (movedCars >= REFINO17_CAPS.arrivalCars) break;
+      if (!car.active) continue; // Refino 54: inativo continua invisível
       const dist = Math.hypot(car.x - focusX, car.z - focusZ);
       if (!car.hidden && dist < 140) continue;
-      if (respawnCar(car, focusX, focusZ, ARRIVAL_BANDS.car)) {
+      if (respawnCar(car, focusX, focusZ, { min: 22, max: 70 })) { // Refino 54
         car.active = true;
         movedCars++;
       }
@@ -2454,9 +2491,10 @@ export function buildLife(
       Math.hypot(a.x - focusX, a.z - focusZ));
     for (const ped of pedOrder) {
       if (movedPeds >= REFINO17_CAPS.arrivalPeds) break;
+      if (!ped.active) continue; // Refino 54
       const dist = Math.hypot(ped.x - focusX, ped.z - focusZ);
       if (!ped.hidden && dist < 110) continue;
-      if (respawnPed(ped, focusX, focusZ, ARRIVAL_BANDS.ped)) {
+      if (respawnPed(ped, focusX, focusZ, { min: 14, max: 48 })) { // Refino 54
         ped.active = true;
         movedPeds++;
       }
