@@ -1608,3 +1608,121 @@ body.car-mode #btn-interact { min-width: 76px; }
  #landmarks{mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)!important;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)!important}
 }
+
+/* Refino 53 — HUD translúcida + sidebar recolhível (pedido do
+   dono, 29/12/2026: "muitos elementos obstruindo a tela...
+   deixar transparentes, mas visíveis; sidebar que fecha ao
+   clicar; controles translúcidos"). Painel deixa de ser card
+   fixo aberto no desktop: vira gaveta lateral fechada por
+   padrão em qualquer tamanho, aberta pelo botão de busca.
+   Vidro = rgba + backdrop-filter só nos painéis (sem blur de
+   tela cheia); contraste alto (a11y) continua vencendo. */
+:root{
+  --glass:rgba(255,255,255,.58);
+  --glass-strong:rgba(255,255,255,.74);
+  --glass-dark:rgba(16,38,64,.62);
+  --glass-border:rgba(255,255,255,.55);
+  --glass-blur:blur(10px) saturate(1.25);
+}
+#hud>div,#panel,#point-panel{
+  background:var(--glass);backdrop-filter:var(--glass-blur);
+  -webkit-backdrop-filter:var(--glass-blur);
+  border:1px solid var(--glass-border);
+  box-shadow:0 8px 26px rgba(20,45,80,.16);
+}
+#place{background:var(--glass)}
+/* Botão da sidebar visível em qualquer tamanho. */
+#panel-toggle{
+  display:flex;pointer-events:auto;flex:none;
+  width:48px;height:48px;border-radius:50%;
+  background:var(--glass-strong);backdrop-filter:var(--glass-blur);
+  -webkit-backdrop-filter:var(--glass-blur);
+  border:1px solid var(--glass-border);color:#12325c;
+}
+/* Sidebar: gaveta à direita, fechada fora da tela. */
+#panel{
+  position:fixed;top:0;right:0;left:auto;z-index:16;
+  width:min(340px,92vw);height:100dvh;max-height:100dvh;
+  border-radius:20px 0 0 20px;
+  padding:calc(16px + env(safe-area-inset-top)) 16px
+    calc(20px + env(safe-area-inset-bottom));
+  overflow-y:auto;overscroll-behavior:contain;
+  transform:translateX(calc(100% + 24px));visibility:hidden;
+  transition:transform .28s ease,visibility 0s linear .28s;
+}
+body.panel-open #panel{
+  transform:none;visibility:visible;
+  transition:transform .28s ease;
+}
+#panel-close{
+  display:flex;align-items:center;justify-content:center;
+  position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;
+  width:44px;height:44px;border-radius:50%;padding:0;
+  font-size:22px;line-height:1;box-shadow:none;
+  background:rgba(255,255,255,.55);
+}
+#panel label{padding-right:48px}
+/* Sem painel fixo, a cena usa a largura inteira de novo. */
+@media(min-width:761px) and (min-height:501px){
+  #hud{right:calc(14px + env(safe-area-inset-right))!important}
+  #landmarks{right:calc(14px + env(safe-area-inset-right))!important}
+  #prompt,#interact-guide,#streaming,#car-chip{left:50%}
+}
+@media(max-height:500px) and (orientation:landscape){
+  #panel{
+    top:0;right:0;left:auto;width:min(340px,92vw);
+    height:100dvh;max-height:100dvh;
+  }
+  body.panel-open #panel{display:block}
+}
+/* Botões e chips translúcidos (texto continua escuro/legível). */
+button{background:rgba(255,255,255,.62);border-color:rgba(255,255,255,.6)}
+button:hover{background:rgba(255,242,233,.85)}
+#landmarks button{
+  background:var(--glass);backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+}
+#landmarks button.active{background:rgba(18,45,82,.78);color:#fff}
+#btn-aerial{background:var(--glass-dark);color:#fff;border-color:transparent;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#btn-aerial.active{background:rgba(201,72,31,.82)}
+#aerial-bar button{background:var(--glass-strong);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#aerial-bar #aerial-drop{background:rgba(18,45,82,.82)}
+.label{background:rgba(255,255,255,.72);backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px)}
+#attribution{background:rgba(255,255,255,.45);backdrop-filter:blur(6px);
+  -webkit-backdrop-filter:blur(6px)}
+#prompt,#car-chip,#speed,#route-guide31,#captions23{
+  background:var(--glass-dark);backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+}
+#perf-meter{background:rgba(10,20,35,.55)!important}
+#streaming{background:rgba(16,38,64,.6)}
+/* Controles de toque translúcidos, alvo >=44px mantido. */
+#joystick{background:rgba(255,255,255,.16);
+  border-color:rgba(255,255,255,.5);backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px)}
+#joystick-knob{background:rgba(255,255,255,.55)}
+#touch-actions button{
+  background:rgba(255,255,255,.5);backdrop-filter:blur(6px);
+  -webkit-backdrop-filter:blur(6px);
+  border-color:rgba(255,255,255,.55);color:#12325c;
+  box-shadow:0 4px 14px rgba(20,40,60,.22);
+}
+#touch-actions button.active{background:rgba(242,194,48,.75)}
+#car-controls button{
+  background:rgba(255,255,255,.5)!important;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  border-color:rgba(255,255,255,.55);
+}
+#car-controls .pedal-gas{background:rgba(180,235,180,.55)!important}
+#car-controls .pedal-brake{background:rgba(250,205,195,.55)!important}
+#car-controls button.active{background:rgba(242,194,48,.8)!important}
+/* Dentro da sidebar, campos um pouco mais firmes p/ leitura. */
+#panel input,#panel select{background:rgba(255,255,255,.82)}
+#route29,#interior29,#presence21{background:rgba(244,248,252,.66)}
+@media(max-width:760px){
+  #panel{width:min(340px,92vw)}
+  #attribution{background:rgba(255,255,255,.5)}
+}

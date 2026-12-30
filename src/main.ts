@@ -3866,18 +3866,54 @@ async function main(): Promise<void> {
   applyHudLayout17();
   window.addEventListener("resize", applyHudLayout17);
   window.addEventListener("orientationchange", applyHudLayout17);
-  const setPanelOpen = (open: boolean): void => {
+  // Refino 53: o painel vira sidebar recolhível em qualquer
+  // tamanho (antes: fixo e sempre aberto no desktop, tapando a
+  // cena). Nasce fechada; clicar numa ação fecha sozinha para
+  // devolver a tela ao jogo; Esc e clique na cena também fecham.
+  const sidebarEl = document.querySelector<HTMLElement>("#panel")!;
+  const setPanelOpen = (open: boolean, refocus = false): void => {
     document.body.classList.toggle("panel-open", open);
     panelToggle.setAttribute("aria-expanded", String(open));
+    sidebarEl.setAttribute("aria-hidden", String(!open));
     (window as unknown as { __olindaHudDirty?: boolean }).__olindaHudDirty = true;
+    if (!open && refocus) panelToggle.focus();
   };
+  setPanelOpen(false);
   panelToggle.addEventListener("click", () => {
     const open = !document.body.classList.contains("panel-open");
     setPanelOpen(open);
     if (open) document.querySelector<HTMLInputElement>("#search")!.focus();
   });
   document.querySelector<HTMLButtonElement>("#panel-close")!
-    .addEventListener("click", () => setPanelOpen(false));
+    .addEventListener("click", () => setPanelOpen(false, true));
+  // Ação escolhida = sidebar fecha (pedido do dono). Ficam
+  // abertos só os itens cujo resultado mora dentro da sidebar:
+  // checklist de prova, "Como jogar" e o volume do som.
+  sidebarEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("#minimap")) { setPanelOpen(false); return; }
+    const button = target.closest("button");
+    if (!button || button.id === "panel-close" ||
+        button.id === "proof-checklist30") return;
+    setPanelOpen(false);
+  });
+  sidebarEl.addEventListener("change", (event) => {
+    if ((event.target as HTMLElement).tagName === "SELECT") {
+      setPanelOpen(false);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" &&
+        document.body.classList.contains("panel-open")) {
+      setPanelOpen(false, true);
+    }
+  });
+  document.querySelector<HTMLCanvasElement>("#scene")!
+    .addEventListener("pointerdown", () => {
+      if (document.body.classList.contains("panel-open")) {
+        setPanelOpen(false);
+      }
+    });
   // Refino 3: card do HUD recolhivel (no celular ele ocupava 1/3
   // da tela). Nasce recolhido em tela pequena — so o titulo — e o
   // botao expande as estatisticas; desktop nasce expandido.
@@ -3887,7 +3923,9 @@ async function main(): Promise<void> {
     hudToggle.setAttribute("aria-expanded", String(!collapsed));
     hudToggle.textContent = collapsed ? "⌄" : "⌃";
   };
-  setHudCollapsed(smallScreen.matches);
+  // Refino 53: card nasce recolhido também no desktop (só o
+  // título translúcido); expandir é um clique no ⌄.
+  setHudCollapsed(true);
   hudToggle.addEventListener("click", () => {
     setHudCollapsed(!document.body.classList.contains("hud-collapsed"));
   });
@@ -3895,7 +3933,6 @@ async function main(): Promise<void> {
   applyHelpDefault();
   smallScreen.addEventListener("change", () => {
     applyHelpDefault();
-    if (!smallScreen.matches) setPanelOpen(false);
   });
 
   // Enterable correspondente a um ponto (por id, ou mesmo nome/
@@ -4712,7 +4749,7 @@ async function main(): Promise<void> {
     searchNote.hidden = true;
     hideSuggestions();
     flyTo(entry, entry.rank === 2 ? 60 : 16);
-    if (smallScreen.matches) setPanelOpen(false);
+    setPanelOpen(false); // Refino 53: sidebar fecha em qualquer tamanho
   };
   const renderSuggestions = (): void => {
     suggestions = dedupeSearch48(rankSearchCandidates(
@@ -5691,7 +5728,7 @@ async function main(): Promise<void> {
     refreshDaylight();
     aerialButton.classList.add("active");
     aerialButton.setAttribute("aria-pressed", "true");
-    if (smallScreen.matches) setPanelOpen(false);
+    setPanelOpen(false); // Refino 53: sidebar fecha em qualquer tamanho
     syncPlayerVisibility();
     camera.fov = 55;
     camera.near = 2;
