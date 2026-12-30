@@ -2549,7 +2549,12 @@ async function main(): Promise<void> {
   const enterables = buildEnterables(
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
-  scene.add(buildDoorMarkers(enterables));
+  // Refino 56: marcador de porta é peça externa; dentro do
+  // interior ele some (como os pinos) — câmera encostada na
+  // parede da porta via a folha marrom gigante pelo vão entre
+  // a parede interna (recuo 0,28 m) e a planta.
+  const doorMarkers = buildDoorMarkers(enterables);
+  scene.add(doorMarkers);
   // Refino 15: contagem de interiores públicos detalhados por
   // tipo (elegíveis x avaliados) p/ auditoria em runtime.
   const publicInteriorCounts: Record<string, { eligible: number; total: number }> = {};
@@ -7541,6 +7546,7 @@ async function main(): Promise<void> {
     // Refino 8: na vista aérea inteira os pinos (escala até 9x,
     // raio de 2,4 km) viravam espinhos coloridos no horizonte;
     // somem afastado e voltam ao aproximar do bairro.
+    doorMarkers.visible = !inside; // Refino 56: folha da porta fora do interior
     pins.mesh.visible = showPins && !inside &&
       (mode !== "voar" ||
         camera.position.distanceTo(controls.target) < 900);

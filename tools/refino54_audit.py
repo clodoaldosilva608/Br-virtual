@@ -13,8 +13,11 @@ streets, life, main, css = (read("src/streets.ts"), read("src/life.ts"),
     read("src/main.ts"), read("src/style.css"))
 check("distanceToBuilding" in streets and "< 3.2" in streets,
       "árvore com folga da fachada (sem copa no interior)")
-check("sCap = spot.pit ? 1.0 : 1.28" in streets,
-      "teto de escala de árvore por contexto")
+# Refino 56: faixa de s mais baixa (0,46–0,76 calçada) +
+# teto absoluto xz/y por contexto — ver refino55_audit.py.
+check("0.46 + seeded(i, 11) * 0.30" in streets
+      and "capXZ56 = spot.pit ? 0.60" in streets,
+      "escala de árvore por contexto (56)")
 check("bury = 1.4" in read("src/refino46.ts")
       and "mercado-ribeira-sem-planta-15m" in read("src/refino46.ts"),
       "overlay enterrado por padrão; Ribeira contida na planta (55)")

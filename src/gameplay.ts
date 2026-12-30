@@ -4500,60 +4500,105 @@ export function buildInterior(e: Enterable): THREE.Group {
       if (placedSpawn) break;
     }
     // Refino 51: quadros emoldurados contidos, não painéis
-    // chapados gigantes (A56).
-    const panelColors = [0x7a8a6b, 0xb08a5a, 0x5a6e8a];
-    panelColors.forEach((color, i) => {
-      box(5.58, (i - 1) * 2.1, 1.24, 0.92, 0.06, 0x4a3a28,
-        floorY + 1.42, 0.05); // moldura madeira
-      box(5.52, (i - 1) * 2.1, 1.08, 0.78, 0.06, color,
-        floorY + 1.49, 0.05);
-    });
+    // chapados gigantes (A56). Refino 56: quadros e letreiro
+    // rentes à parede do fundo REAL (aresta da planta), nunca na
+    // coordenada comprimida do layout: na planta pequena da
+    // Ribeira a âncora deslocada + sU=0,28 punham du=5,58 no meio
+    // da sala, entre a câmera de entrada e o avatar — os três
+    // quadros escuros + letreiro cortavam 30–41% da tela no
+    // retrato (raycast da frustum, tools/refino56_probe_c.ts).
+    // Parede do fundo = aresta cujo meio avança mais em +u
+    // (para dentro, longe da porta) com os cantos do conjunto
+    // dentro da planta; sem aresta válida, sem quadro flutuando.
+    const spawn56 = group.userData.spawn as
+      { x: number; z: number } | undefined;
+    interface DecorWall56 {
+      mx: number; mz: number; tx: number; tz: number;
+      ix: number; iz: number; len: number;
+    }
+    let decorWall: DecorWall56 | null = null;
+    const wallCands: (DecorWall56 & { u: number })[] = [];
+    for (let i = 0; i < e.polygon.length; i++) {
+      const a = e.polygon[i], b = e.polygon[(i + 1) % e.polygon.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1.4) continue;
+      const [ox2, oz2] = edgeOutward(e.polygon, i);
+      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+      wallCands.push({
+        mx, mz, tx: (b[0] - a[0]) / len, tz: (b[1] - a[1]) / len,
+        ix: -ox2, iz: -oz2, len,
+        u: (mx - cx) * ux + (mz - cz) * uz,
+      });
+    }
+    wallCands.sort((p, q) => q.u - p.u || q.len - p.len);
+    for (const cand of wallCands) {
+      // Centro do conjunto a 0,34 m da aresta (parede interna a
+      // 0,28 m): rente à parede, dentro da planta, cantos idem.
+      const px = cand.mx + cand.ix * 0.34;
+      const pz = cand.mz + cand.iz * 0.34;
+      const half = Math.min(cand.len / 2 - 0.35, 2.2);
+      if (half < 0.5) continue;
+      const cornersOk = [-half, half].every((off) =>
+        pointInPolygon(px + cand.tx * off, pz + cand.tz * off,
+          e.polygon));
+      if (!pointInPolygon(px, pz, e.polygon) || !cornersOk) continue;
+      decorWall = cand;
+      break;
+    }
+    group.userData.decorWall = decorWall;
+    if (decorWall) {
+      const w = decorWall;
+      const yawWall = Math.atan2(w.ix, w.iz);
+      const panelW = THREE.MathUtils.clamp(
+        (w.len - 1.4) / 3, 0.45, 1.24);
+      const gap = Math.max(0.18,
+        Math.min(0.86, (w.len - 0.7 - 3 * panelW) / 2));
+      const panelH = 0.92 * Math.min(1, panelW / 1.1);
+      const panelColors = [0x7a8a6b, 0xb08a5a, 0x5a6e8a];
+      panelColors.forEach((color, i) => {
+        const off = (i - 1) * (panelW + gap);
+        const px = w.mx + w.ix * 0.34 + w.tx * off;
+        const pz = w.mz + w.iz * 0.34 + w.tz * off;
+        // Quadro nunca colado no spawn (atrás do avatar, na
+        // frente da câmera de entrada).
+        if (spawn56 && Math.hypot(px - spawn56.x, pz - spawn56.z) < 1.1) {
+          return;
+        }
+        const frame = new THREE.Mesh(
+          new THREE.BoxGeometry(panelW, panelH, 0.06),
+          mat(0x4a3a28, 0.85)); // moldura madeira
+        frame.position.set(px, floorY + 1.42 + panelH / 2, pz);
+        frame.rotation.y = yawWall;
+        frame.receiveShadow = true;
+        const inner = new THREE.Mesh(
+          new THREE.BoxGeometry(panelW - 0.16, panelH - 0.14, 0.06),
+          mat(color, 0.85));
+        inner.position.set(px + w.ix * 0.045,
+          floorY + 1.42 + panelH / 2, pz + w.iz * 0.045);
+        inner.rotation.y = yawWall;
+        inner.receiveShadow = true;
+        group.add(frame, inner);
+      });
+      // Letreiro na mesma parede, acima dos quadros, rente a ela
+      // e dimensionado pela aresta real.
+      // Refino 51: letreiro mais baixo/menor, inteiro no quadro.
+      const sign = createSign(e.place.name);
+      let signScale = Math.min(
+        0.82 * THREE.MathUtils.clamp(sV, 0.5, 1),
+        (w.len - 0.6) / 3.4);
+      if (wallH < 3.4) signScale *= 0.8;
+      signScale = Math.max(signScale, 0.22);
+      sign.scale.setScalar(signScale);
+      sign.position.set(
+        w.mx + w.ix * 0.36,
+        floorY + Math.min(
+          Math.max(wallH - 0.55, 2.62), wallH - 0.42, 2.95),
+        w.mz + w.iz * 0.36);
+      sign.rotation.y = yawWall;
+      group.add(sign);
+    }
     box(0, 0, 4.8, 0.03, 6.6, 0x51657e, floorY + 0.012, 0.05);
   }
-  // Placa clampada dentro da planta: encolhe com a largura e recua
-  // do fundo até os cantos caberem com margem; nunca fora da parede.
-  const sign = createSign(e.place.name);
-  const baseSignScale = THREE.MathUtils.clamp(sV, 0.5, 1);
-  let signPlaced = false;
-  for (const scale of [baseSignScale, baseSignScale * 0.8, 0.4]) {
-    for (let du = 4.8; du >= -4.8 && !signPlaced; du -= 0.4) {
-      if (!inside(du, 0, 0.03, 1.7 * scale, 0.30)) continue;
-      const [sx, sz] = at(du, 0);
-      sign.position.set(sx, 0, sz);
-      sign.scale.setScalar(scale);
-      signPlaced = true;
-    }
-    if (signPlaced) break;
-  }
-  if (!signPlaced) {
-    // Último recurso: grade em du/dv com placa menor e margem fina,
-    // para a placa nunca ficar fora da planta (côncava/estreita).
-    outer: for (const scale of [0.4, 0.3]) {
-      for (let du = 4.8; du >= -4.8; du -= 0.8) {
-        for (const dv of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
-          if (!inside(du, dv, 0.03, 1.7 * scale, 0.05)) continue;
-          const [sx, sz] = at(du, dv);
-          sign.position.set(sx, 0, sz);
-          sign.scale.setScalar(scale);
-          signPlaced = true;
-          break outer;
-        }
-      }
-    }
-  }
-  if (!signPlaced) {
-    const [sx, sz] = at(0, 0);
-    sign.position.set(sx, 0, sz);
-    sign.scale.setScalar(0.3);
-  }
-  // Refino 51: letreiro mais baixo/menor, inteiro no quadro.
-  sign.scale.multiplyScalar(0.82);
-  sign.position.y = floorY + Math.max(
-    1.45,
-    Math.min(wallH - 0.75, 2.45, wallH - 0.45 * sign.scale.x - 0.05),
-  );
-  sign.rotation.y = Math.atan2(-ux, -uz);
-  group.add(sign);
 
   const [ccx, ccz] = at(0, 0);
   const lightX = pointInPolygon(ccx, ccz, e.polygon) ? ccx : cx;

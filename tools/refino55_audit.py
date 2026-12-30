@@ -148,19 +148,27 @@ check('area.kind !== "beach"' in streets
       "ground-micro-patches fora da areia (beach)")
 
 # Item 5: teto absoluto por eixo — o multiplicador por eixo não
-# desfaz mais o teto de contexto do Refino 54.
-check("sCap = spot.pit ? 1.0 : 1.28" in streets,
-      "teto de contexto do Refino 54 preservado")
-check("axisCap55 = spot.pit ? 0.80" in streets
-      and "roadGrid.onRoad(spot.x, spot.z, 6) ? 0.92 : 1.12" in streets
-      and streets.count("Math.min(axisCap55") == 3,
-      "teto absoluto por eixo 0,80/0,92/1,12 nos 3 eixos")
+# desfaz mais o teto de contexto do Refino 54. Refino 56 frente
+# B: teto mais baixo e separado xz/y (a tela continuava grande;
+# toda calçada saturava o teto) + teto na palmeira/mangue, que
+# eram sem teto. Prova executável: tools/refino56_probe_b.ts.
+check("0.46 + seeded(i, 11) * 0.30" in streets
+      and "0.62 + seeded(i, 11) * 0.48" in streets,
+      "faixa de s do 56 abaixo da saturação do 54/55")
+check("capXZ56 = spot.pit ? 0.60 : nearRoad56 ? 0.70 : 0.88" in streets
+      and "capY56 = spot.pit ? 0.74 : nearRoad56 ? 0.86 : 1.02" in streets
+      and streets.count("Math.min(capXZ56") == 2
+      and streets.count("Math.min(capY56") == 1,
+      "teto absoluto xz/y 0,60/0,74, 0,70/0,86, 0,88/1,02 nos 3 eixos")
 # Geometria medida na escala 1 (harness Node): copa 6,04 m,
 # topo 6,91 m, tronco Ø0,60 m.
-check(6.04 * 0.80 <= 4.85 and 6.91 * 0.80 <= 5.55 and 0.60 * 0.80 <= 0.48,
-      "calçada: copa ≤4,8 m, topo ≤5,5 m, tronco ≤0,48 m")
-check(6.04 * 0.92 <= 5.6 and 6.91 * 0.92 <= 6.4,
-      "área perto de via: copa ≤5,6 m, topo ≤6,4 m")
+check(6.04 * 0.60 <= 3.65 and 6.91 * 0.74 <= 5.15 and 0.60 * 0.60 <= 0.37,
+      "calçada: copa ≤3,6 m, topo ≤5,1 m, tronco ≤0,36 m")
+check(6.04 * 0.70 <= 4.25 and 6.91 * 0.86 <= 5.95,
+      "área perto de via: copa ≤4,2 m, topo ≤5,9 m")
+check("Math.min(1.02, s * (0.9 + seeded(i, 28)" in streets
+      and "Math.min(1.18, s * (0.9 + seeded(i, 29)" in streets,
+      "palmeira com teto absoluto xz 1,02/y 1,18 (56)")
 
 
 # --- Itens 6/7 (Prefeitura/Ribeira): travas; prova geométrica
