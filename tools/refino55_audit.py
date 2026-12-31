@@ -27,7 +27,7 @@ gameplay = read("src/gameplay.ts")
 main = read("src/main.ts")
 
 # 1. Saia dimensionada pelo vão, com clearance além do teto antigo
-check("Math.max(gapA, gapB, 0) * 1.6" in streets
+check("Math.max(gapA, gapB, 0) * 3.2"  # Refino 57: talude deitado in streets
       and "grid.clearance(a.x, a.z" in streets,
       "saia: avanço pelo vão borda×terreno + clearance remedido")
 check("Math.min(1.9, clearA" not in streets,

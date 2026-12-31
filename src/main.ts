@@ -5,7 +5,7 @@ import { drawnBuildingHeight, type Building, type Road } from "./buildings";
 import { BuildingStream } from "./building-stream";
 import {
   buildStreets, buildVegetation, buildStreetLights, buildStreetFurniture,
-  avenueLaneModel, avenuePairAt, createSky,
+  avenueLaneModel, avenuePairAt, createSky, streetTreeSpotsNear,
   roadGradePoints, ROAD_CROSSFALL, WALK_CROSSFALL,
 } from "./streets";
 import {
@@ -4169,6 +4169,16 @@ async function main(): Promise<void> {
       }
       return { dist, half };
     };
+    // Refino 57: copa de calçada colada no pouso ou no ponto de
+    // câmera tampa a rua no quadro inicial (Encruzilhada: pouso
+    // provado a 76 m do marco, tronco a 3,4 m do avatar e copa
+    // a 8,9 m da câmera = ~50% da altura da tela, lida como
+    // árvore da altura dos prédios). Spots determinísticos do
+    // plantio (streets.ts), consultados antes de a fatia de
+    // vegetação nascer no streaming — penalidade, não veto:
+    // sem candidato livre, pousa mesmo assim.
+    const treeSpots57 = streetTreeSpotsNear(
+      world.roads, world.buildings, heightAt, x, z, 340);
     for (const seg of surfaceSegments) {
       const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
       const len2 = dx * dx + dz * dz;
@@ -4226,9 +4236,22 @@ async function main(): Promise<void> {
             cameraClearM: cam47.clearM, paved: verdict.paved,
           }) : null;
           if (doorMode48 ? !door48!.accept : !verdict47.accept) continue;
-          const totalScore = doorMode48
+          let totalScore = doorMode48
             ? door48!.score - Math.max(0, Math.hypot(cx - x, cz - z) - 3.8) * 60 + verdict.score * 0.1 // Refino 49: pouso dentro do raio do Entrar
             : verdict.score + verdict47.score;
+          // Refino 57: penaliza copa a <9 m do avatar e a <10 m
+          // do ponto de câmera (16 m atrás, rumo ao lugar).
+          if (treeSpots57.length) {
+            const dPlace57 = Math.hypot(x - cx, z - cz) || 1;
+            const camX57 = cx - ((x - cx) / dPlace57) * 16;
+            const camZ57 = cz - ((z - cz) / dPlace57) * 16;
+            for (const tp of treeSpots57) {
+              const dTree = Math.hypot(cx - tp.x, cz - tp.z);
+              if (dTree < 9) totalScore -= (9 - dTree) * 14;
+              const dCamTree = Math.hypot(camX57 - tp.x, camZ57 - tp.z);
+              if (dCamTree < 10) totalScore -= (10 - dCamTree) * 10;
+            }
+          }
           if (!best || totalScore > best.score) {
             best = {
               x: cx, z: cz, score: totalScore,
@@ -4435,6 +4458,10 @@ async function main(): Promise<void> {
     if (collision.buildingAt(player.position.x, player.position.z)) {
       const again = safeSpawnPoint(place.x, place.z);
       player.position.set(again.x, 0, again.z);
+      // Refino 57: enquadramento segue o pouso real, não o yaw
+      // da porta descartada (Encruzilhada: yaw da porta aplicado
+      // a 76 m dela punha a copa da calçada no primeiro plano).
+      if (yawDegrees === undefined) camYaw = again.faceYaw;
     }
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
@@ -4462,7 +4489,11 @@ async function main(): Promise<void> {
     // Se o enquadramento nasce espremido (parede/laje atrás),
     // gira a câmera em torno do avatar até achar distância livre,
     // sem subir o pitch (câmera alta era o sintoma nos Aflitos).
-    if (yawDegrees === undefined && !enterable) {
+    // Refino 57: enterable que NÃO pousou na porta (>6,5 m)
+    // também gira — o enquadramento de porta não vale a 76 m.
+    if (yawDegrees === undefined && (!enterable ||
+        Math.hypot(player.position.x - enterable.door.x,
+          player.position.z - enterable.door.z) > 6.5)) {
       let bestYaw = camYaw;
       let bestDist = safeCameraDist(focus, dir, camDist);
       for (const off of [-0.5, 0.5, -1.0, 1.0, -1.6, 1.6, Math.PI]) {

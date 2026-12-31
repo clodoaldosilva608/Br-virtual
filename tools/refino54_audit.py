@@ -23,7 +23,8 @@ check("bury = 1.4" in read("src/refino46.ts")
       "overlay enterrado por padrão; Ribeira contida na planta (55)")
 # Refino 55: teto de 1,9 m era morto (clear ≤ half+walk+0,4);
 # saia agora é dimensionada pelo vão — ver refino55_audit.py.
-check("Math.max(gapA, gapB, 0) * 1.6" in streets and "meio do segmento em planta" in streets,
+# Refino 57: avanço 1,6x->3,2x vão (talude deitado).
+check("Math.max(gapA, gapB, 0) * 3.2" in streets and "meio do segmento em planta" in streets,
       "saia de calçada longa + fita vetada no meio em planta")
 check("linha\n          // d'água" in read("src/urban-core.ts")
       or "outH > inH - 0.25" in read("src/urban-core.ts"),

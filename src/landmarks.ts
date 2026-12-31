@@ -819,8 +819,12 @@ function bench(
     groundY + 0.62, groundY + 1.02, C.wood);
   for (const side of [-0.78, 0.78]) {
     const leg: Vec2 = [x + tangent[0] * side, z + tangent[1] * side];
+    // Refino 57: pé desce até o terreno dele (encosta do adro:
+    // pé de baixo ficava 0,35 m acima do gramado com a cota
+    // única do centro do banco).
     detail.box(leg, tangent, facing, 0.09, 0.46,
-      groundY, groundY + 0.44, C.metal);
+      Math.min(groundY, ctx.heightAt(leg[0], leg[1]) + 0.02),
+      groundY + 0.44, C.metal);
   }
 }
 
@@ -1426,15 +1430,44 @@ function buildPark(
       }
     }
     if (plaza > 0) {
+      // Refino 57: o leque centro→anel (triângulo de até ~8 m
+      // sobre encosta, ex. adro do Alto da Sé: disco de 3,5 m de
+      // desnível) lia como laje inclinada flutuando sobre o
+      // gramado — o plano do triângulo ficava até 0,43 m acima
+      // da malha do gramado e a borda sul não tinha fechamento,
+      // só sombra (vão escuro sob a borda). Agora o disco é
+      // anéis concêntricos assentados no terreno (passo ≤2,6 m
+      // onde há desnível; praça plana segue leque simples) e a
+      // borda ganha saia de arrimo até abaixo do gramado, como
+      // o meio-fio/mureta de um terraço contido.
+      const ringHeights = ring.map(([x, z]) => ctx.heightAt(x, z));
+      const relief = Math.max(...ringHeights) -
+        Math.min(...ringHeights);
+      const rings = relief > 0.8
+        ? clamp(Math.ceil(plaza / 2.6), 2, 4) : 1;
+      const ringPoint = (i: number, f: number):
+        [number, number, number] => {
+        const a = ring[i % segments];
+        const x = center[0] + (a[0] - center[0]) * f;
+        const z = center[1] + (a[1] - center[1]) * f;
+        return [x, groundAt(x, z), z];
+      };
       for (let i = 0; i < segments; i++) {
-        const a = ring[i];
-        const b = ring[(i + 1) % segments];
+        const color = i % 2 ? C.paved : C.path;
         mid.tri(
           [center[0], groundAt(center[0], center[1]), center[1]],
-          [a[0], groundAt(a[0], a[1]), a[1]],
-          [b[0], groundAt(b[0], b[1]), b[1]],
-          i % 2 ? C.paved : C.path,
+          ringPoint(i, 1 / rings), ringPoint(i + 1, 1 / rings),
+          color,
         );
+        for (let r = 1; r < rings; r++) {
+          mid.quad(
+            ringPoint(i, r / rings), ringPoint(i, (r + 1) / rings),
+            ringPoint(i + 1, (r + 1) / rings),
+            ringPoint(i + 1, r / rings), color,
+          );
+        }
+        const a = ring[i];
+        const b = ring[(i + 1) % segments];
         // Meio-fio da praça.
         const shrink = 0.94;
         const ai: Vec2 = [
@@ -1451,6 +1484,15 @@ function buildPark(
           [b[0], groundAt(b[0], b[1]) + 0.015, b[1]],
           [a[0], groundAt(a[0], a[1]) + 0.015, a[1]],
           C.pavedEdge,
+        );
+        // Saia de arrimo da borda: do meio-fio até 0,28 m abaixo
+        // do terreno (gramado nasce a +0,28), sem vão sob a laje.
+        mid.quad(
+          [a[0], groundAt(a[0], a[1]) + 0.015, a[1]],
+          [b[0], groundAt(b[0], b[1]) + 0.015, b[1]],
+          [b[0], ctx.heightAt(b[0], b[1]) - 0.28, b[1]],
+          [a[0], ctx.heightAt(a[0], a[1]) - 0.28, a[1]],
+          C.wallLow,
         );
       }
       break;
@@ -1499,17 +1541,55 @@ function buildPark(
         ctx.roadClearanceBelow(x, z, 0.1))) {
         break;
       }
-      mid.quad(
-        [corners[0][0], groundAt(corners[0][0], corners[0][1]) - 0.012,
-         corners[0][1]],
-        [corners[1][0], groundAt(corners[1][0], corners[1][1]) - 0.012,
-         corners[1][1]],
-        [corners[2][0], groundAt(corners[2][0], corners[2][1]) - 0.012,
-         corners[2][1]],
-        [corners[3][0], groundAt(corners[3][0], corners[3][1]) - 0.012,
-         corners[3][1]],
-        C.path,
-      );
+      // Refino 57: quad único de 4 m sobre encosta/curvatura
+      // (caminho leste do adro do Alto da Sé) ficava até 0,86 m
+      // acima da malha do gramado, sem fechamento lateral — a
+      // cunha flutuante do screenshot. Trecho com desnível ou
+      // curvatura subdivide em células de ~2 m assentadas no
+      // terreno e ganha saia de arrimo nas laterais; trecho
+      // plano segue o quad simples de antes (tris sob controle).
+      const cornerY = corners.map(([x, z]) => groundAt(x, z) - 0.012);
+      const relief = Math.max(...cornerY) - Math.min(...cornerY);
+      const deviation = Math.abs(
+        groundAt(mx, mz) - 0.012 -
+        cornerY.reduce((s, y) => s + y, 0) / 4);
+      if (relief <= 0.45 && deviation <= 0.14) {
+        mid.quad(
+          [corners[0][0], cornerY[0], corners[0][1]],
+          [corners[1][0], cornerY[1], corners[1][1]],
+          [corners[2][0], cornerY[2], corners[2][1]],
+          [corners[3][0], cornerY[3], corners[3][1]],
+          C.path,
+        );
+      } else {
+        const gridPoint = (u: number, v: number):
+          [number, number, number] => {
+          // u ao longo (from→to), v transversal (corners 0→1)
+          const x = center[0] + dir[0] * (from + (to - from) * u) +
+            tangent[0] * pathWidth * (v - 0.5);
+          const z = center[1] + dir[1] * (from + (to - from) * u) +
+            tangent[1] * pathWidth * (v - 0.5);
+          return [x, groundAt(x, z) - 0.012, z];
+        };
+        for (let iu = 0; iu < 2; iu++)
+          for (let iv = 0; iv < 2; iv++)
+            mid.quad(
+              gridPoint(iu / 2, iv / 2), gridPoint(iu / 2, (iv + 1) / 2),
+              gridPoint((iu + 1) / 2, (iv + 1) / 2),
+              gridPoint((iu + 1) / 2, iv / 2), C.path,
+            );
+        for (const v of [0, 1])
+          for (let iu = 0; iu < 2; iu++) {
+            const p0 = gridPoint(iu / 2, v);
+            const p1 = gridPoint((iu + 1) / 2, v);
+            mid.quad(
+              p0, p1,
+              [p1[0], ctx.heightAt(p1[0], p1[2]) - 0.28, p1[2]],
+              [p0[0], ctx.heightAt(p0[0], p0[2]) - 0.28, p0[2]],
+              C.wallLow,
+            );
+          }
+      }
       travelled = to;
       lastPoint = [mx, mz];
     }
