@@ -1355,8 +1355,16 @@ export function buildStreets(
       // com 1,6× a saia do acesso ao Carmo lia como parede marrom
       // sob placa solta sobre o gramado; deitada, lê como aterro
       // da via. Onde não cabe, o veto/arrimo de antes manda.
+      // Refino 58: 3,2×vão ignorava o enterro de 0,25 m do pé —
+      // a queda real é vão+0,25, então vão de 0,2–0,48 m (borda
+      // oeste do acesso ao Carmo sobre a Praça da Abolição) caía
+      // em avanço de 0,65–1,5 m e inclinação de 26–38°: o canto
+      // triangular marrom/oliva do screenshot do preview 57.
+      // Avanço = 3,2×(vão+0,25): primeiro plano do acesso cai
+      // p/ 14–31° (o terreno segue caindo p/ fora e o greide
+      // longitudinal soma inclinação ao triângulo).
       const desired = Math.min(4.6,
-        Math.max(0.36, Math.max(gapA, gapB, 0) * 3.2));
+        Math.max(0.36, Math.max(gapA, gapB, 0) * 3.2 + 0.8));
       let ext = Math.min(desired,
         clearA - distA - 0.04, clearB - distB - 0.04);
       if (desired > ext + 0.05) {
@@ -1453,11 +1461,20 @@ export function buildStreets(
       }
       outA[1] = heightAt(outA[0], outA[2]) - 0.25;
       outB[1] = heightAt(outB[0], outB[2]) - 0.25;
-      const tintScale = skirt ? 0.68 : 1;
-      const apronTintA = scaleTint(
-        patchTint(a.x, a.z, a.travelled, road.id, 1.3), tintScale);
-      const apronTintB = scaleTint(
-        patchTint(b.x, b.z, b.travelled, road.id, 1.3), tintScale);
+      // Refino 58: talude deitado lê grama/terra com mato, não
+      // placa marrom — a textura de areia (#a08d6c) × material
+      // oliva × tom neutro dava (0,32,0,29,0,17) contra a grama
+      // do parque (0,36,0,52,0,31), e a face oeste do acesso ao
+      // Carmo ainda fica na sombra da manhã (sol 0,55–0,72 contra
+      // 0,93 do paralelepípedo). Tom gramado no talude; arrimo
+      // (skirt) segue terra escura contida, como muro.
+      const tintMul: Tint = skirt ? [0.68, 0.68, 0.68] : [0.74, 1, 0.62];
+      const mulTint = (t: Tint): Tint => [
+        t[0] * tintMul[0], t[1] * tintMul[1], t[2] * tintMul[2]];
+      const apronTintA = mulTint(
+        patchTint(a.x, a.z, a.travelled, road.id, 1.3));
+      const apronTintB = mulTint(
+        patchTint(b.x, b.z, b.travelled, road.id, 1.3));
       if (depth === 0 && Math.max(gapA, gapB) > 0.6) {
         // Vão grande: ponto médio assentado no terreno (o quad
         // único serrava sobre a grade de ~13 m e o terreno
@@ -1468,9 +1485,9 @@ export function buildStreets(
         const outM: [number, number, number] = [
           (outA[0] + outB[0]) / 2, 0, (outA[2] + outB[2]) / 2];
         outM[1] = heightAt(outM[0], outM[2]) - 0.25;
-        const tintM = scaleTint(patchTint((a.x + b.x) / 2,
+        const tintM = mulTint(patchTint((a.x + b.x) / 2,
           (a.z + b.z) / 2, (a.travelled + b.travelled) / 2,
-          road.id, 1.3), tintScale);
+          road.id, 1.3));
         const travM = (a.travelled + b.travelled) / 2 / 2.6;
         quad(apron, [edgeA, outA, edgeM, outM],
           [[0, a.travelled / 2.6], [0.3, a.travelled / 2.6],
