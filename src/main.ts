@@ -2525,9 +2525,10 @@ async function main(): Promise<void> {
   // placas inferidos declarados) + tráfego/pedestres perto do foco.
   setLoading(92, "Ligando sinalizacao, trafego e som ambiente…");
   const [
-    { buildSignage }, { buildLife }, { createAmbience },
+    { buildSignage }, { buildLife }, { createAmbience }, { buildFrevo },
   ] = await Promise.all([
     import("./signage"), import("./life"), import("./ambience"),
+    import("./frevo"),
   ]);
   const signage = buildSignage(world.roads, heightAt,
     (x, z) => collision.buildingAt(x, z) !== null);
@@ -2545,6 +2546,10 @@ async function main(): Promise<void> {
     { x: start.x, z: start.z },
   );
   scene.add(life.group);
+  // Refino 59: bloco de frevo genérico (16h–19h ou painel).
+  const frevo = buildFrevo(world.roads, surfaceY,
+    { x: start.x, z: start.z });
+  scene.add(frevo.group);
   const ambience = createAmbience();
   const enterables = buildEnterables(
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
@@ -3295,6 +3300,21 @@ async function main(): Promise<void> {
   });
   soundVolume.addEventListener("input", () => {
     ambience.setVolume(Number(soundVolume.value) / 100);
+  });
+  // Refino 59: acionar/dispensar o bloco fora da janela 16h–19h.
+  const frevoButton =
+    document.querySelector<HTMLButtonElement>("#frevo-toggle")!;
+  frevoButton.addEventListener("click", () => {
+    const next = frevo.forced === true ? false
+      : frevo.forced === false ? null : true;
+    frevo.setForced(next);
+    frevoButton.textContent = next === true
+      ? "Bloco de frevo: ligado agora"
+      : next === false
+        ? "Bloco de frevo: desligado"
+        : "Bloco de frevo: automático (16h–19h)";
+    frevoButton.setAttribute("aria-pressed", String(next === true));
+    frevoButton.blur();
   });
 
   // Refino 7: horario e qualidade no painel existente. Automatico
@@ -7713,6 +7733,11 @@ async function main(): Promise<void> {
         urban32.suggestedCaps,
       );
     }
+    // Refino 59: bloco de frevo segue o foco (some na aérea longe
+    // junto com a vida) e alimenta o som pela distância.
+    const frevoState = frevo.update(
+      dt, daylight.hour, elapsed, groundFocus.x, groundFocus.z);
+    if (!lifeVisible) frevo.group.visible = false;
     // Refino 20: snapshot de áudio a 10 Hz e ambience a 15 Hz
     // (dt acumulado) — rampa de parâmetro WebAudio a cada quadro
     // era custo sem ganho audível; passos/motor seguem no ritmo.
@@ -7767,6 +7792,13 @@ async function main(): Promise<void> {
       windLevel: weather28Budget.audio.wind01,
       roofRainLevel: weather28Budget.audio.roof01,
       carInterior: mode === "carro" && carCam === "interior",
+      frevoLevel: frevoState.active ? frevoState.level : 0,
+      frevoPan: frevoState.active
+        ? Math.sin(Math.atan2(
+            frevoState.centerX - groundFocus.x,
+            frevoState.centerZ - groundFocus.z)
+          - Math.atan2(forward.x, forward.z))
+        : 0,
     });
     }
     // Ceu acompanha a camera: esfera fixa na origem virava uma

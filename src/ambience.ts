@@ -74,6 +74,14 @@ export interface AmbienceState {
   roofRainLevel?: number;
   /** Refino 28: dentro do carro, chuva abafada pelo vidro/teto. */
   carInterior?: boolean;
+  /**
+   * Refino 59: bloco de frevo perto (0..1 pela distância).
+   * Metais/percussão sintetizados, frase original; só toca com
+   * o Som ligado pelo gesto do jogador, como todo o resto.
+   */
+  frevoLevel?: number;
+  /** Pan -1..1 do bloco em relação ao ouvinte. */
+  frevoPan?: number;
 }
 
 export interface Ambience {
@@ -124,6 +132,9 @@ export function createAmbience(): Ambience {
   let gustLevel = 1;
   let clickTimer = 0;
   let chimeTimer = 14;
+  // Refino 59: sequenciador do bloco de frevo (colcheias).
+  let frevoStep = 0;
+  let frevoTimer = 0;
   let nodeCount = 0;
 
   const makeNoiseBuffer = (context: AudioContext): AudioBuffer => {
@@ -373,6 +384,65 @@ export function createAmbience(): Ambience {
     }
   };
 
+  /**
+   * Refino 59: uma colcheia do bloco — metal sintetizado
+   * (dente de serra por passa-banda, frase original de
+   * refino59.ts), surdo grave nos tempos e caixa de ruído nos
+   * contratempos. Sem gravação, sem melodia de terceiro.
+   */
+  const frevoTick = (step: number, level: number, pan: number): void => {
+    if (!ctx || !master || !noiseBuffer || !enabled || level <= 0.01) return;
+    const now = ctx.currentTime;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(pan, -1, 1) * 0.8;
+    panner.connect(master);
+    const melody = [12, -1, 16, 19, 16, -1, 12, 9,
+      12, -1, 16, 19, 24, 19, 16, 12];
+    const note = melody[step % melody.length];
+    if (note >= 0) {
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = 220 * Math.pow(2, note / 12);
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 1500;
+      filter.Q.value = 0.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(0.11 * level, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      osc.connect(filter).connect(gain).connect(panner);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    }
+    if (step % 2 === 0) {
+      // Surdo: seno grave caindo, marca o tempo do bloco.
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(120, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.16);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.16 * level, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+      osc.connect(gain).connect(panner);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    } else {
+      // Caixa/tarol: estalo de ruído agudo no contratempo.
+      const source = ctx.createBufferSource();
+      source.buffer = noiseBuffer;
+      source.playbackRate.value = 2.1;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 2400;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.05 * level, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+      source.connect(filter).connect(gain).connect(panner);
+      source.start(now, Math.random() * 1.2, 0.08);
+    }
+  };
+
   const ramp = (param: AudioParam, value: number, seconds = 0.35): void => {
     if (!ctx) return;
     param.setTargetAtTime(value, ctx.currentTime, seconds);
@@ -542,6 +612,22 @@ export function createAmbience(): Ambience {
         }
       } else {
         chimeTimer = 14;
+      }
+      // Refino 59: bloco de frevo — sequenciador a 152 bpm em
+      // colcheias, nível/pan pela distância que o chamador mediu.
+      // Interior abafa o bloco como abafa a rua.
+      const frevoLevel = clamp01(state.frevoLevel ?? 0) * indoor;
+      if (frevoLevel > 0.01) {
+        frevoTimer -= dt;
+        const stepSeconds = 60 / 152 / 2;
+        while (frevoTimer <= 0) {
+          frevoTimer += stepSeconds;
+          frevoTick(frevoStep, frevoLevel, state.frevoPan ?? 0);
+          frevoStep = (frevoStep + 1) % 16;
+        }
+      } else {
+        frevoTimer = 0;
+        frevoStep = 0;
       }
       birdTimer -= dt;
       if (birdTimer <= 0) {
