@@ -358,7 +358,8 @@ export function buildCommerceInterior(
     "entry", 1.1);
   signAny([[2.0, 0], [2.6, 0]], 2.5, "Entrada", "back", 1.3);
 
-  // Espera: fileira de cadeiras + planta genérica.
+  // Espera: fileira de cadeiras. (Refino 55: sem planta de
+  // vaso no interior — lia como defeito.)
   const waitV = -counterSide * 1.95;
   zones.add("espera");
   for (let i = 0; i < 4; i++) {
@@ -367,10 +368,7 @@ export function buildCommerceInterior(
     box(2.3 + i * 0.62, waitV - counterSide * -0.24, 0.5, 0.08,
       0.5, 0.95, palette.accent, { optional: true });
   }
-  box(1.7, waitV, 0.5, 0.5, 0, 0.45, 0x8a8378,
-    { collide: true, optional: true });
-  box(1.7, waitV, 0.62, 0.62, 0.45, 1.25, 0x3d6038,
-    { optional: true });
+  // (vaso+folhagem removidos no Refino 55)
 
   // Fundo por tipologia, dos dois lados do corredor livre.
   const backStart = counterU + 1.5;

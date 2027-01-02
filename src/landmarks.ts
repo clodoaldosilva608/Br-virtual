@@ -278,6 +278,10 @@ const C = {
   pavedEdge: new THREE.Color(0xa99a80),
   path: new THREE.Color(0xd8cbae),
   wallLow: new THREE.Color(0xb0a48f),
+  // Talude gramado do aterro da praça/caminho: mesmo verde do
+  // gramado de parque do buildAreas (0x5c8550), p/ a borda ler
+  // como barranco de grama e não como parede/vão (Refino 58).
+  grassBank: new THREE.Color(0x5c8550),
   wood: new THREE.Color(0x7a5a44),
   lampHead: new THREE.Color(0xf2e3b8),
 };
@@ -819,8 +823,12 @@ function bench(
     groundY + 0.62, groundY + 1.02, C.wood);
   for (const side of [-0.78, 0.78]) {
     const leg: Vec2 = [x + tangent[0] * side, z + tangent[1] * side];
+    // Refino 57: pé desce até o terreno dele (encosta do adro:
+    // pé de baixo ficava 0,35 m acima do gramado com a cota
+    // única do centro do banco).
     detail.box(leg, tangent, facing, 0.09, 0.46,
-      groundY, groundY + 0.44, C.metal);
+      Math.min(groundY, ctx.heightAt(leg[0], leg[1]) + 0.02),
+      groundY + 0.44, C.metal);
   }
 }
 
@@ -1223,7 +1231,7 @@ function buildInstitutional(
   const height = Math.max(building.height, 3.6);
   const front = frontEdge(ctx, building);
   if (!front) return;
-  const entryW = clamp(front.length * 0.3, 4.2, 10.5);
+  const entryW = clamp(front.length * 0.3, 2.6, 3.8); // Refino 54: sem vidro gigante
   const center = entranceAlong(front, mark.poi, entryW / 2);
   const tone = PANEL_TONES[
     Math.floor(seeded(building.id, 31) * PANEL_TONES.length)
@@ -1380,6 +1388,47 @@ function buildPark(
   let center = candidates[0].point;
   let edgeDist = candidates[0].edgeDist;
   const groundAt = (x: number, z: number): number => ctx.heightAt(x, z) + 0.34;
+  // Refino 58: a saia vertical do Refino 57 fechava o vão, mas
+  // na tela lia como vão: parede de 0,61 m em sombra própria
+  // (sol das 10h a 65,7°, normal horizontal virada p/ longe do
+  // sol na frente do adro do Alto da Sé; raycast do pouso:
+  // 0,276% dos pixels, 5,9× o topo visível, sombra projetada
+  // no gramado 0,000%). O fechamento agora é talude gramado
+  // inclinado p/ fora (normal inclinada pega sol/hemisfério e
+  // a cor casa com o gramado), pé enterrado a heightAt−0,28
+  // como a saia. Sem espaço p/ o talude (polígono/via/prédio),
+  // encolhe o avanço e, no limite, volta à parede — caiada
+  // (trim), p/ ler como arrimo intencional e não como sombra.
+  const bankEdge = (
+    a: [number, number, number], b: [number, number, number],
+    outA: Vec2, outB: Vec2, widths: number[],
+  ): void => {
+    for (const width of widths) {
+      const fa: Vec2 = [a[0] + outA[0] * width, a[2] + outA[1] * width];
+      const fb: Vec2 = [b[0] + outB[0] * width, b[2] + outB[1] * width];
+      // Pé pode passar até 0,6 m da borda do polígono (talude
+      // gramado sobre gramado vizinho, mesmo recuo tolerado no
+      // gradil); via/prédio seguem veto duro.
+      const footOk = ([x, z]: Vec2): boolean =>
+        polygonDistance(x, z, area.polygon) <= 0.6 &&
+        !ctx.roadClearanceBelow(x, z, 0.15) &&
+        !ctx.buildingClearanceBelow(x, z, 0.4);
+      if (!footOk(fa) || !footOk(fb)) continue;
+      mid.quad(
+        a, b,
+        [fb[0], ctx.heightAt(fb[0], fb[1]) - 0.28, fb[1]],
+        [fa[0], ctx.heightAt(fa[0], fa[1]) - 0.28, fa[1]],
+        C.grassBank,
+      );
+      return;
+    }
+    mid.quad(
+      a, b,
+      [b[0], ctx.heightAt(b[0], b[2]) - 0.28, b[2]],
+      [a[0], ctx.heightAt(a[0], a[2]) - 0.28, a[2]],
+      C.trim,
+    );
+  };
   const large = info.area > 12000;
   const wantPlaza = mark.named || !large;
 
@@ -1426,15 +1475,44 @@ function buildPark(
       }
     }
     if (plaza > 0) {
+      // Refino 57: o leque centro→anel (triângulo de até ~8 m
+      // sobre encosta, ex. adro do Alto da Sé: disco de 3,5 m de
+      // desnível) lia como laje inclinada flutuando sobre o
+      // gramado — o plano do triângulo ficava até 0,43 m acima
+      // da malha do gramado e a borda sul não tinha fechamento,
+      // só sombra (vão escuro sob a borda). Agora o disco é
+      // anéis concêntricos assentados no terreno (passo ≤2,6 m
+      // onde há desnível; praça plana segue leque simples) e a
+      // borda ganha saia de arrimo até abaixo do gramado, como
+      // o meio-fio/mureta de um terraço contido.
+      const ringHeights = ring.map(([x, z]) => ctx.heightAt(x, z));
+      const relief = Math.max(...ringHeights) -
+        Math.min(...ringHeights);
+      const rings = relief > 0.8
+        ? clamp(Math.ceil(plaza / 2.6), 2, 4) : 1;
+      const ringPoint = (i: number, f: number):
+        [number, number, number] => {
+        const a = ring[i % segments];
+        const x = center[0] + (a[0] - center[0]) * f;
+        const z = center[1] + (a[1] - center[1]) * f;
+        return [x, groundAt(x, z), z];
+      };
       for (let i = 0; i < segments; i++) {
-        const a = ring[i];
-        const b = ring[(i + 1) % segments];
+        const color = i % 2 ? C.paved : C.path;
         mid.tri(
           [center[0], groundAt(center[0], center[1]), center[1]],
-          [a[0], groundAt(a[0], a[1]), a[1]],
-          [b[0], groundAt(b[0], b[1]), b[1]],
-          i % 2 ? C.paved : C.path,
+          ringPoint(i, 1 / rings), ringPoint(i + 1, 1 / rings),
+          color,
         );
+        for (let r = 1; r < rings; r++) {
+          mid.quad(
+            ringPoint(i, r / rings), ringPoint(i, (r + 1) / rings),
+            ringPoint(i + 1, (r + 1) / rings),
+            ringPoint(i + 1, r / rings), color,
+          );
+        }
+        const a = ring[i];
+        const b = ring[(i + 1) % segments];
         // Meio-fio da praça.
         const shrink = 0.94;
         const ai: Vec2 = [
@@ -1451,6 +1529,21 @@ function buildPark(
           [b[0], groundAt(b[0], b[1]) + 0.015, b[1]],
           [a[0], groundAt(a[0], a[1]) + 0.015, a[1]],
           C.pavedEdge,
+        );
+        // Fechamento da borda (57: saia vertical; 58: talude
+        // gramado p/ fora, ver bankEdge): do meio-fio até o pé
+        // enterrado 0,28 m abaixo do terreno, sem vão sob a laje
+        // e sem banda escura lendo como vão.
+        const outA: Vec2 = [a[0] - center[0], a[1] - center[1]];
+        const outB: Vec2 = [b[0] - center[0], b[1] - center[1]];
+        const lenA = Math.hypot(outA[0], outA[1]) || 1;
+        const lenB = Math.hypot(outB[0], outB[1]) || 1;
+        bankEdge(
+          [a[0], groundAt(a[0], a[1]) + 0.015, a[1]],
+          [b[0], groundAt(b[0], b[1]) + 0.015, b[1]],
+          [outA[0] / lenA, outA[1] / lenA],
+          [outB[0] / lenB, outB[1] / lenB],
+          [1.4, 0.95, 0.55],
         );
       }
       break;
@@ -1474,6 +1567,9 @@ function buildPark(
     const tangent: Vec2 = [-dir[1], dir[0]];
     let travelled = plaza > 0 ? plaza * 0.82 : 0;
     let lastPoint: Vec2 | null = null;
+    // Aresta de topo do fim do último trecho (p/ o fechamento
+    // da ponta casar vértice a vértice, sem T-junction).
+    let endEdge: [number, number, number][] | null = null;
     for (let stepCount = 0; stepCount < 26; stepCount++) {
       const from = travelled;
       const to = travelled + 4;
@@ -1499,19 +1595,87 @@ function buildPark(
         ctx.roadClearanceBelow(x, z, 0.1))) {
         break;
       }
-      mid.quad(
-        [corners[0][0], groundAt(corners[0][0], corners[0][1]) - 0.012,
-         corners[0][1]],
-        [corners[1][0], groundAt(corners[1][0], corners[1][1]) - 0.012,
-         corners[1][1]],
-        [corners[2][0], groundAt(corners[2][0], corners[2][1]) - 0.012,
-         corners[2][1]],
-        [corners[3][0], groundAt(corners[3][0], corners[3][1]) - 0.012,
-         corners[3][1]],
-        C.path,
-      );
+      // Refino 57: quad único de 4 m sobre encosta/curvatura
+      // (caminho leste do adro do Alto da Sé) ficava até 0,86 m
+      // acima da malha do gramado, sem fechamento lateral — a
+      // cunha flutuante do screenshot. Trecho com desnível ou
+      // curvatura subdivide em células de ~2 m assentadas no
+      // terreno. Refino 58: o fechamento lateral é talude
+      // gramado (bankEdge) em todo trecho, inclusive o plano —
+      // trecho plano sem fechamento expunha a borda onde a
+      // malha do gramado mergulha sob o bilinear, e a saia
+      // vertical lia como vão escuro (ver bankEdge).
+      const cornerY = corners.map(([x, z]) => groundAt(x, z) - 0.012);
+      const relief = Math.max(...cornerY) - Math.min(...cornerY);
+      const deviation = Math.abs(
+        groundAt(mx, mz) - 0.012 -
+        cornerY.reduce((s, y) => s + y, 0) / 4);
+      if (relief <= 0.45 && deviation <= 0.14) {
+        mid.quad(
+          [corners[0][0], cornerY[0], corners[0][1]],
+          [corners[1][0], cornerY[1], corners[1][1]],
+          [corners[2][0], cornerY[2], corners[2][1]],
+          [corners[3][0], cornerY[3], corners[3][1]],
+          C.path,
+        );
+        bankEdge(
+          [corners[0][0], cornerY[0], corners[0][1]],
+          [corners[3][0], cornerY[3], corners[3][1]],
+          [-tangent[0], -tangent[1]], [-tangent[0], -tangent[1]],
+          [1.2, 0.8, 0.45],
+        );
+        bankEdge(
+          [corners[1][0], cornerY[1], corners[1][1]],
+          [corners[2][0], cornerY[2], corners[2][1]],
+          tangent, tangent,
+          [1.2, 0.8, 0.45],
+        );
+        endEdge = [
+          [corners[3][0], cornerY[3], corners[3][1]],
+          [corners[2][0], cornerY[2], corners[2][1]],
+        ];
+      } else {
+        const gridPoint = (u: number, v: number):
+          [number, number, number] => {
+          // u ao longo (from→to), v transversal (corners 0→1)
+          const x = center[0] + dir[0] * (from + (to - from) * u) +
+            tangent[0] * pathWidth * (v - 0.5);
+          const z = center[1] + dir[1] * (from + (to - from) * u) +
+            tangent[1] * pathWidth * (v - 0.5);
+          return [x, groundAt(x, z) - 0.012, z];
+        };
+        for (let iu = 0; iu < 2; iu++)
+          for (let iv = 0; iv < 2; iv++)
+            mid.quad(
+              gridPoint(iu / 2, iv / 2), gridPoint(iu / 2, (iv + 1) / 2),
+              gridPoint((iu + 1) / 2, (iv + 1) / 2),
+              gridPoint((iu + 1) / 2, iv / 2), C.path,
+            );
+        for (const v of [0, 1])
+          for (let iu = 0; iu < 2; iu++) {
+            const out: Vec2 = v === 0
+              ? [-tangent[0], -tangent[1]] : tangent;
+            bankEdge(
+              gridPoint(iu / 2, v), gridPoint((iu + 1) / 2, v),
+              out, out, [1.2, 0.8, 0.45],
+            );
+          }
+        endEdge = [gridPoint(1, 0), gridPoint(1, 0.5), gridPoint(1, 1)];
+      }
       travelled = to;
       lastPoint = [mx, mz];
+    }
+    // Refino 58: ponta do caminho sem fechamento de topo era a
+    // cunha terminando sobre o gramado (ponta leste do adro:
+    // aresta livre com vão de 0,43 m sobre a malha). A ponta
+    // ganha o mesmo talude gramado p/ a frente; sem espaço,
+    // parede caiada fecha a cunha.
+    if (lastPoint && endEdge) {
+      for (let i = 0; i < endEdge.length - 1; i++) {
+        bankEdge(
+          endEdge[i], endEdge[i + 1], dir, dir, [1.6, 1.1, 0.6],
+        );
+      }
     }
     if (lastPoint && travelled > plaza + 5) openings.push(lastPoint);
   }
@@ -1596,9 +1760,12 @@ function buildPark(
         }
         const groundA = ctx.heightAt(a[0], a[1]) + 0.3;
         const groundB = ctx.heightAt(b[0], b[1]) + 0.3;
-        // Mureta (faixa vertical dupla face) + trilho + poste esparso.
+        // Mureta (faixa vertical dupla face) + trilho + poste
+        // esparso. Refino 58: pé enterrado a heightAt−0,28
+        // (ground−0,58); a heightAt+0,05 o fundo ficava até
+        // 0,24 m acima da malha do gramado no meio do trecho.
         detail.quad(
-          [a[0], groundA - 0.25, a[1]], [b[0], groundB - 0.25, b[1]],
+          [a[0], groundA - 0.58, a[1]], [b[0], groundB - 0.58, b[1]],
           [b[0], groundB + 0.42, b[1]], [a[0], groundA + 0.42, a[1]],
           C.wallLow,
         );
@@ -1606,7 +1773,7 @@ function buildPark(
           id: `praca-gradil:${a[0].toFixed(1)},${a[1].toFixed(1)}-${b[0].toFixed(1)},${b[1].toFixed(1)}`,
           shape: "segment", kind: "grade", x: a[0], z: a[1],
           bx: b[0], bz: b[1], radius: 0.07,
-          minY: Math.min(groundA, groundB) - 0.25,
+          minY: Math.min(groundA, groundB) - 0.58,
           maxY: Math.max(groundA, groundB) + 1.1, restitution: 0.04,
         });
         detail.quad(

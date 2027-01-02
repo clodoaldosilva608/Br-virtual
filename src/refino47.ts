@@ -73,15 +73,19 @@ export function interactLabel47(a: {
   doorName: string | null; doorDistM: number; carDistM: number;
   nearCar: boolean;
 }): { button: string; prompt: string; target: "porta" | "carro" | "nenhum" } {
+  // Refino 56: prompt externo mostra a distância da porta como
+  // o interno (interiorExit55: "porta a N m") — antes, a ≤7 m
+  // não dizia quantos metros faltavam.
+  const doorM = Math.max(1, Math.round(a.doorDistM));
   if (a.doorName && a.doorDistM <= 7 && a.doorDistM <= a.carDistM + 1.5)
     return { button: "Entrar ▸ porta", target: "porta",
-      prompt: `E ou botão: entrar em ${a.doorName}` };
+      prompt: `E ou botão: entrar em ${a.doorName} (porta a ${doorM} m)` };
   if (a.nearCar)
     return { button: "Entrar ▸ carro", target: "carro",
       prompt: "E ou botão: entrar no seu carro vermelho 🚗" };
   if (a.doorName && a.doorDistM <= 7)
     return { button: "Entrar ▸ porta", target: "porta",
-      prompt: `E ou botão: entrar em ${a.doorName}` };
+      prompt: `E ou botão: entrar em ${a.doorName} (porta a ${doorM} m)` };
   if (a.doorName && a.doorDistM <= 25)
     return { button: "Porta perto", target: "nenhum",
       prompt: `${a.doorName} a ${Math.round(a.doorDistM)} m — chegue à porta p/ entrar` };

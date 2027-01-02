@@ -102,16 +102,23 @@ interface World46 { pois: Place46[]; landmarks: Place46[];
 const MAT = (c: number) => new THREE.MeshStandardMaterial(
   { color: c, roughness: 0.92 });
 function box(g: THREE.Group, x: number, y: number, z: number,
-  w: number, h: number, d: number, c: number, yaw = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MAT(c));
-  m.position.set(x, y + h / 2, z); m.rotation.y = yaw;
+  w: number, h: number, d: number, c: number, yaw = 0,
+  bury = 1.4) {
+  // Refino 54: base enterrada 1,4 m — overlay em cota única não
+  // flutua onde o terreno cai. Refino 55: peça ELEVADA (viga,
+  // telhado) passa bury=0 — enterrar viga de 0,7 m virava bloco
+  // bege de 2,1 m projetado da fachada (Ribeira).
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h + bury, d), MAT(c));
+  m.position.set(x, y + h / 2 - bury / 2, z); m.rotation.y = yaw;
   m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
 }
 function cyl(g: THREE.Group, x: number, y: number, z: number,
-  r: number, h: number, c: number, seg = 10) {
+  r: number, h: number, c: number, seg = 10, bury = 1.4) {
   const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(r, r, h, seg), MAT(c));
-  m.position.set(x, y + h / 2, z); m.castShadow = true; g.add(m);
+    new THREE.CylinderGeometry(r, r, h + bury, seg), MAT(c));
+  m.position.set(x, y + h / 2 - bury / 2, z);
+  m.castShadow = true; g.add(m);
   return m;
 }
 function cone(g: THREE.Group, x: number, y: number, z: number,
@@ -180,19 +187,102 @@ export function buildLandmarks46(world: World46,
   } else gaps.push("sao-francisco-sem-planta-nomeada");
   const ribeira = poi("Mercado da Ribeira");
   if (ribeira) {
-    const y = heightAt(ribeira.x, ribeira.z);
-    box(g, ribeira.x, y, ribeira.z - 7, 24, 7.5, 2.4, 0xb06a4e);
-    cone(g, ribeira.x, y + 7.5, ribeira.z - 7, 7, 2.6, 0x9a4a32);
-    for (let i = -4; i <= 4; i++)
-      cyl(g, ribeira.x + i * 2.8, y, ribeira.z - 3.5, 0.34, 5.2, 0xf4efe2);
-    box(g, ribeira.x, y + 5.2, ribeira.z - 3.5, 25, 0.7, 1.2, 0xf4efe2);
-    box(g, ribeira.x, y, ribeira.z + 2, 26, 0.22, 12, 0xb8a888); // pátio pedra
-    [0x2e6da4, 0x2f7d5b, 0xb84a39, 0xe3a82b].forEach((c, i) => {
-      const x = ribeira.x - 9 + i * 6;
-      box(g, x, y + 0.2, ribeira.z + 3, 3.4, 1.1, 2, 0x8a6a4a);
-      cone(g, x, y + 2.3, ribeira.z + 3, 2.6, 1.1, c); // banca sem produto
-    });
-    built.push("mercado-ribeira");
+    // Refino 55: overlay contido na planta real associada ao POI
+    // (mesma regra do enterable: prédio a ≤15 m; aqui planta de
+    // 27,6 m², 7,2×3,9 m, POI 4,0 m fora dela) e assentado peça a
+    // peça no terreno local. Antes: parede/viga/pátio de 24–26 m
+    // em cota única do POI (30,90) projetavam ~8 m além da planta
+    // e a laje bege de pátio (26×12 m, topo 31,12) flutuava com
+    // vão de 0,68 m sobre o terreno do canto leste (28,82) mesmo
+    // enterrada 1,4 m — o "bloco bege flutuante". Sem laje nova:
+    // terreno/rua já são o piso.
+    const segDist = (px: number, pz: number,
+      a: [number, number], b: [number, number]) => {
+      const vx = b[0] - a[0], vz = b[1] - a[1];
+      const tt = Math.max(0, Math.min(1,
+        ((px - a[0]) * vx + (pz - a[1]) * vz) / (vx * vx + vz * vz || 1)));
+      return Math.hypot(px - a[0] - vx * tt, pz - a[1] - vz * tt);
+    };
+    let host: Building46 | null = null, hostD = 15;
+    for (const b of world.buildings) {
+      for (let i = 0; i < b.polygon.length; i++) {
+        const d = segDist(ribeira.x, ribeira.z, b.polygon[i],
+          b.polygon[(i + 1) % b.polygon.length]);
+        if (d < hostD) { hostD = d; host = b; }
+      }
+    }
+    if (!host) {
+      gaps.push("mercado-ribeira-sem-planta-15m");
+    } else {
+      // Aresta longa voltada ao POI = fachada do overlay.
+      let edge: [[number, number], [number, number]] | null = null;
+      let edgeLen = 0;
+      for (let i = 0; i < host.polygon.length; i++) {
+        const a = host.polygon[i];
+        const b = host.polygon[(i + 1) % host.polygon.length];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len > edgeLen) { edgeLen = len; edge = [a, b]; }
+      }
+      const [ea, eb] = edge!;
+      const ex = (eb[0] - ea[0]) / edgeLen, ez = (eb[1] - ea[1]) / edgeLen;
+      const mx = (ea[0] + eb[0]) / 2, mz = (ea[1] + eb[1]) / 2;
+      // Normal da aresta apontando para o POI (frente do mercado).
+      let nx = -ez, nz = ex;
+      if ((ribeira.x - mx) * nx + (ribeira.z - mz) * nz < 0) {
+        nx = -nx; nz = -nz;
+      }
+      const yaw = Math.atan2(-ez, ex);
+      const topY = host.base + host.height;
+      const groundMin = (cx: number, cz: number, half: number) => {
+        let m = Infinity;
+        for (const s of [-1, -0.5, 0, 0.5, 1]) {
+          m = Math.min(m, heightAt(cx + ex * half * s,
+            cz + ez * half * s));
+        }
+        return m;
+      };
+      // Parede marrom sobre a fachada real (largura da planta,
+      // topo no telhado real, base no terreno mais baixo dela).
+      const wallX = mx + nx * 0.35, wallZ = mz + nz * 0.35;
+      const wallBase = groundMin(wallX, wallZ, edgeLen / 2) - 0.2;
+      box(g, wallX, wallBase, wallZ, edgeLen, topY - wallBase, 0.5,
+        0xb06a4e, yaw, 0);
+      // Telhado contido (sem cone de 14 m de diâmetro).
+      box(g, mx - nx * 0.6, topY, mz - nz * 0.6, edgeLen + 0.6, 0.35,
+        3.4, 0x9a4a32, yaw, 0);
+      // Colunata na frente da fachada: cada coluna nasce no seu
+      // terreno e sobe até a viga; viga sem enterrar (bury=0).
+      const beamY = topY - 1.3;
+      const colOff = 2.0;
+      const nCols = Math.max(3, Math.round(edgeLen / 1.8));
+      for (let i = 0; i < nCols; i++) {
+        const s = nCols === 1 ? 0
+          : -edgeLen / 2 + 0.5 + (edgeLen - 1) * i / (nCols - 1);
+        const cxp = mx + ex * s + nx * colOff;
+        const czp = mz + ez * s + nz * colOff;
+        const gy = heightAt(cxp, czp) - 0.15;
+        cyl(g, cxp, gy, czp, 0.26, beamY - gy, 0xf4efe2, 10, 0);
+      }
+      box(g, mx + nx * colOff, beamY, mz + nz * colOff, edgeLen, 0.55,
+        0.9, 0xf4efe2, yaw, 0);
+      // Bancas genéricas em frente, assentadas no terreno local,
+      // dentro da largura da fachada (sem produto/preço).
+      [0x2e6da4, 0xb84a39].forEach((c, i) => {
+        const s = (i === 0 ? -1 : 1) * edgeLen / 4;
+        const bx = mx + ex * s + nx * 5.2;
+        const bz = mz + ez * s + nz * 5.2;
+        const gy = groundMin(bx, bz, 1.3) - 0.15;
+        box(g, bx, gy, bz, 2.6, 1.1, 1.8, 0x8a6a4a, yaw, 0);
+        cone(g, bx, gy + 2.15, bz, 1.6, 0.9, c); // toldo sem produto
+        for (const [su, sv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const px = bx + ex * su * 1.15 + nx * sv * 0.75;
+          const pz = bz + ez * su * 1.15 + nz * sv * 0.75;
+          const py = heightAt(px, pz) - 0.1;
+          cyl(g, px, py, pz, 0.05, gy + 2.15 - py, 0x555c63, 6, 0);
+        }
+      });
+      built.push("mercado-ribeira");
+    }
   } else gaps.push("mercado-ribeira-sem-poi");
   const encruz = poi("Mercado da Encruzilhada");
   if (encruz) {
@@ -238,7 +328,12 @@ export function buildLandmarks46(world: World46,
     const pts = area.polygon;
     for (let i = 0; i < pts.length && shorePieces < 220; i += 2) {
       const [x, z] = pts[i]; const y = heightAt(x, z);
-      if (y <= 0.4) continue; // Refino 48: nada flutuando no mar
+      // Refino 48: nada flutuando no mar. Refino 55: calçadão/
+      // enrocamento só no fundo da praia (cota > 1,6 m) — vértice
+      // de linha d'água (Milagres: 0,79/0,83 m, a 13–18 m do
+      // pouso) plantava laje quadrada de 5,2 m + 3 blocos de
+      // pedra sobre a areia molhada, lado exposto de até 0,32 m.
+      if (y <= 1.6) continue;
       box(g, x, y, z, 5.2, 0.35, 5.2, 0xb9a888); // calçadão 48
       cyl(g, x + 3.2, y, z, 1.3, 1.1, 0x6e675c, 7); // enrocamento 48
       cyl(g, x + 4.8, y, z + 1.2, 1.1, 0.9, 0x7a7264, 7);

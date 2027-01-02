@@ -330,6 +330,81 @@ function roofCenter(polygon: Vec2[], frame: RoofFrame): Vec2 {
   return best;
 }
 
+/**
+ * Refino 55: altura realmente desenhada (piso histórico de
+ * 7,6 m, igreja 13 m). Câmera/colisão que usavam `building.height`
+ * cru enxergavam um prédio até 3,9 m mais baixo que o desenhado
+ * no entorno do spawn (40 dos 64 prédios a 60 m dos Quatro
+ * Cantos têm altura crua < 7,6 m) e punham a câmera dentro do
+ * telhado/parede desenhados. Fonte única: buildingStyle usa isto.
+ */
+export function drawnBuildingHeight(building: Building): number {
+  const centroid: Vec2 = [
+    building.polygon.reduce((s, p) => s + p[0], 0) /
+      Math.max(1, building.polygon.length),
+    building.polygon.reduce((s, p) => s + p[1], 0) /
+      Math.max(1, building.polygon.length),
+  ];
+  const historic =
+    Math.hypot(centroid[0] - HISTORIC_CENTER.x,
+      centroid[1] - HISTORIC_CENTER.z) < HISTORIC_RADIUS;
+  return isChurch(building)
+    ? Math.max(building.height, 13)
+    : historic
+      ? Math.max(building.height, 7.6)
+      : Math.max(building.height, 1.8);
+}
+
+/** Planta côncava (algum vértice reflexo): leque vaza p/ fora. */
+function isConcavePlant(polygon: Vec2[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[(i + polygon.length - 1) % polygon.length];
+    const b = polygon[i];
+    const c = polygon[(i + 1) % polygon.length];
+    const cross = (b[0] - a[0]) * (c[1] - b[1]) -
+      (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cross) < 1e-9) continue;
+    if (sign === 0) sign = cross > 0 ? 1 : -1;
+    else if ((cross > 0) !== (sign > 0)) return true;
+  }
+  return false;
+}
+
+/** Distância ponto→planta (0 dentro). */
+function plantDistance(x: number, z: number, polygon: Vec2[]): number {
+  if (pointInPlant(x, z, polygon)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    const ex = b[0] - a[0], ez = b[1] - a[1];
+    const len2 = ex * ex + ez * ez || 1;
+    const t = THREE.MathUtils.clamp(
+      ((x - a[0]) * ex + (z - a[1]) * ez) / len2, 0, 1);
+    best = Math.min(best,
+      Math.hypot(x - (a[0] + ex * t), z - (a[1] + ez * t)));
+  }
+  return best;
+}
+
+/**
+ * Triangulação real da planta (earcut via ShapeUtils), não leque
+ * do vértice 0: em planta côncava o leque desenhava laje/forro
+ * fora do lote (Carmo: ~65 m² de telhado a >0,55 m da planta na
+ * auditoria do Refino 55). Devolve triângulos de índices.
+ */
+function triangulatePlant(polygon: Vec2[]): [number, number, number][] {
+  const contour = polygon.map(([x, z]) => new THREE.Vector2(x, z));
+  try {
+    return THREE.ShapeUtils.triangulateShape(contour, [])
+      .map((tri) => [tri[0], tri[1], tri[2]] as [number, number, number]);
+  } catch {
+    const fan: [number, number, number][] = [];
+    for (let i = 1; i < polygon.length - 1; i++) fan.push([0, i, i + 1]);
+    return fan;
+  }
+}
+
 interface BuildingStyle {
   wall: THREE.Color; trim: THREE.Color; plinth: THREE.Color;
   roof: THREE.Color; shutter: THREE.Color;
@@ -439,11 +514,7 @@ function buildingStyle(
   const age = THREE.MathUtils.clamp(
     block.age * 0.68 + seeded(building.id, 61) * 0.44 - 0.06, 0, 1,
   );
-  const totalHeight = church
-    ? Math.max(building.height, 13)
-    : historic
-      ? Math.max(building.height, 7.6)
-      : Math.max(building.height, 1.8);
+  const totalHeight = drawnBuildingHeight(building);
 
   // --- Forma do telhado coerente com altura/uso/planta ---
   // Pirâmide só em planta pequena e quase quadrada (Refino 9):
@@ -1785,9 +1856,13 @@ export function buildBuildings(
         return [pt[0] + bx * grow, wallTop + 0.05, pt[1] + bz * grow];
       });
       const underRoof = roofColor.clone().multiplyScalar(0.72);
-      for (let i = 1; i < eave.length - 1; i++) {
-        roofs.tri(eave[0], eave[i], eave[i + 1], underRoof);
+      // Refino 55: forro triangulado de verdade (leque vazava em
+      // planta côncava). Índices da planta valem p/ o anel do
+      // beiral, que é a planta deslocada vértice a vértice.
+      for (const [i0, i1, i2] of triangulatePlant(polygon)) {
+        roofs.tri(eave[i0], eave[i1], eave[i2], underRoof);
       }
+      const concaveRoof = isConcavePlant(polygon);
       const moss = new THREE.Color(0x5d6b48);
       for (let i = 0; i < eave.length; i++) {
         const a = eave[i], b = eave[(i + 1) % eave.length];
@@ -1824,10 +1899,51 @@ export function buildBuildings(
             northness * 0.025 - southness * 0.02 +
               (seeded(building.id + i, 23) - 0.5) * 0.04,
           );
-        roofs.triGrad(a, b, ridge, slopeColor, slopeColor, slopeColor, [
-          [0, 0], [eaveLen / style.tileScale, 0],
-          [ridgeU / style.tileScale, slopeLen / (style.tileScale * 1.45)],
-        ]);
+        // Refino 55: água de planta côncava subdivide (prof. 3) e
+        // descarta sub-triângulo cujo centroide está a >0,55 m da
+        // planta (beiral legítimo ≤0,44 m): a água não atravessa o
+        // entalhe do L sobre o vizinho/rua. O forro triangulado
+        // acima fecha o buraco no nível do topo da parede.
+        const emitSlope = (
+          p: Vec3, q: Vec3, r: Vec3,
+          up: [number, number], uq: [number, number],
+          ur: [number, number], depth: number,
+        ): void => {
+          // Só subdivide água que realmente cruza p/ fora da
+          // planta (amostra vértices/meios/centroide): côncavo
+          // com água contida não paga 64x triângulos.
+          const crosses = concaveRoof && [
+            p, q, r,
+            [(p[0] + q[0]) / 2, 0, (p[2] + q[2]) / 2],
+            [(q[0] + r[0]) / 2, 0, (q[2] + r[2]) / 2],
+            [(r[0] + p[0]) / 2, 0, (r[2] + p[2]) / 2],
+            [(p[0] + q[0] + r[0]) / 3, 0, (p[2] + q[2] + r[2]) / 3],
+          ].some((pt) => plantDistance(pt[0], pt[2], polygon) > 0.55);
+          if (crosses && depth < 3) {
+            const mid = (m: Vec3, n: Vec3): Vec3 => [
+              (m[0] + n[0]) / 2, (m[1] + n[1]) / 2, (m[2] + n[2]) / 2];
+            const midUv = (
+              m: [number, number], n: [number, number],
+            ): [number, number] => [(m[0] + n[0]) / 2, (m[1] + n[1]) / 2];
+            const pq = mid(p, q), qr = mid(q, r), rp = mid(r, p);
+            const upq = midUv(up, uq), uqr = midUv(uq, ur),
+              urp = midUv(ur, up);
+            emitSlope(p, pq, rp, up, upq, urp, depth + 1);
+            emitSlope(pq, q, qr, upq, uq, uqr, depth + 1);
+            emitSlope(rp, qr, r, urp, uqr, ur, depth + 1);
+            emitSlope(pq, qr, rp, upq, uqr, urp, depth + 1);
+            return;
+          }
+          if (concaveRoof && plantDistance(
+            (p[0] + q[0] + r[0]) / 3, (p[2] + q[2] + r[2]) / 3,
+            polygon) > 0.55) return;
+          roofs.triGrad(p, q, r, slopeColor, slopeColor, slopeColor,
+            [up, uq, ur]);
+        };
+        emitSlope(a, b, ridge, [0, 0],
+          [eaveLen / style.tileScale, 0],
+          [ridgeU / style.tileScale,
+            slopeLen / (style.tileScale * 1.45)], 0);
         if (!parapet) {
           // Testeira do beiral: faixa escura sob a borda da telha
           // (2 tris/aresta) — sem ela a água flutua sobre a parede.
@@ -1860,15 +1976,17 @@ export function buildBuildings(
       const flat = building.roof
         ? roofColor.clone()
         : roofColor.clone().lerp(new THREE.Color(0xcfc4b0), 0.55);
-      for (let i = 1; i < polygon.length - 1; i++) {
+      // Refino 55: laje triangulada (leque do vértice 0 vazava
+      // fora da planta côncava, sobre a fachada vizinha).
+      for (const [i0, i1, i2] of triangulatePlant(polygon)) {
         const shade = (k: number) => flat.clone().offsetHSL(
           0, 0, (seeded(building.id + k, 78) - 0.5) * 0.07 - style.age * 0.03,
         );
         roofs.triGrad(
-          [polygon[0][0], wallTop + 0.05, polygon[0][1]],
-          [polygon[i][0], wallTop + 0.05, polygon[i][1]],
-          [polygon[i + 1][0], wallTop + 0.05, polygon[i + 1][1]],
-          shade(0), shade(i), shade(i + 1),
+          [polygon[i0][0], wallTop + 0.05, polygon[i0][1]],
+          [polygon[i1][0], wallTop + 0.05, polygon[i1][1]],
+          [polygon[i2][0], wallTop + 0.05, polygon[i2][1]],
+          shade(i0), shade(i1), shade(i2),
         );
       }
       const footprint = halfLen * halfWid * 4;
@@ -3297,6 +3415,37 @@ export function buildBuildingVolumes(
     const ridgeA = pushVert(endA[0], ridgeY, endA[1], roofColor, 0.02, -1);
     const ridgeB = pushVert(endB[0], ridgeY, endB[1], roofColor, 0.02, -1);
     const edgeRidge: number[] = [];
+    // Refino 55: impostor côncavo subdivide a água e descarta o
+    // que cai a >0,55 m da planta (mesma regra do build completo;
+    // sem isto o telhado duplo voltava na troca de LOD).
+    const concaveVolume = isConcavePlant(polygon);
+    const emitVolumeRoof = (
+      p: Vec3, q: Vec3, r: Vec3, depth: number,
+    ): void => {
+      const crosses = [
+        p, q, r,
+        [(p[0] + q[0]) / 2, 0, (p[2] + q[2]) / 2],
+        [(q[0] + r[0]) / 2, 0, (q[2] + r[2]) / 2],
+        [(r[0] + p[0]) / 2, 0, (r[2] + p[2]) / 2],
+        [(p[0] + q[0] + r[0]) / 3, 0, (p[2] + q[2] + r[2]) / 3],
+      ].some((pt) => plantDistance(pt[0], pt[2], polygon) > 0.55);
+      if (crosses && depth < 3) {
+        const mid = (m: Vec3, nn: Vec3): Vec3 => [
+          (m[0] + nn[0]) / 2, (m[1] + nn[1]) / 2, (m[2] + nn[2]) / 2];
+        const pq = mid(p, q), qr = mid(q, r), rp = mid(r, p);
+        emitVolumeRoof(p, pq, rp, depth + 1);
+        emitVolumeRoof(pq, q, qr, depth + 1);
+        emitVolumeRoof(rp, qr, r, depth + 1);
+        emitVolumeRoof(pq, qr, rp, depth + 1);
+        return;
+      }
+      if (plantDistance((p[0] + q[0] + r[0]) / 3,
+        (p[2] + q[2] + r[2]) / 3, polygon) > 0.55) return;
+      indices.push(
+        pushVert(p[0], p[1], p[2], roofColor, 0.02, -1),
+        pushVert(q[0], q[1], q[2], roofColor, 0.02, -1),
+        pushVert(r[0], r[1], r[2], roofColor, 0.02, -1));
+    };
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       indices.push(bottomRing[i], bottomRing[j], topRing[j]);
@@ -3305,7 +3454,15 @@ export function buildBuildingVolumes(
       const midZ = (polygon[i][1] + polygon[j][1]) / 2 - ridgeCz;
       const ridge = midX * axis[0] + midZ * axis[1] < 0 ? ridgeA : ridgeB;
       edgeRidge.push(ridge);
-      indices.push(roofRing[i], roofRing[j], ridge);
+      if (concaveVolume) {
+        const end = ridge === ridgeA ? endA : endB;
+        emitVolumeRoof(
+          [polygon[i][0], roofRingY, polygon[i][1]],
+          [polygon[j][0], roofRingY, polygon[j][1]],
+          [end[0], ridgeY, end[1]], 0);
+      } else {
+        indices.push(roofRing[i], roofRing[j], ridge);
+      }
     }
     if (ridgeHalf > 0.05) {
       for (let i = 0; i < n; i++) {

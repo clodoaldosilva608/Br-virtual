@@ -712,13 +712,11 @@ export function buildPublicInterior(
     if (n) waitSeats.push([1.45, sideR - 0.55, -1]);
     sign(1.4, sideR - 0.35, 2.1, "Espera", "corridorR");
   }
-  // Bebedouro e planta contidos na espera (genéricos).
+  // Bebedouro contido na espera (genérico). Refino 55: planta
+  // de vaso removida de vez do interior público (lia como
+  // defeito na sala da Prefeitura; reduzir no 54 não resolveu).
   box(0.7, sideL > sideR ? -(sideL - 0.5) : sideR - 0.5,
     0.42, 0.42, 0, 1.05, 0xdfe7ea, { collide: true, optional: true });
-  box(counterU - 0.8, sideR > 2.4 ? sideR - 0.5 : -(sideL - 0.5),
-    0.5, 0.5, 0, 0.45, 0x8a5a33, { collide: true, optional: true });
-  box(counterU - 0.8, sideR > 2.4 ? sideR - 0.5 : -(sideL - 0.5),
-    0.62, 0.62, 0.45, 1.15, 0x3e7d4f, { optional: true });
 
   // Extintor + saída sinalizada junto à porta (genéricos).
   const extV = sideL > 1.6 ? -1.35 : 1.35;

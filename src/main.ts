@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import "./style.css";
-import type { Building, Road } from "./buildings";
+import { drawnBuildingHeight, type Building, type Road } from "./buildings";
 import { BuildingStream } from "./building-stream";
 import {
   buildStreets, buildVegetation, buildStreetLights, buildStreetFurniture,
-  avenueLaneModel, avenuePairAt, createSky,
+  avenueLaneModel, avenuePairAt, createSky, streetTreeSpotsNear,
   roadGradePoints, ROAD_CROSSFALL, WALK_CROSSFALL,
 } from "./streets";
 import {
@@ -14,7 +14,8 @@ import {
   pointInPolygon, GROUP_COLORS, GROUP_LABELS,
   findSafeCarSpawn, findCarExitPoint, showInteractGuide,
   createCarDynamicsState, stepCarDynamics, slideVelocity,
-  smoothCameraDistance, weightTransfer,
+  smoothCameraDistance, weightTransfer, carSettle55,
+  interiorExit55, interiorCamera55,
   type Avatar, type Enterable,
 } from "./gameplay";
 import { TileWorld } from "./tiles";
@@ -48,7 +49,7 @@ import { landingVerdict47, contextLabel47, interactLabel47,
   perfBudget47, acceptCarPose47, SHORE47, P2_47, NORTH_GAP47 } from "./refino47";
 import { doorLanding48, dedupeSearch48, routeEtaMin48,
   perfBudget48, carPose48, SHORE48, INTERIOR48 } from "./refino48";
-import { perfBudget51, DISC51, interiorFrameScore51, INTERIOR51 } from "./refino51";
+import { perfBudget51, DISC51 } from "./refino51";
 import { interiorFrameScore50, INTERIOR50, carTeleport50,
   shoreLanding50, cameraEscape50, perfBudget50, HUD50 }
   from "./refino50";
@@ -2548,7 +2549,12 @@ async function main(): Promise<void> {
   const enterables = buildEnterables(
     [...world.pois, ...world.landmarks.map((l) => ({ ...l, landmark: true }))], collision, world.roads, heightAt,
   );
-  scene.add(buildDoorMarkers(enterables));
+  // Refino 56: marcador de porta é peça externa; dentro do
+  // interior ele some (como os pinos) — câmera encostada na
+  // parede da porta via a folha marrom gigante pelo vão entre
+  // a parede interna (recuo 0,28 m) e a planta.
+  const doorMarkers = buildDoorMarkers(enterables);
+  scene.add(doorMarkers);
   // Refino 15: contagem de interiores públicos detalhados por
   // tipo (elegíveis x avaliados) p/ auditoria em runtime.
   const publicInteriorCounts: Record<string, { eligible: number; total: number }> = {};
@@ -2667,15 +2673,18 @@ async function main(): Promise<void> {
     const frontRight = contact(-0.655, 1.10);
     const rearLeft = contact(0.655, -1.35);
     const rearRight = contact(-0.655, -1.35);
-    const front = (frontLeft + frontRight) / 2;
-    const rear = (rearLeft + rearRight) / 2;
-    const left = (frontLeft + rearLeft) / 2;
-    const right = (frontRight + rearRight) / 2;
-    const targetY = rear + (front - rear) * (1.35 / 2.45);
+    // Refino 55: plano robusto a roda única em degrau (suspensão
+    // absorve ±0,16 m) + roll contido a ~5,2° — o clamp de 8° do
+    // Refino 54 mantinha o carro visivelmente torto no Alto da Sé.
+    const settled = carSettle55({
+      frontLeft, frontRight, rearLeft, rearRight });
+    const targetY = settled.y;
     // Refino 14: transferência de peso contida sobre a ladeira.
     const transfer = weightTransfer(accel, latAccel);
-    const targetPitch = -Math.atan2(front - rear, 2.45) + transfer.pitch;
-    const targetRoll = Math.atan2(left - right, 1.31) + transfer.roll;
+    const targetPitch = Math.max(-0.20, Math.min(0.20,
+      settled.pitch + transfer.pitch));
+    const targetRoll = Math.max(-0.11, Math.min(0.11,
+      settled.roll + transfer.roll));
     if (snap) {
       car.group.position.y = targetY;
       car.group.rotation.x = targetPitch;
@@ -2713,7 +2722,7 @@ async function main(): Promise<void> {
   // segura, maior folga + resolve de círculos como último recurso.
   {
     const pose = findSafeCarSpawn(collision, surfaceSegments,
-      start.x + 16, start.z + 12, start.x, start.z);
+      start.x + 16, start.z + 12, start.x, start.z, surfaceY);
     if (pose) {
       car.group.position.set(pose.x, 0, pose.z);
       car.group.rotation.y = pose.yaw;
@@ -3866,18 +3875,54 @@ async function main(): Promise<void> {
   applyHudLayout17();
   window.addEventListener("resize", applyHudLayout17);
   window.addEventListener("orientationchange", applyHudLayout17);
-  const setPanelOpen = (open: boolean): void => {
+  // Refino 53: o painel vira sidebar recolhível em qualquer
+  // tamanho (antes: fixo e sempre aberto no desktop, tapando a
+  // cena). Nasce fechada; clicar numa ação fecha sozinha para
+  // devolver a tela ao jogo; Esc e clique na cena também fecham.
+  const sidebarEl = document.querySelector<HTMLElement>("#panel")!;
+  const setPanelOpen = (open: boolean, refocus = false): void => {
     document.body.classList.toggle("panel-open", open);
     panelToggle.setAttribute("aria-expanded", String(open));
+    sidebarEl.setAttribute("aria-hidden", String(!open));
     (window as unknown as { __olindaHudDirty?: boolean }).__olindaHudDirty = true;
+    if (!open && refocus) panelToggle.focus();
   };
+  setPanelOpen(false);
   panelToggle.addEventListener("click", () => {
     const open = !document.body.classList.contains("panel-open");
     setPanelOpen(open);
     if (open) document.querySelector<HTMLInputElement>("#search")!.focus();
   });
   document.querySelector<HTMLButtonElement>("#panel-close")!
-    .addEventListener("click", () => setPanelOpen(false));
+    .addEventListener("click", () => setPanelOpen(false, true));
+  // Ação escolhida = sidebar fecha (pedido do dono). Ficam
+  // abertos só os itens cujo resultado mora dentro da sidebar:
+  // checklist de prova, "Como jogar" e o volume do som.
+  sidebarEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("#minimap")) { setPanelOpen(false); return; }
+    const button = target.closest("button");
+    if (!button || button.id === "panel-close" ||
+        button.id === "proof-checklist30") return;
+    setPanelOpen(false);
+  });
+  sidebarEl.addEventListener("change", (event) => {
+    if ((event.target as HTMLElement).tagName === "SELECT") {
+      setPanelOpen(false);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" &&
+        document.body.classList.contains("panel-open")) {
+      setPanelOpen(false, true);
+    }
+  });
+  document.querySelector<HTMLCanvasElement>("#scene")!
+    .addEventListener("pointerdown", () => {
+      if (document.body.classList.contains("panel-open")) {
+        setPanelOpen(false);
+      }
+    });
   // Refino 3: card do HUD recolhivel (no celular ele ocupava 1/3
   // da tela). Nasce recolhido em tela pequena — so o titulo — e o
   // botao expande as estatisticas; desktop nasce expandido.
@@ -3887,7 +3932,9 @@ async function main(): Promise<void> {
     hudToggle.setAttribute("aria-expanded", String(!collapsed));
     hudToggle.textContent = collapsed ? "⌄" : "⌃";
   };
-  setHudCollapsed(smallScreen.matches);
+  // Refino 53: card nasce recolhido também no desktop (só o
+  // título translúcido); expandir é um clique no ⌄.
+  setHudCollapsed(true);
   hudToggle.addEventListener("click", () => {
     setHudCollapsed(!document.body.classList.contains("hud-collapsed"));
   });
@@ -3895,7 +3942,6 @@ async function main(): Promise<void> {
   applyHelpDefault();
   smallScreen.addEventListener("change", () => {
     applyHelpDefault();
-    if (!smallScreen.matches) setPanelOpen(false);
   });
 
   // Enterable correspondente a um ponto (por id, ou mesmo nome/
@@ -3971,7 +4017,7 @@ async function main(): Promise<void> {
         );
         // Margem de 0,6 m acima do topo: telhado inclinado passa
         // da altura nominal do footprint.
-        if (hit && py < hit.base + hit.height + 0.6) {
+        if (hit && py < hit.base + drawnBuildingHeight(hit) + 0.6) {
           return Math.max(1.1, d - step - 0.3);
         }
       }
@@ -4123,6 +4169,16 @@ async function main(): Promise<void> {
       }
       return { dist, half };
     };
+    // Refino 57: copa de calçada colada no pouso ou no ponto de
+    // câmera tampa a rua no quadro inicial (Encruzilhada: pouso
+    // provado a 76 m do marco, tronco a 3,4 m do avatar e copa
+    // a 8,9 m da câmera = ~50% da altura da tela, lida como
+    // árvore da altura dos prédios). Spots determinísticos do
+    // plantio (streets.ts), consultados antes de a fatia de
+    // vegetação nascer no streaming — penalidade, não veto:
+    // sem candidato livre, pousa mesmo assim.
+    const treeSpots57 = streetTreeSpotsNear(
+      world.roads, world.buildings, heightAt, x, z, 340);
     for (const seg of surfaceSegments) {
       const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
       const len2 = dx * dx + dz * dz;
@@ -4180,9 +4236,22 @@ async function main(): Promise<void> {
             cameraClearM: cam47.clearM, paved: verdict.paved,
           }) : null;
           if (doorMode48 ? !door48!.accept : !verdict47.accept) continue;
-          const totalScore = doorMode48
+          let totalScore = doorMode48
             ? door48!.score - Math.max(0, Math.hypot(cx - x, cz - z) - 3.8) * 60 + verdict.score * 0.1 // Refino 49: pouso dentro do raio do Entrar
             : verdict.score + verdict47.score;
+          // Refino 57: penaliza copa a <9 m do avatar e a <10 m
+          // do ponto de câmera (16 m atrás, rumo ao lugar).
+          if (treeSpots57.length) {
+            const dPlace57 = Math.hypot(x - cx, z - cz) || 1;
+            const camX57 = cx - ((x - cx) / dPlace57) * 16;
+            const camZ57 = cz - ((z - cz) / dPlace57) * 16;
+            for (const tp of treeSpots57) {
+              const dTree = Math.hypot(cx - tp.x, cz - tp.z);
+              if (dTree < 9) totalScore -= (9 - dTree) * 14;
+              const dCamTree = Math.hypot(camX57 - tp.x, camZ57 - tp.z);
+              if (dCamTree < 10) totalScore -= (10 - dCamTree) * 10;
+            }
+          }
           if (!best || totalScore > best.score) {
             best = {
               x: cx, z: cz, score: totalScore,
@@ -4240,7 +4309,8 @@ async function main(): Promise<void> {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
         const pose = findSafeCarSpawn(collision, surfaceSegments,
-          px + Math.cos(a) * ring, pz + Math.sin(a) * ring, px, pz);
+          px + Math.cos(a) * ring, pz + Math.sin(a) * ring, px, pz,
+          surfaceY);
         if (!pose) continue;
         const verdict = acceptCarPose37({
           safe: pose.safe,
@@ -4295,7 +4365,7 @@ async function main(): Promise<void> {
       for (const t of [0.5, 0.25, 0.75, 0.1, 0.9]) {
         const pose = findSafeCarSpawn(collision, surfaceSegments,
           seg.ax + (seg.bx - seg.ax) * t,
-          seg.az + (seg.bz - seg.az) * t, px, pz);
+          seg.az + (seg.bz - seg.az) * t, px, pz, surfaceY);
         if (!pose || !acceptCarPose47({ safe: pose.safe,
           distM: Math.hypot(pose.x - px, pose.z - pz) })) continue;
         car.group.position.set(pose.x, 0, pose.z);
@@ -4388,6 +4458,10 @@ async function main(): Promise<void> {
     if (collision.buildingAt(player.position.x, player.position.z)) {
       const again = safeSpawnPoint(place.x, place.z);
       player.position.set(again.x, 0, again.z);
+      // Refino 57: enquadramento segue o pouso real, não o yaw
+      // da porta descartada (Encruzilhada: yaw da porta aplicado
+      // a 76 m dela punha a copa da calçada no primeiro plano).
+      if (yawDegrees === undefined) camYaw = again.faceYaw;
     }
     collision.resolve(player.position, 0.45);
     resolvePlayerVsCar();
@@ -4415,7 +4489,11 @@ async function main(): Promise<void> {
     // Se o enquadramento nasce espremido (parede/laje atrás),
     // gira a câmera em torno do avatar até achar distância livre,
     // sem subir o pitch (câmera alta era o sintoma nos Aflitos).
-    if (yawDegrees === undefined && !enterable) {
+    // Refino 57: enterable que NÃO pousou na porta (>6,5 m)
+    // também gira — o enquadramento de porta não vale a 76 m.
+    if (yawDegrees === undefined && (!enterable ||
+        Math.hypot(player.position.x - enterable.door.x,
+          player.position.z - enterable.door.z) > 6.5)) {
       let bestYaw = camYaw;
       let bestDist = safeCameraDist(focus, dir, camDist);
       for (const off of [-0.5, 0.5, -1.0, 1.0, -1.6, 1.6, Math.PI]) {
@@ -4712,7 +4790,7 @@ async function main(): Promise<void> {
     searchNote.hidden = true;
     hideSuggestions();
     flyTo(entry, entry.rank === 2 ? 60 : 16);
-    if (smallScreen.matches) setPanelOpen(false);
+    setPanelOpen(false); // Refino 53: sidebar fecha em qualquer tamanho
   };
   const renderSuggestions = (): void => {
     suggestions = dedupeSearch48(rankSearchCandidates(
@@ -5473,84 +5551,45 @@ async function main(): Promise<void> {
     resolveInteriorFurniture(player.position.x, player.position.z);
     collision.resolveInside(player.position, e.polygon, 0.55);
     player.rotation.y = Math.atan2(-ox, -oz);
-    // Refino 49: câmera interior PROVADA — busca anel ao redor do
-    // avatar dentro da planta, longe da parede (>=0,8 m) e de
-    // móvel, dist >=3,2 m (avatar não tampa balcão). Causa do
-    // Mercado marrom/Misericórdia cinza: câmera atrás encostada
-    // na parede da porta. camYaw/dist nascem do ponto provado,
-    // p/ o loop não recalcular p/ dentro da parede.
+    // Refino 49/51: câmera interior provada dentro da planta
+    // (anel atrás do avatar em relação ao foco). Refino 55: a
+    // busca vive em interiorCamera55 (gameplay) com segunda
+    // passada relaxada p/ planta pequena — o antigo fallback
+    // punha a câmera FORA da planta (outward*2,2), atrás da
+    // parede da porta, e a porta cortava ~1/3 da tela (Ribeira:
+    // 0 candidatos, foco degenerado no spawn).
     {
-      const polyDist49 = (x:number,z:number) => {
-        let d=Infinity;
-        for(let i=0;i<e.polygon.length;i++){
-          const a=e.polygon[i],b=e.polygon[(i+1)%e.polygon.length];
-          const dx=b[0]-a[0],dz=b[1]-a[1],l2=dx*dx+dz*dz||1;
-          const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/l2));
-          d=Math.min(d,Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t));
-        } return d;
-      };
-      const rects49=(interiorGroup.userData.obstacleRects??[]) as
-        {centerX:number;centerZ:number;halfU:number;halfV:number;
-         ux:number;uz:number;vx:number;vz:number}[];
-      let best49:{x:number;z:number;dist:number;score:number}|null=null;
-      for(let ai=0;ai<24;ai++){
-        const ang=ai/24*Math.PI*2, dx=Math.sin(ang), dz=Math.cos(ang);
-        for(const dist of [4.2,4.8,5.4,6,6.6]){ // Refino 51: recuada
-          const cx=player.position.x+dx*dist, cz=player.position.z+dz*dist;
-          if(!pointInPolygon(cx,cz,e.polygon))continue;
-          const clear=polyDist49(cx,cz);
-          // Segmento câmera→avatar não cruza parede de planta
-          // côncava/outra ala (plano marrom/cinza na prova 49).
-          let segBlocked49=false;
-          for(let ti=1;ti<10;ti++){
-            const tt=ti/10, sx=cx+(player.position.x-cx)*tt,
-              sz=cz+(player.position.z-cz)*tt;
-            if(!pointInPolygon(sx,sz,e.polygon)||polyDist49(sx,sz)<0.28){
-              segBlocked49=true;break;}
-          }
-          const blocked=segBlocked49||rects49.some(r=>{
-            const rx=cx-r.centerX,rz=cz-r.centerZ;
-            return Math.abs(rx*r.ux+rz*r.uz)<r.halfU+0.35 &&
-              Math.abs(rx*r.vx+rz*r.vz)<r.halfV+0.35;});
-          // Refino 50: foco (balcão/atendente) no quadro manda —
-          // lateral/parede bege não ganha mais.
-          const fx50=interiorFocal50?.x??player.position.x-ox*4;
-          const fz50=interiorFocal50?.z??player.position.z-oz*4;
-          const vx50=fx50-cx, vz50=fz50-cz;
-          const vl50=Math.hypot(vx50,vz50)||1;
-          const focalAlign50=((player.position.x-cx)/dist)*(vx50/vl50)
-            +((player.position.z-cz)/dist)*(vz50/vl50);
-          // Refino 51: câmera ATRÁS do avatar em relação ao
-          // foco — de frente lia clone do avatar (A56).
-          const bx51=(cx-player.position.x)/dist, bz51=(cz-player.position.z)/dist;
-          const px51=player.position.x-fx50, pz51=player.position.z-fz50;
-          const pl51=Math.hypot(px51,pz51)||1;
-          const behind51=bx51*(px51/pl51)+bz51*(pz51/pl51);
-          const score=interiorFrameScore51({distM:dist,clearM:clear,
-            focalAlign01:focalAlign50,behindAlign01:behind51,
-            focalDistM:vl50,blocked});
-          if(Number.isFinite(score)&&(!best49||score>best49.score))
-            best49={x:cx,z:cz,dist,score};
-        }
-      }
-      if(best49){
-        camDist=best49.dist; smoothedCamDist=camDist;
-        camPitch=0.22;
-        camYaw=Math.atan2(best49.x-player.position.x,
-          best49.z-player.position.z);
-        camera.position.set(best49.x,player.position.y+2.6,best49.z);
-      }else{
-        camDist=INTERIOR51.minCamDistM; smoothedCamDist=camDist;
-        camYaw=Math.atan2(ox,oz); camPitch=0.22;
-        camera.position.set(player.position.x+ox*2.2,
-          player.position.y+2.6,player.position.z+oz*2.2);
+      const cam55 = interiorCamera55({
+        polygon: e.polygon,
+        player: { x: player.position.x, z: player.position.z },
+        focal: interiorFocal50 ?? {
+          x: player.position.x - ox * 4,
+          z: player.position.z - oz * 4,
+        },
+        outward: e.outward,
+        obstacleRects: (interiorGroup.userData.obstacleRects ?? []) as
+          Parameters<typeof interiorCamera55>[0]["obstacleRects"],
+      });
+      if (cam55) {
+        camDist = cam55.dist; smoothedCamDist = camDist;
+        camPitch = 0.22;
+        camYaw = Math.atan2(cam55.x - player.position.x,
+          cam55.z - player.position.z);
+        camera.position.set(cam55.x, player.position.y + 2.6, cam55.z);
+      } else {
+        // Último recurso: câmera para dentro da sala, nunca fora
+        // da planta atrás da porta.
+        camDist = 1.6; smoothedCamDist = camDist;
+        camYaw = Math.atan2(-ox, -oz); camPitch = 0.22;
+        camera.position.set(player.position.x - ox * 1.2,
+          player.position.y + 2.6, player.position.z - oz * 1.2);
       }
       camera.lookAt(
-        player.position.x+((interiorFocal50?.x??player.position.x)
-          -player.position.x)*INTERIOR50.lookBlend01,
-        player.position.y+1.25,
-        player.position.z+((interiorFocal50?.z??player.position.z)
-          -player.position.z)*INTERIOR50.lookBlend01);
+        player.position.x + ((interiorFocal50?.x ?? player.position.x)
+          - player.position.x) * INTERIOR50.lookBlend01,
+        player.position.y + 1.25,
+        player.position.z + ((interiorFocal50?.z ?? player.position.z)
+          - player.position.z) * INTERIOR50.lookBlend01);
     }
     // Interior: parede/móvel a menos de 0,5 m da câmera não pode sumir.
     camera.near = 0.08;
@@ -5691,7 +5730,7 @@ async function main(): Promise<void> {
     refreshDaylight();
     aerialButton.classList.add("active");
     aerialButton.setAttribute("aria-pressed", "true");
-    if (smallScreen.matches) setPanelOpen(false);
+    setPanelOpen(false); // Refino 53: sidebar fecha em qualquer tamanho
     syncPlayerVisibility();
     camera.fov = 55;
     camera.near = 2;
@@ -5790,7 +5829,6 @@ async function main(): Promise<void> {
         : inside.door.z - inside.outward[1] * 0.7;
       const d = Math.hypot(facadeX - player.position.x,
         facadeZ - player.position.z);
-      if (d < 3.0) { exitInterior(); return; }
       // Refino 16: ponto de presença (balcão/atendente genérico).
       // Comércio/serviço desativado sem aceite; repartição com
       // fluxo demonstrativo sem vínculo oficial/dado pessoal.
@@ -5798,10 +5836,17 @@ async function main(): Promise<void> {
         Presence | undefined;
       const presencePoint = interiorGroup?.userData.presencePoint as
         { x: number; z: number; radius: number } | undefined;
-      if (presence && presencePoint &&
-          Math.hypot(presencePoint.x - player.position.x,
-            presencePoint.z - player.position.z) <=
-            presencePoint.radius) {
+      const atCounter = presencePoint !== undefined &&
+        Math.hypot(presencePoint.x - player.position.x,
+          presencePoint.z - player.position.z) <=
+          presencePoint.radius;
+      // Refino 55: E faz o que o prompt diz — sai (com a
+      // distância da porta no prompt), exceto junto ao balcão.
+      if (interiorExit55(d, atCounter, inside.place.name)
+          .action === "sair") {
+        exitInterior(); return;
+      }
+      if (presence && presencePoint && atCounter) {
         const flows = ["informacao", "protocolo", "agendamento"] as const;
         const flow = presence.kind === "reparticao"
           ? flows[presenceFlowStep++ % flows.length] : undefined;
@@ -5812,10 +5857,7 @@ async function main(): Promise<void> {
           : presenceMessage(presence, flow));
         return;
       }
-      showInteractGuide(
-        `Para sair de ${inside.place.name}, volte até a porta ` +
-        `(faltam ${Math.max(1, Math.round(d - 2.5))} m).`,
-      );
+      exitInterior();
       return;
     }
     const e = nearestEnterable();
@@ -6178,22 +6220,31 @@ async function main(): Promise<void> {
     const focus = player.position.clone();
     focus.y += 1.75;
     const maxCarAngle = camera.aspect < 1 ? 0.20 : 0.55;
+    // Refino 55: a busca antiga (yaw ±0,5, pitch ≤0,54, folga
+    // medida só até 3 m e com altura crua) escolhia câmera a
+    // 1,1–1,3 m da fachada do prédio 1301007544, abaixo do topo
+    // desenhado — telhado/janela em primeiro plano nas bordas.
+    // Folga agora até 6 m com altura desenhada, meio do segmento
+    // também pontua, e a busca abre yaw/pitch/distância (o
+    // ângulo avatar×carro continua vetando fora de quadro).
     const clearanceAt = (pos: THREE.Vector3): number => {
-      for (let r = 0.5; r <= 3.01; r += 0.5) {
+      for (let r = 0.5; r <= 6.01; r += 0.5) {
         for (let i = 0; i < 12; i++) {
           const a = (i / 12) * Math.PI * 2;
           const hit = collision.buildingAt(
             pos.x + Math.cos(a) * r, pos.z + Math.sin(a) * r,
           );
-          if (hit && pos.y < hit.base + hit.height + 0.6) return r - 0.5;
+          if (hit && pos.y <
+              hit.base + drawnBuildingHeight(hit) + 0.6) return r - 0.5;
         }
       }
-      return 3;
+      return 6;
     };
     let best: { yaw: number; pitch: number; dist: number; score: number } | null = null;
-    for (const yawOff of [0, -0.12, 0.12, -0.24, 0.24, -0.36, 0.36, -0.5, 0.5]) {
-      for (const pitch of [0.34, 0.44, 0.54]) {
-        for (const wanted of [13, 16, 19]) {
+    for (const yawOff of [0, -0.12, 0.12, -0.24, 0.24, -0.36, 0.36,
+      -0.5, 0.5, -0.7, 0.7, -0.95, 0.95, -1.2, 1.2]) {
+      for (const pitch of [0.3, 0.4, 0.5, 0.58]) {
+        for (const wanted of [9, 13, 16, 19]) {
           const yaw = camYaw + yawOff;
           const dir = new THREE.Vector3(
             Math.sin(yaw) * Math.cos(pitch),
@@ -6207,7 +6258,9 @@ async function main(): Promise<void> {
           const toCar = car.group.position.clone().sub(pos);
           toAvatar.y = 0; toCar.y = 0;
           if (toAvatar.angleTo(toCar) > maxCarAngle) continue;
-          const score = clearanceAt(pos) * 2
+          const mid = focus.clone().add(pos).multiplyScalar(0.5);
+          const score = clearanceAt(pos) * 2.2
+            + clearanceAt(mid) * 1.2
             + Math.min(dist, 16) * 0.25
             - Math.abs(yawOff) * 3 - pitch * 1.5
             - (dist < wanted ? 1.5 : 0);
@@ -6989,7 +7042,11 @@ async function main(): Promise<void> {
           } | undefined;
         const floorY = (interiorGroup?.userData.floorY as
           number | undefined) ?? inside.base + 0.16;
-        while (dist > 3.4) { // Refino 51: nunca colada no avatar
+        // Refino 51: nunca colada no avatar; Refino 55: só
+        // encurta abaixo de 3,4 m se a câmera ainda estiver fora
+        // da planta/bloqueada (planta pequena: Ribeira tem 3,85 m
+        // de largura — piso fixo punha a câmera atrás da porta).
+        while (dist > 1.6) {
           const camX = focus.x + dir.x * dist;
           const camZ = focus.z + dir.z * dist;
           const outside = !pointInPolygon(camX, camZ, inside.polygon);
@@ -7038,7 +7095,8 @@ async function main(): Promise<void> {
           camera.position.x, camera.position.z,
         );
         if (currentHit &&
-            camera.position.y < currentHit.base + currentHit.height + 0.6) {
+            camera.position.y <
+            currentHit.base + drawnBuildingHeight(currentHit) + 0.6) {
           camera.position.copy(desired);
         } else {
           camera.position.lerp(desired, Math.min(1, dt * 9));
@@ -7088,26 +7146,23 @@ async function main(): Promise<void> {
           : inside.door.z - inside.outward[1] * 0.7;
         const d = Math.hypot(facadeX - player.position.x,
           facadeZ - player.position.z);
-        if (d < 3.0) {
-          prompt = `E ou botão: sair de ${inside.place.name}`;
-          interactButton.textContent = "Sair";
-        } else {
-          // Refino 21: perto do balcão o botão diz a ação real.
-          const pp = interiorGroup?.userData.presencePoint as
-            { x: number; z: number; radius: number } | undefined;
-          const atCounter = pp !== undefined &&
-            Math.hypot(pp.x - player.position.x,
-              pp.z - player.position.z) <= pp.radius;
-          if (atCounter) {
-            prompt = "E ou botão: falar no balcão (" +
-              (presence21?.localDemoEnabled
-                ? "demonstração local ligada)"
-                : "demonstração local desligada)");
-            interactButton.textContent = "Balcão";
-          } else {
-            interactButton.textContent = "Sair";
-          }
-        }
+        // Refino 55: prompt sempre com E + distância da porta, e
+        // E faz exatamente o que o prompt diz (interiorExit55 é a
+        // mesma regra do interact()).
+        const pp = interiorGroup?.userData.presencePoint as
+          { x: number; z: number; radius: number } | undefined;
+        const atCounter = pp !== undefined &&
+          Math.hypot(pp.x - player.position.x,
+            pp.z - player.position.z) <= pp.radius;
+        const exit55 = interiorExit55(d, atCounter,
+          inside.place.name);
+        prompt = exit55.action === "balcao"
+          ? exit55.prompt + " (" +
+            (presence21?.localDemoEnabled
+              ? "demonstração local ligada)"
+              : "demonstração local desligada)")
+          : exit55.prompt;
+        interactButton.textContent = exit55.button;
       } else {
         const e = nearestEnterable();
         const carD44 = Math.hypot(car.group.position.x - player.position.x,
@@ -7341,7 +7396,7 @@ async function main(): Promise<void> {
               item.place.x, item.labelY, item.place.z,
               (x, z) => {
                 const hit = collision.buildingAt(x, z);
-                return hit ? hit.base + hit.height : null;
+                return hit ? hit.base + drawnBuildingHeight(hit) : null;
               });
           }
           occlusion = item.occlusion;
@@ -7522,6 +7577,7 @@ async function main(): Promise<void> {
     // Refino 8: na vista aérea inteira os pinos (escala até 9x,
     // raio de 2,4 km) viravam espinhos coloridos no horizonte;
     // somem afastado e voltam ao aproximar do bairro.
+    doorMarkers.visible = !inside; // Refino 56: folha da porta fora do interior
     pins.mesh.visible = showPins && !inside &&
       (mode !== "voar" ||
         camera.position.distanceTo(controls.target) < 900);
